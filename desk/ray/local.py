@@ -76,7 +76,7 @@ PRIVATE_RE = re.compile(
 )
 # 作業（ファイル・コード・画面つきの返事）：道具を持っている Claude の仕事
 WORK_RE = re.compile(
-    r"追加|書いて|書き込|記録して|つけて|消して|削除|直して|編集|変えて|保存|コミット|プッシュ|push|git|ギット"
+    r"追加|書いて|書き込|記載|記録して|つけて|消して|削除|直して|編集|変えて|保存|コミット|プッシュ|push|git|ギット"
     r"|ファイル|フォルダ|cmd|コマンド|リポジトリ|プロジェクト|テスト"
     r"|コード|ソース|プログラム|スクリプト|関数|バグ"
     # 変える頼み（「変える」「変えたら」「変更して」「直す」）と、Ray 自身の見た目の言葉。
@@ -298,15 +298,46 @@ def is_code(text: str) -> bool:
     return bool(CODE_RE.search(text)) and not PRIVATE_RE.search(text)
 
 
+# Claude の問いかけの種類を見分ける（最後の一文で見る）
+# 聞き返し：場所・機種・名前などを尋ねている。答えは何でも続きとして Claude へ（「ツープロ」「桜木町か港未来」）
+ASKS_RE = re.compile(r"教えて|聞かせて|言って|ですか[？?]|ますか[？?]|でしょうか[？?]|どちら|どっち|どれ|どの|何|なに|いつ|どこ|誰|だれ|いくら")
+# 申し出：「続きを話しましょうか？」「直してよいですか？」。こちらは「はい」などの返事か、続きとわかる発話だけ Claude へ
+OFFER_RE = re.compile(r"(?:ましょう|しょう)か[？?]$|(?:よい|いい|よろしい)(?:です|でしょう)か[？?]$")
+# 続きとわかる出だし（「で、どうなった」「いや、1400円で済んだから」「そして」）
+FOLLOW_RE = re.compile(r"^(?:それ|その|そこ|そっち|じゃあ|じゃ、|では|で、|そして|あと|続き|つづき|さっき|先ほど|ごめん"
+                       r"|はい|うん|ええ|いや|いいえ|ううん|お願い|おねがい)")
+# 前の答えを指す言葉（「どうやってその制限を解除できる?」「この仕組みにした時のデメリット」）。どこにあっても続き
+POINT_RE = re.compile(r"これ|この|それ|その|そこ|あれ|あの")
+# 申し出に条件をつける答え（「ラーメン屋の写真だけでいい」「別の方法がいいな」「明日にして」）
+TERMS_RE = re.compile(r"(?:で|が|に)(?:いい|良い|お願い)[よねな]?$|(?:に|で)して[よね]?$|だけ$")
+# 申し出への短い受け答え（「始めよう」「出して」「進めてください」）。？で終わる新しい質問は除く
+OFFER_REPLY_MAX = 10
+
+
+def _last_sentence(answer: str) -> str:
+    a = answer.strip().rstrip("」』）)")
+    parts = [p for p in re.split(r"(?<=[。！!\n])", a) if p.strip()]
+    return parts[-1].strip() if parts else a
+
+
 def continues_claude(history: list[tuple[str, str, str]], text: str, by: str = "claude") -> bool:
-    """直前に Claude が答えていて、それが問いかけ（？で終わる）か、今の発話が短い返事なら、続きとして Claude に回す
-    （「調べて直しましょうか？」→「はい」を Gemini が受けると、話の流れを知らずに噛み合わない）"""
+    """直前に Claude が答えていて、今の発話がその続きなら、Claude に回す
+    （「調べて直しましょうか？」→「はい」を Gemini が受けると、話の流れを知らずに噛み合わない）
+    - 短い返事（「はい」「許可する」）は、いつでも続き
+    - 聞き返し（「機種はスリープロですか？」）への答えは、何でも続き
+    - 申し出（「続きを話しましょうか？」）のあとは、続きとわかる発話と短い受け答えだけ。
+      ほかは新しい話としてふつうに振り分ける（何でも Claude に回すと、一度 Claude に行くと抜けにくかった）"""
     if not history or history[-1][2] != by:
         return False
-    if history[-1][1].rstrip().rstrip("」』）)").endswith(("？", "?")):
-        return True
     t = text.strip().lstrip("、。 ")
-    return len(t) <= REPLY_MAX and bool(REPLY_RE.match(t))
+    if len(t) <= REPLY_MAX and REPLY_RE.match(t):
+        return True
+    last = _last_sentence(history[-1][1])
+    if not last.endswith(("？", "?")):
+        return False
+    if OFFER_RE.search(last) and not ASKS_RE.search(OFFER_RE.sub("", last)):
+        return bool(FOLLOW_RE.match(t) or POINT_RE.search(t) or TERMS_RE.search(t.rstrip("。！!"))) or (len(t) <= OFFER_REPLY_MAX and not t.endswith(("？", "?")))
+    return True
 
 
 def needs_search(text: str) -> bool:

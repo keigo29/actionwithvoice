@@ -193,7 +193,20 @@ class FollowUpTest(unittest.TestCase):
     def test_rules(self):
         self.assertFalse(local.continues_claude([], "はい"))
         self.assertFalse(local.continues_claude([("q", "どうしますか？", "gemini")], "はい"))
-        self.assertTrue(local.continues_claude([("q", "直しましょうか？", "claude")], "ブラックホールって何？"))
+        # 申し出のあとの新しい話は、Claude に回さない
+        self.assertFalse(local.continues_claude([("q", "直しましょうか？", "claude")], "ブラックホールって何？"))
+        self.assertFalse(local.continues_claude([("q", "続きを話しましょうか？", "claude")], "ターミネーター2のあらすじを教えて"))
+        self.assertFalse(local.continues_claude([("q", "予定を移しましょうか？", "claude")], "レイをいろんなデバイスから使いたい"))
+        # 申し出への返事・続きとわかる発話・前の答えを指す発話は、Claude
+        self.assertTrue(local.continues_claude([("q", "設定を変える作業を始めてよいですか？", "claude")], "始めよう"))
+        self.assertTrue(local.continues_claude([("q", "続きを話しましょうか？", "claude")], "で、どうなった結果"))
+        self.assertTrue(local.continues_claude([("q", "記録しましょうか？", "claude")], "いや、1400円で済んだからいいよ"))
+        self.assertTrue(local.continues_claude([("q", "追加しましょうか？", "claude")], "どうやってその制限を解除できる?"))
+        # 聞き返しへの答えは、何でも Claude
+        self.assertTrue(local.continues_claude([("q", "機種はスリープロですか？", "claude")], "ツープロ"))
+        self.assertTrue(local.continues_claude([("q", "最寄りの駅を教えてもらえますか？", "claude")], "桜木町か港未来"))
+        self.assertTrue(local.continues_claude([("q", "どれから決めましょうか？", "claude")], "まずジャンルは今話題のやつ"))
+        self.assertTrue(local.continues_claude([("q", "調べました。続きを話しましょうか？確認です。", "claude")], "はい"))
         self.assertFalse(local.continues_claude([("q", "直しました。", "claude")], "はいはい、それでブラックホールって何なのか教えて"))
 
     def test_screen_capture_question_is_not_web_search(self):
