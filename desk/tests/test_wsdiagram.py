@@ -17,7 +17,7 @@ def write(p: Path, text: str) -> Path:
 class FindLoadTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name) / "Cmd"
+        self.root = Path(self.tmp.name).resolve() / "Cmd"  # Mac の /var は /private/var への近道。find が返す本当の場所にそろえる
         self.canvas = write(self.root / "図解" / "2026-11-27" / "レイの構成.diagram.json", json.dumps({
             "workstation": "diagram", "version": 1, "tags": ["設計"],
             "nodes": [{"id": "a", "t": "rect", "text": "声"}, {"id": "img", "t": "image", "src": "i1"}],
