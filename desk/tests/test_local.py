@@ -5,6 +5,7 @@ import json
 import unittest
 import urllib.error
 from datetime import datetime
+from unittest import mock
 
 from ray import brain, config, local
 
@@ -159,6 +160,19 @@ class AskingClaude(FakeClaude):
     def ask(self, text, on_text, session_id=None, confirmed=False):
         self.calls.append({"text": text, "session_id": session_id, "confirmed": confirmed})
         return brain.Result(answer=self.answer, session_id=f"claude-{len(self.calls)}", spoken=[self.answer])
+
+
+class HandoffReasonTest(unittest.TestCase):
+    def test_reasons(self):
+        self.assertEqual(local.handoff_reason("@ クロード", "STOP"), "自分では無理と返した")
+        self.assertEqual(local.handoff_reason("", "SAFETY"), "返事が空（SAFETY）")
+        self.assertIn("foo@bar", local.handoff_reason("foo@bar\n", "STOP"))
+
+    def test_printed_only_when_not_answered(self):
+        for text, shown in (("@クロード", True), ("はい、分かりました。", False)):
+            with mock.patch("builtins.print") as out:
+                gemini(FakeGeminiHttp([[text]])).ask([], "ローストビーフの燻製方法", lambda t: None)
+            self.assertEqual(any("自分では無理と返した" in str(c) for c in out.call_args_list), shown)
 
 
 class FollowUpTest(unittest.TestCase):

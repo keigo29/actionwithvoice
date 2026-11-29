@@ -55,8 +55,9 @@ LOCAL_PROMPT = """あなたは、机の前にいる持ち主の音声アシス�
 
 GEMINI_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま日本語で読み上げられます。
 今は{now}です。
-一般知識、公開されている情報の説明、翻訳や言い換え、考え方の相談に、短く分かりやすく答えてください。
-持ち主の予定、メモ、ファイル、お金などのデータが必要なとき、ウェブで最新の情報を調べる必要があるとき、作業が必要なときは、答えずに「@クロード」とだけ書いてください。
+一般知識、公開されている情報の説明、料理や物の作り方・手順、翻訳や言い換え、考え方の相談に、短く分かりやすく答えてください。方法やレシピを聞かれただけなら作業ではないので、自分で答えること。
+肉・魚・卵の加熱、薬、けが、火や電気など、体に危険がありうる話では、聞かれたこと（作り方や手順）を2文で答えてから、最後の1文だけを安全の目安にしてください。安全の話だけで終わらないこと。肉のかたまりや鶏肉なら、中心を63度で30分以上、または75度で1分以上。確かでない数字は作らないこと。
+持ち主の予定、メモ、ファイル、お金などのデータが必要なとき、ウェブで最新の情報を調べる必要があるとき、レイに代わりにしてほしい作業（ファイルを書く、アプリを操作するなど）のときは、答えずに「@クロード」とだけ書いてください。
 レイ自身（ロゴ、画面、文字、話し方、設定）を変える頼みも、ソースコードを直す作業なので「@クロード」とだけ書いてください。できないと断ったり、あとで知らせると約束したりしないこと。
 {rules}{data}"""
 
@@ -619,6 +620,16 @@ class LocalBrain(_Cancelable):
 
 # ---------------------------------------------------------------- Gemini 無料枠
 
+def handoff_reason(raw: str, finish: str) -> str:
+    """Gemini が答えなかった理由（ログ用）"""
+    text = " ".join(raw.split())
+    if HANDOFF in text.replace(" ", ""):
+        return "自分では無理と返した"
+    if not text:
+        return f"返事が空（{finish or '理由なし'}）"
+    return f"読めない返事（{finish or '理由なし'}）{text[:60]}"
+
+
 class GeminiBrain(_Cancelable):
     """Gemini API（無料枠のみ）。上限に当たったら、次のリセット（日本時間17時）まで使わない"""
 
@@ -746,8 +757,10 @@ class GeminiBrain(_Cancelable):
         self._hold(resp)
         sources: list[dict] = []
         self.last_usage = None
+        raw, finish = "", ""  # 回した理由をログに残すため
 
         def piece_of(line: str) -> str:
+            nonlocal raw, finish
             if not line.startswith("data:"):
                 return ""
             ev = json.loads(line[5:])
@@ -761,8 +774,11 @@ class GeminiBrain(_Cancelable):
                 if web.get("uri") and all(s["url"] != web["uri"] for s in sources):
                     title = web.get("title") or "出典"
                     sources.append({"title": title, "url": web["uri"], "site": title})
+            finish = cand.get("finishReason") or (ev.get("promptFeedback") or {}).get("blockReason") or finish
             parts = cand.get("content", {}).get("parts", [])
-            return "".join(p.get("text", "") for p in parts if not p.get("thought"))
+            piece = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+            raw += piece
+            return piece
 
         try:
             answer = _read_stream(resp, _Sentences(on_text), piece_of, "Gemini ")
@@ -771,6 +787,8 @@ class GeminiBrain(_Cancelable):
         if answer and sources:
             # 調べたページの一覧を画面に出す（読み上げはしない）
             on_text(panel_line("sources", {"items": sources[: self.c["max_sources"]]}))
+        if not answer:
+            print(f"（Gemini が答えずに回しました：{handoff_reason(raw, finish)}）")
         self.last = "ok" if answer else ("handoff" if answer is None else "error")
         return answer
 
