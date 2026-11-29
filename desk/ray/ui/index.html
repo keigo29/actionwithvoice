@@ -255,6 +255,12 @@
   #usage { position: fixed; right: 20px; bottom: 18px; display: grid; gap: 10px; width: 250px;
     font-size: 12px; color: var(--muted); letter-spacing: .04em; }
   #usage:empty { display: none; }
+  #usage { transform-origin: top left; }
+  #usage.compact { gap: 5px; }
+  #usage.compact .u { padding: 5px 9px; }
+  #usage.compact .uh { margin-bottom: 1px; }
+  #usage.compact .ur { margin-top: 0; }
+  #usage.compact .rs { display: none; }
   body.stage-on #usage { display: none; }
   #usage .u { background: color-mix(in srgb, var(--panel) 80%, transparent); border: 1px solid var(--line); border-radius: 10px; padding: 8px 11px; }
   #usage .uh { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
@@ -350,15 +356,43 @@
   body.remote #usage { display: none; }
   body.remote .diagram svg { max-height: calc(100dvh - 330px - env(safe-area-inset-bottom)); }  /* 下のボタンの列に隠れないように */
   /* 机の Ray の入力欄（window.RAY_TYPING）。声は Mac が聞くので、マイクのボタンは出さない */
-  body.typing #remote { display: flex; position: fixed; left: 50%; transform: translateX(-50%); bottom: 14px; z-index: 20; gap: 10px;
+  body.typing #remote { display: flex; position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px; z-index: 20; gap: 8px;
     align-items: center; width: min(640px, 80vw); }
   body.typing #remote input { flex: 1; min-width: 0; font: 16px var(--font); color: var(--fg); background: var(--panel);
     border: 1px solid var(--line); border-radius: 999px; padding: 11px 16px; }
-  body.typing #remote button { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 0; display: grid; place-items: center;
+  body.typing #remote button { flex: none; width: 48px; height: 48px; border-radius: 12px; border: 1px solid var(--line); padding: 0; display: grid; place-items: center;
     background: var(--panel2); color: var(--fg); }
   body.typing #remote button.mic { display: none; }
-  body.typing #remote button svg { width: 22px; height: 22px; }
+  body.typing #remote button svg { width: 24px; height: 24px; }
+  /* Ray の再起動・停止（Cmd の Design/共通ルール：Lucide 24px・太さ2、余白は8の倍数、ボタン 12px、カード 16px、文字 16/20px） */
+  /* 左上の会話ログ（机の Ray だけ。場所は JS の placeTalk）。文字 16px、余白は8の倍数、Lucide 24px。狭いので枠はつけない */
+  #talk { display: none; }
+  body.typing #talk.on { display: flex; flex-direction: column; gap: 8px; position: fixed; z-index: 5; overflow-y: auto; overscroll-behavior: contain;
+    font: 400 16px/24px var(--font); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  body.stage-on #talk.on { display: none; }
+  #talk .ln { flex: none; display: grid; grid-template-columns: 24px 1fr; gap: 8px; overflow-wrap: anywhere; }
+  #talk .ln svg { width: 24px; height: 24px; }
+  #talk .ln.info, #talk .ln.ray svg, #talk .ln.you svg, #talk .none { color: var(--muted); }
+  #talk .ln.warn { color: var(--bad); }
+  #talk:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+  #powerbar { display: none; }
+  body.typing #powerbar { display: flex; gap: 8px; position: fixed; right: 16px; bottom: 16px; z-index: 20; }
+  #powerbar button { width: 48px; height: 48px; padding: 0; border: 1px solid var(--line); border-radius: 12px; display: grid; place-items: center;
+    background: var(--panel2); color: var(--fg); }
+  #powerbar button svg { width: 24px; height: 24px; }
+  #remote button:focus-visible, #powerbar button:focus-visible, #power button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+  #power { width: min(400px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--fg); }
+  #power::backdrop { background: rgba(0, 0, 0, .4); }
+  #power h2 { margin: 0; font: 400 20px/24px var(--font); }
+  #power p { margin: 16px 0 24px; font: 400 16px/24px var(--font); }
+  #power .btns { display: flex; justify-content: flex-end; gap: 8px; }
+  #power button { height: 48px; padding: 0 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); color: var(--fg);
+    font: 400 16px/24px var(--font); display: flex; align-items: center; gap: 8px; }
+  #power button svg { width: 24px; height: 24px; }
   body.typing #home, body.typing #stage { padding-bottom: 80px; }
+  /* 狭い画面：入力欄の横に入らないので、その上の右端に置く */
+  @media (max-width: 900px) { body.typing #powerbar { bottom: 80px; } body.typing #usage { bottom: 136px; }
+    body.typing #home, body.typing #stage { padding-bottom: 136px; } }
   body.typing .diagram svg { max-height: calc(100dvh - 310px); }
   @media (max-width: 600px) {
     body.remote .hud { --size: min(58vw, 42vh); }
@@ -385,13 +419,23 @@
   </div>
 <div id="usage"></div>
 <div id="annot"></div>
+<div id="talk" role="log" aria-label="会話ログ" tabindex="0"></div>
 <form id="remote" autocomplete="off">
   <button type="button" class="mic" id="mic" title="話す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
-  <button type="button" id="attachbtn" title="画像を添付" aria-label="画像を添付">＋</button>
+  <button type="button" id="attachbtn" title="画像を添付" aria-label="画像を添付"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
   <input id="imagefile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
   <input id="ask" enterkeyhint="send" placeholder="話すか、ここに書く">
-  <button type="button" id="stopbtn" title="止める"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+  <button type="button" id="stopbtn" title="話を止める" aria-label="話を止める"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
 </form>
+<div id="powerbar">
+  <button type="button" id="restartbtn" aria-label="Ray を再起動" title="Ray を再起動"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
+  <button type="button" id="quitbtn" aria-label="Ray を停止" title="Ray を停止"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg></button>
+</div>
+<dialog id="power" aria-labelledby="powerttl">
+  <h2 id="powerttl"></h2>
+  <p id="powermsg"></p>
+  <div class="btns"><button type="button" id="powerno">やめる</button><button type="button" id="poweryes"></button></div>
+</dialog>
 <script>
 const LABELS = { idle: "待機中", listening: "聞いています", thinking: "考えています", speaking: "話しています", confirm: "確認待ち（はい／いいえ）" };
 const $ = (id) => document.getElementById(id);
@@ -972,17 +1016,36 @@ function columns() {
 function placeUsage() {
   const U = $("usage");
   const r = $("orb").getBoundingClientRect();
+  U.classList.remove("compact"); U.style.transform = "";
   if (!r.width || innerWidth <= 860) { document.documentElement.style.removeProperty("--mid"); U.style.left = U.style.top = U.style.width = U.style.right = U.style.bottom = ""; return; }  // 狭い画面は CSS のまま右下
   const { cy, R, lx, tx } = columns();
   // 返事の文は、左右の列のあいだに収める（残りの欄や札に重ならないように）
   document.documentElement.style.setProperty("--mid", `${Math.max(320, tx - lx - COL_W - 48)}px`);
   // blueprint では LAST QUESTION の下。neon でも同じ場所（左の列）
   const top = cy + R * .15 + 2 * 62 + 8;
-  U.style.left = `${lx}px`; U.style.top = `${Math.min(top, innerHeight - U.offsetHeight - 18)}px`;
+  U.style.left = `${lx}px`; U.style.top = `${top}px`;
   U.style.width = `${COL_W}px`; U.style.right = "auto"; U.style.bottom = "auto";
+  // 上の札（LAST QUESTION）に重ねないように、上へは動かさない。入りきらないときは、詰めて、それでもだめなら縮める
+  const under = document.body.classList.contains("typing") && lx + COL_W > (innerWidth - Math.min(640, innerWidth * .8)) / 2;
+  const room = innerHeight - top - (under ? 72 : 18);  // 下の入力欄と横で重なるときは、その分もあける
+  if (U.offsetHeight > room) U.classList.add("compact");
+  if (U.offsetHeight > room) U.style.transform = `scale(${Math.max(.5, room / U.offsetHeight)})`;
 }
+function placeTalk() {
+  const T = $("talk"), { r, cy, R, lx } = columns();
+  // ray / DESK ASSISTANT（2行で 32px 弱）の下から、DATE の札の上まで。幅は札と同じ
+  const top = Math.max(16, cy - R - 10) + 48, h = cy + R * .15 - 16 - top;
+  const fits = r.width && innerWidth > 860 && h >= 56;  // 2行も入らない画面では出さない
+  T.classList.toggle("on", !!fits);
+  if (!fits) return;
+  const atEnd = talkAtEnd();
+  Object.assign(T.style, { left: `${lx}px`, top: `${top}px`, width: `${COL_W}px`, height: `${h}px` });
+  if (atEnd) T.scrollTop = T.scrollHeight;
+}
+const talkAtEnd = () => { const T = $("talk"); return T.scrollHeight - T.scrollTop - T.clientHeight < 32; };
 function layoutAnnot() {
   placeUsage();
+  placeTalk();
   const A = $("annot");
   if (theme !== "blueprint") { A.innerHTML = ""; return; }
   const { r, cx, cy, R, lx, tx } = columns();
@@ -1179,14 +1242,94 @@ function setupTyping() {
     send($("ask").value);
   });
   $("stopbtn").addEventListener("click", () => post("/api/stop"));
+  $("restartbtn").addEventListener("click", () => askPower("restart"));
+  $("quitbtn").addEventListener("click", () => askPower("quit"));
+  $("powerno").addEventListener("click", () => $("power").close());
+  $("poweryes").addEventListener("click", () => { $("power").close(); doPower(powerKind); });
 }
-if (window.RAY_TYPING && !REMOTE) setupTyping();
 
+/* ---------- 会話ログ（iTerm に出していた会話） ---------- */
+const TALK_ICON = {  // Lucide：mic・volume-2・bell・triangle-alert・info
+  you: ["持ち主", '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>'],
+  ray: ["Ray", '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>'],
+  notice: ["知らせ", '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>'],
+  warn: ["注意", '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>'],
+  info: ["動き", '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>'],
+};
+let talkLast = 0, talkBoot = "";
+async function pollTalk() {
+  try {
+    if (!document.hidden && !leaving) {
+      let d = await (await fetch(`/api/log?after=${talkLast}`, { headers: { "X-Ray": "1" }, cache: "no-store" })).json();
+      if (talkBoot && d.boot !== talkBoot) {  // Ray が起動し直した：番号が変わるので、はじめから読む
+        talkLast = 0; $("talk").textContent = ""; talkBoot = "";
+        d = await (await fetch("/api/log?after=0", { headers: { "X-Ray": "1" }, cache: "no-store" })).json();
+      }
+      if (!talkBoot || d.items.length) addTalk(d.items);
+      talkBoot = d.boot; talkLast = d.last;
+    }
+  } catch (e) { /* Ray が止まっている：次に聞く */ }
+  setTimeout(pollTalk, 1000);
+}
+function addTalk(items) {
+  const T = $("talk"), atEnd = talkAtEnd() || !talkBoot;  // 上を読んでいるときは、勝手に下へ動かさない
+  T.querySelector(".none")?.remove();
+  for (const i of items) {
+    const [name, icon] = TALK_ICON[i.kind] || TALK_ICON.info;
+    const ln = document.createElement("div");
+    ln.className = `ln ${i.kind}`; ln.title = `${name} ${i.at}`;
+    ln.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${name}">${icon}</svg>`;
+    const t = document.createElement("span"); t.textContent = i.text; ln.append(t);
+    T.append(ln);
+  }
+  while (T.children.length > 200) T.firstChild.remove();
+  if (!T.children.length) { const n = document.createElement("div"); n.className = "none"; n.textContent = "まだ会話はありません"; T.append(n); }
+  if (atEnd) T.scrollTop = T.scrollHeight;
+}
+
+/* ---------- Ray の再起動・停止 ---------- */
+const POWER = {
+  restart: { btn: "restartbtn", title: "Ray を再起動しますか？", msg: "いまの話は止まります。数秒で、またこの画面で使えます。", yes: "再起動する" },
+  quit: { btn: "quitbtn", title: "Ray を停止しますか？", msg: "声も画面も使えなくなります。次に使うときは、Ray.app を開いてください。", yes: "停止する" },
+};
+let powerKind = "", leaving = false;
+function askPower(kind) {
+  if (leaving) return;
+  powerKind = kind;
+  const p = POWER[kind];
+  $("powerttl").textContent = p.title; $("powermsg").textContent = p.msg;
+  $("poweryes").innerHTML = $(p.btn).querySelector("svg").outerHTML;
+  $("poweryes").append(p.yes);
+  $("power").showModal();
+  $("powerno").focus();  // まちがえて Enter を押しても、止まらないように
+}
+function powerSay(label, text) { $("label").textContent = label; $("label2").textContent = label; $("text").textContent = text || ""; $("say").textContent = text || ""; }
+async function doPower(kind) {
+  leaving = true;
+  for (const b of document.querySelectorAll("#remote button, #remote input, #powerbar button")) b.disabled = true;
+  const undo = (label, text) => { leaving = false; for (const b of document.querySelectorAll("#remote button, #remote input, #powerbar button")) b.disabled = false; powerSay(label, text); };
+  powerSay(kind === "restart" ? "再起動しています" : "停止しています");
+  let ok = false;
+  try { ok = await post("/api/" + kind); } catch (e) { /* つながらない */ }
+  if (!ok) { undo("うまくいきませんでした", "Ray につながりません。Ray.app を開いてください。"); return; }
+  const until = Date.now() + 60000;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 700));
+    let page = null;
+    try { page = await (await fetch("/", { cache: "no-store" })).text(); } catch (e) { /* 止まっている */ }
+    if (kind === "quit" && page === null) { if (events) events.close(); powerSay("停止しました", "次に使うときは、Ray.app を開いてください。"); return; }
+    if (kind === "restart" && page && !page.includes(window.RAY_BOOT)) { location.reload(); return; }
+  }
+  undo("うまくいきませんでした", kind === "restart" ? "起動し直せませんでした。Ray.app を開いてください。" : "まだ止まっていません。もう一度押してください。");
+}
+if (window.RAY_TYPING && !REMOTE) { setupTyping(); pollTalk(); }
+
+let events = null;
 function connect() {
   if (!window.EventSource || location.protocol === "file:") return;
-  const es = new EventSource("/events");
-  es.onmessage = (e) => (REMOTE ? onState : apply)(JSON.parse(e.data));
-  es.onerror = () => { $("label").textContent = "つながっていません（Rayが止まっています）"; $("orb").dataset.state = "idle"; };
+  const es = events = new EventSource("/events");
+  es.onmessage = (e) => { if (!leaving) (REMOTE ? onState : apply)(JSON.parse(e.data)); };
+  es.onerror = () => { if (leaving) return; $("label").textContent = "つながっていません（Rayが止まっています）"; $("orb").dataset.state = "idle"; };
 }
 connect();
 </script>

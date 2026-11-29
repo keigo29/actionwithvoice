@@ -7,7 +7,7 @@
 # - ダブルクリックすると、iTerm（なければターミナル）の新しい窓で python -m ray を動かす
 #   （マイク・入力監視の許可は、そのアプリのものを使う。RAY_TERMINAL=Terminal でターミナルにする）
 # - すでに動いていれば、もう1つは起動せず、状態の画面を開くだけ
-# - 止めるときは、その窓で Ctrl+C（窓を閉じても止まる）
+# - iTerm の窓は最小化する。止めるときは、Dock の窓を開いて Ctrl+C（窓を閉じても止まる）
 # - このフォルダを動かしたら、もう一度これを動かす
 set -euo pipefail
 
@@ -40,10 +40,11 @@ EOF
 # 入力監視・マイクの許可が出ているアプリで動かす（iTerm があれば iTerm、なければターミナル）
 if [[ "${RAY_TERMINAL:-}" != "Terminal" && -d /Applications/iTerm.app ]]; then
   cat >> "$WORK/ray.applescript" <<'EOF'
+-- 窓は Dock にしまっておく（止めるときは、Dock の窓を開いて Ctrl+C）
 tell application "iTerm"
-	activate
 	set w to (create window with default profile)
 	tell current session of w to write text cmd
+	set miniaturized of w to true
 end tell
 EOF
 else

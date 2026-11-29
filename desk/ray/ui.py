@@ -122,10 +122,12 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
 
     remote（サーバーの Ray。iPhone から使う）：{"token", "ask"(文), "stop"()}。
     画面も含めて、合言葉でログインした人だけに見せる。POST /api/ask {"text"} で頼み、POST /api/stop で止める
-    local（机の Ray の入力欄）：{"ask"(文), "stop"()}。この Mac の画面から書いた文だけを受ける
+    local（机の Ray の入力欄）：{"ask"(文), "stop"(), "restart"(), "quit"(), "log"(番号)}。この Mac の画面からだけ受ける
+    （restart・quit は Ray の再起動と停止。サーバーの Ray では受けない）
     """
     notify_cfg =notify_cfg or {}
     want = session_value(remote["token"]) if remote else ""
+    boot = secrets.token_hex(8)  # 起動ごとの印。画面が、起動し直したことを見分ける
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -172,11 +174,16 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 return
             self._command(path, remote, body)
 
-        def _local_post(self, path: str) -> None:
-            # ほかのサイトから勝手に頼まれないよう、あて先が localhost で、決まったヘッダーがあるものだけ受ける
+        def _from_screen(self) -> bool:
+            # ほかのサイトから勝手に使われないよう、あて先が localhost で、決まったヘッダーがあるものだけ受ける
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
-            if host not in ("localhost", "127.0.0.1") or self.headers.get("X-Ray") != "1":
-                self._json(403, {"error": "この Mac の画面からだけ使えます"})
+            if host in ("localhost", "127.0.0.1") and self.headers.get("X-Ray") == "1":
+                return True
+            self._json(403, {"error": "この Mac の画面からだけ使えます"})
+            return False
+
+        def _local_post(self, path: str) -> None:
+            if not self._from_screen():
                 return
             self._command(path, local, self._body())
 
@@ -189,6 +196,14 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             if path == "/api/stop":
                 to["stop"]()
                 self._json(202, {"ok": True})
+                return
+            if path in ("/api/restart", "/api/quit"):
+                act = to.get(path.rsplit("/", 1)[1])
+                if not act:
+                    self._json(404, {"error": "使えません"})
+                    return
+                self._json(202, {"ok": True})
+                act()
                 return
             if path == "/api/image":
                 try:
@@ -223,7 +238,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
 
         def do_POST(self):
             path = self.path.split("?", 1)[0]
-            if local and not remote and path in ("/api/ask", "/api/stop", "/api/image"):
+            if local and not remote and path in ("/api/ask", "/api/stop", "/api/image", "/api/restart", "/api/quit"):
                 self._local_post(path)
                 return
             if remote and path in ("/login", "/api/ask", "/api/stop", "/api/image"):
@@ -260,12 +275,16 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 if remote:  # iPhone から使う画面（話すボタン・iPhone で読み上げ）にする
                     body = body.replace(b"</head>", b"<script>window.RAY_REMOTE = true;</script>\n</head>", 1)
                 elif local:  # 机の Ray：書いて頼む入力欄を出す
-                    body = body.replace(b"</head>", b"<script>window.RAY_TYPING = true;</script>\n</head>", 1)
+                    body = body.replace(b"</head>", f'<script>window.RAY_TYPING = true; window.RAY_BOOT = "{boot}";</script>\n</head>'.encode(), 1)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+            elif path == "/api/log" and local and not remote and "log" in local:  # 会話ログ（机の Ray だけ）
+                if self._from_screen():
+                    after = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("after", ["0"])[0]
+                    self._json(200, {"boot": boot, **local["log"](int(after) if after.isdecimal() else 0)})
             elif self.path == "/events":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")

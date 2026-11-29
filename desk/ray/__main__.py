@@ -22,12 +22,14 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
+from . import cmdlog
 from . import config as config_mod
 from .app import Assistant
 from .brain import Brain
 from .local import HybridBrain
 from .sfx import Sfx
 from .speech import Speaker
+from .talklog import TalkLog
 from .ui import StateHub, serve
 
 
@@ -189,8 +191,8 @@ class PushToTalk:
 class _Tee:
     """ターミナルに出す内容を、時刻つきでファイルにも残す"""
 
-    def __init__(self, stream, file):
-        self.stream, self.file, self.fresh = stream, file, True
+    def __init__(self, stream, file, talk=None):
+        self.stream, self.file, self.fresh, self.talk = stream, file, True, talk
 
     def write(self, s: str) -> int:
         self.stream.write(s)
@@ -202,6 +204,8 @@ class _Tee:
             self.fresh = part.endswith("\n")
         self.file.write("".join(out))
         self.file.flush()
+        if self.talk:
+            self.talk.write(s)  # 画面の会話ログ
         return len(s)
 
     def flush(self) -> None:
@@ -215,13 +219,15 @@ LOG_FILE = Path(__file__).resolve().parent.parent / "ray.log"
 GEMINI_COUNT_FILE = Path(__file__).resolve().parent.parent / "gemini-count.json"
 
 
-def start_log(path: Path = LOG_FILE):
+def start_log(path: Path = LOG_FILE, talk=None):
     """ray.log に残す。止まったときは kill -USR1 <pid> で、全部の糸の居場所も書き出せる"""
     import faulthandler
 
+    if talk:
+        talk.load(path)
     f = open(path, "a", encoding="utf-8", buffering=1)
     f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} 起動（pid {os.getpid()}） =====\n")
-    sys.stdout = _Tee(sys.stdout, f)
+    sys.stdout = _Tee(sys.stdout, f, talk)
     sys.stderr = _Tee(sys.stderr, f)
     faulthandler.register(signal.SIGUSR1, file=f, all_threads=True)
     return f
@@ -251,13 +257,55 @@ def restart(execv=os.execv) -> None:
     execv(sys.executable, [sys.executable, "-m", "ray", *sys.argv[1:]])
 
 
+LEAVE_SEC = 8  # 片づけを待つ長さ。マイクなどで固まっていても、ここで切り上げる
+
+
+def leave(steps, then, timeout: float = LEAVE_SEC) -> None:
+    """片づけ（steps）をしてから then（起動し直す・終わる）。片づけが終わらなくても timeout 秒で進む"""
+    def work():
+        for step in steps:
+            try:
+                step()
+            except Exception as e:  # 1つの失敗で、残りの片づけを止めない
+                print(f"片づけの途中で失敗しました：{e}")
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        print(f"片づけが{timeout:.0f}秒で終わらないので、そのまま進みます")
+    then()
+
+
+def quit_now(exit_=os._exit) -> None:
+    """Ray を終える。固まった糸があっても待たない（sys.exit だと、終わらないことがある）"""
+    print("画面のボタンで停止しました")
+    sys.stdout.flush()
+    exit_(0)
+
+
+def screen_controls(speaker, brain, spawn=None) -> dict:
+    """画面の「再起動」「停止」。画面へ返事を返してから動く。2回押されても1回だけ"""
+    once = threading.Lock()
+    steps = [speaker.stop, brain.cancel, lambda: cmdlog.SYNC.flush(force=True)]
+    if hasattr(brain, "close"):
+        steps.append(brain.close)
+
+    def later(then):
+        if once.acquire(blocking=False):
+            (spawn or (lambda f: threading.Timer(0.3, f).start()))(lambda: leave(steps, then))
+
+    return {"restart": lambda: later(restart), "quit": lambda: later(quit_now)}
+
+
 def run(cfg: dict, use_ui: bool) -> None:
     from .audio import Recorder
     from pynput import keyboard
 
     # kill で止められたときも、終わりの片づけ（ローカル LLM を外す）をする
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    log = start_log()
+    talk = TalkLog()
+    log = start_log(talk=talk)
     hub = StateHub()
     hub.set(theme=cfg["ui"].get("theme", "blueprint"))  # 画面の見た目（URL の ?theme= があれば、そちらが優先）
     log_states(hub)
@@ -286,7 +334,8 @@ def run(cfg: dict, use_ui: bool) -> None:
         if show:  # 画面の入力欄から、書いて頼めるようにする
             from .server import TypedRay
             typed = TypedRay(assistant)
-            local = {"ask": typed.ask, "stop": typed.stop}
+            local = {"ask": typed.ask, "stop": typed.stop, "log": talk.since,
+                     **screen_controls(speaker, brain)}
         serve(hub, cfg["ui"]["port"], on_notify=assistant.notify if notify else None, notify_cfg=cfg["notify"],
               local=local)
     if notify:
