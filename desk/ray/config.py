@@ -32,7 +32,8 @@ DEFAULTS: dict = {
     },
     # lipsync：声をいったん書き出して大きさを測り、画面の円の内側の光を発音に合わせて光らせる（false で say に直接）
     # engine：say（Mac の声）／voicevox（VOICEVOX のアプリを入れて使う。起動していなければ Ray が起動し、準備できるまでは say）
-    "tts": {"voice": "Kyoko", "rate": 210, "lipsync": True, "engine": "say",
+    # boost：rate と voicevox の speed に掛ける倍率（読み上げ全体を速くする。1.0 でそのまま）
+    "tts": {"voice": "Kyoko", "rate": 240, "boost": 1.15, "lipsync": True, "engine": "say",
             "voicevox": {"url": "http://127.0.0.1:50021", "speaker": 3, "speed": 1.15, "app": "VOICEVOX", "timeout": 20},
             # エコー：delay_ms ずつ遅らせて、decay 倍ずつ小さくした声を repeats 回重ねる（say で直接読むときはかからない）
             "echo": {"enabled": False, "delay_ms": 180, "decay": 0.35, "repeats": 3}},

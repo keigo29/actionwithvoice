@@ -20,6 +20,8 @@ CONFIRMED_PROMPT = "はい、さきほど確認した操作を実行してくだ
 MORE_SCENES = "続きは、次と言ってください。"
 MORE_TEXT = "続きを聞くときは、続きと言ってください。"
 NOTICE_POLL = 0.3  # 知らせを待たせているとき、会話が終わったかを見る間隔（秒）
+# 「再起動」とだけ言われたら、Ray を起動し直す（「マックを再起動して」などは、ここでは受けない）
+RESTART_RE = re.compile(r"^(?:レイ[、。,\s]*(?:を)?)?(?:再起動(?:して(?:ください)?|お願い(?:します)?)?|起動し直して(?:ください)?)[。.!！\s]*$")
 
 # 画面を見せながら話しているとき（話し終えたあとも）、Claude を呼ばずに扱う言葉
 _END = r"[。.!！]?$"
@@ -71,6 +73,7 @@ class Assistant:
         self.follow = None  # ボタンなしで聞く関数（should_stop を受けて、録った音を返す）。None なら使わない
         self.actions = actions.Actions(cfg)  # 決まった頼みごとを、Claude を呼ばずに片づける
         self.routine = None                  # Ray から声をかける係（routine.Routine）。「今日は静かに」に使う
+        self.restart = None                  # Ray を起動し直す関数。None なら使わない（サーバーの Ray など）
         self.expect: tuple[str, float] | None = None  # Ray から聞いたことへの答えを待っている（mood / sleep, 締め切り）
         self.announce_lock = threading.Lock()  # 知らせと声かけが重ならないように
         cmdlog.SYNC.busy = lambda: self.busy.is_set() or self.hub.state.get("state") not in ("idle", "confirm")
@@ -245,6 +248,11 @@ class Assistant:
             self._screen(None)
             self.hub.set(scene=None)
             return self._local(question, "新しい話にしますね")
+        if self.restart and not self.awaiting_confirm and RESTART_RE.match(question):
+            self._local(question, "再起動します")
+            self.speaker.wait(timeout=10)  # 話し終えてから起動し直す
+            self.restart()
+            return "再起動します"
         if self.expect and not self.awaiting_confirm:
             phrase = self._answer_expected(question)
             if phrase:
@@ -303,8 +311,9 @@ class Assistant:
                 new_deck[-1].speech = guard.join([new_deck[-1].speech, said])
             self._say_plain(said)
 
-        hit = None if (self.awaiting_confirm or confirmed) else canned.find(question, canned.dirs_for(self.cfg))
-        done = None if (hit or self.awaiting_confirm or confirmed) else self.actions.run(question)
+        image = question.startswith("添付画像")  # 質問の中の言葉で、定番や決まった頼みごとにしない
+        hit = None if (self.awaiting_confirm or confirmed or image) else canned.find(question, canned.dirs_for(self.cfg))
+        done = None if (hit or self.awaiting_confirm or confirmed or image) else self.actions.run(question)
         if hit:
             # 定番の返事：用意しておいたものをそのまま流す（Claude も Gemini も呼ばない）
             print(f"（定番の返事を使いました：{hit.name}）")

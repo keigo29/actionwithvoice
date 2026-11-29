@@ -239,6 +239,18 @@ def log_states(hub) -> None:
     hub.set = set
 
 
+RESTARTED = "RAY_RESTARTED"  # 再起動で立ち上がった印（画面のタブを増やさない）
+
+
+def restart(execv=os.execv) -> None:
+    """今のプロセスを、同じ引数の Ray に置き換える（同じ窓のまま。直したコードが反映される）"""
+    print("再起動します")
+    sys.stdout.flush()
+    os.environ[RESTARTED] = "1"
+    os.chdir(Path(__file__).resolve().parent.parent)
+    execv(sys.executable, [sys.executable, "-m", "ray", *sys.argv[1:]])
+
+
 def run(cfg: dict, use_ui: bool) -> None:
     from .audio import Recorder
     from pynput import keyboard
@@ -255,6 +267,8 @@ def run(cfg: dict, use_ui: bool) -> None:
     sfx = Sfx(cfg)
     brain = make_brain(cfg)
     assistant = Assistant(cfg, brain, speaker, hub, sfx=sfx)
+    assistant.restart = restart
+    restarted = os.environ.pop(RESTARTED, None)
     if cfg.get("follow_sec", 10) > 0:
         from .audio import listen_once
         assistant.follow = lambda stop: listen_once(wait_sec=cfg["follow_sec"], should_stop=stop)
@@ -265,7 +279,8 @@ def run(cfg: dict, use_ui: bool) -> None:
     if show:
         from .usage import UsageWatcher
         if cfg["ui"].get("usage", True):
-            UsageWatcher(hub, gemini=getattr(brain, "gemini", None), search=getattr(brain, "search", None)).start()
+            UsageWatcher(hub, gemini=getattr(brain, "gemini", None), search=getattr(brain, "search", None),
+                         codex=cfg["codex"]).start()
     if show or notify:
         local = None
         if show:  # 画面の入力欄から、書いて頼めるようにする
@@ -287,7 +302,7 @@ def run(cfg: dict, use_ui: bool) -> None:
     if show:
         url = f"http://localhost:{cfg['ui']['port']}/"
         print(f"状態の画面：{url}")
-        if cfg["ui"]["open_browser"]:
+        if cfg["ui"]["open_browser"] and not restarted:
             open_page(url, cfg["ui"].get("browser", ""))
 
     if cfg["routine"]["enabled"]:

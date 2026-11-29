@@ -387,6 +387,8 @@
 <div id="annot"></div>
 <form id="remote" autocomplete="off">
   <button type="button" class="mic" id="mic" title="話す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
+  <button type="button" id="attachbtn" title="画像を添付" aria-label="画像を添付">＋</button>
+  <input id="imagefile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
   <input id="ask" enterkeyhint="send" placeholder="話すか、ここに書く">
   <button type="button" id="stopbtn" title="止める"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
 </form>
@@ -923,6 +925,19 @@ function renderUsage(u) {
       html += `<div class="u"><div class="uh"><b>GEMINI</b><span>${esc(g.why || "")}</span></div></div>`;
     }
   }
+  const x = u.codex;
+  if (x) {
+    if (x.ok) {
+      const resets = x.windows.filter(w => w.resets_at).map(w => `${w.name}枠 ${whenBack(w.resets_at)}`).join("・");
+      html += `<div class="u"><div class="uh"><b>CODEX</b><span>残り</span></div>
+        ${x.windows.map(w => uRow(esc(w.name), w.left, w.left + "%")).join("")}
+        ${resets ? `<div class="rs">戻る：${esc(resets)}</div>` : ""}</div>`;
+      short.push(`Codex ${x.windows.map(w => w.left + "%").join(" / ")}`);
+    } else {
+      html += `<div class="u"><div class="uh"><b>CODEX</b><span>残り不明</span></div><div class="rs">${esc(x.why || "")}</div></div>`;
+      short.push("Codex 不明");
+    }
+  }
   const t = u.tavily;
   if (t) {
     if (t.ok) {
@@ -1082,7 +1097,7 @@ function pump() {
   const done = () => { nowUtter = null; show(); pump(); };
   if (!window.speechSynthesis) { setTimeout(done, 400 + nowUtter.text.length * 120); return; }
   const u = new SpeechSynthesisUtterance(nowUtter.text);
-  u.lang = "ja-JP"; if (jaVoice) u.voice = jaVoice; u.rate = 1.1;
+  u.lang = "ja-JP"; if (jaVoice) u.voice = jaVoice; u.rate = 1.35;
   u.onend = done; u.onerror = done;
   speechSynthesis.speak(u);
 }
@@ -1093,11 +1108,38 @@ async function post(path, body) {
   if (r.status === 401) location.href = "/login";
   return r.ok;
 }
-function send(text) {
+let attachedImage = null;
+$("attachbtn").addEventListener("click", () => $("imagefile").click());
+$("imagefile").addEventListener("change", () => { attachedImage = $("imagefile").files[0] || null; $("ask").placeholder = attachedImage ? `画像を添付：${attachedImage.name}` : "話すか、ここに書く"; });
+async function send(text) {
   text = String(text || "").trim();
-  if (!text) return;
+  const file = attachedImage;
+  if (!text && !file) return;
   utterQ.length = 0; stopVoice();
   $("ask").value = "";
+  if (file) {
+    attachedImage = null; $("imagefile").value = ""; $("ask").placeholder = "話すか、ここに書く";
+    if (!text) text = "この画像を説明してください";
+    if (file.size > 8 * 1024 * 1024) { $("ask").placeholder = "画像は八メガバイト以下にしてください"; return; }
+    const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); });
+    const uploaded = await fetch("/api/image", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Ray": "1" }, body: JSON.stringify({ data }) });
+    if (!uploaded.ok) { $("ask").placeholder = "画像を送れませんでした"; return; }
+    const result = await uploaded.json();
+    post("/api/ask", { text: `添付画像を確認して、質問に答えてください。画像の場所：${result.path}。質問：${text}` });
+    return;
+  }
+  if (/現在地|今いる場所|ここはどこ|ここから近い|近くの/.test(text)) {
+    if (!navigator.geolocation) {
+      post("/api/ask", { text: `${text}（この画面では位置情報を取得できません）` });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => post("/api/ask", { text: `${text}（現在地の緯度${coords.latitude}、経度${coords.longitude}）` }),
+      () => post("/api/ask", { text: `${text}（位置情報を取得できませんでした。許可と通信環境を確認してください）` }),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
+    return;
+  }
   post("/api/ask", { text });
 }
 function setupRemote() {
@@ -1133,10 +1175,7 @@ function setupTyping() {
   $("ask").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) e.preventDefault(); });
   $("remote").addEventListener("submit", (e) => {
     e.preventDefault();
-    const text = $("ask").value.trim();
-    if (!text) return;
-    $("ask").value = "";
-    post("/api/ask", { text });
+    send($("ask").value);
   });
   $("stopbtn").addEventListener("click", () => post("/api/stop"));
 }

@@ -2,6 +2,7 @@ config.toml
 __pycache__/
 .venv/
 ray.log
+ray/uploads/
 gemini-count.json
 ray/ui/fonts/*.otf
 ray/ui/fonts/*.ttf

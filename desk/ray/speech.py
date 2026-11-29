@@ -143,12 +143,15 @@ class Speaker:
     def __init__(self, cfg: dict, popen=subprocess.Popen, on_voice: Callable[[list[float], int], None] | None = None,
                  which=shutil.which, urlopen=urllib.request.urlopen):
         self.voice = cfg["tts"]["voice"]
-        self.rate = str(cfg["tts"]["rate"])
+        boost = float(cfg["tts"].get("boost", 1.0))
+        self.rate = str(round(cfg["tts"]["rate"] * boost))
         self.popen = popen
         self.on_voice = on_voice
         self.urlopen = urlopen
         # VOICEVOX：声をファイルで受け取って afplay で鳴らす（だめな文は say で）
         self.vv = cfg["tts"]["voicevox"] if cfg["tts"].get("engine") == "voicevox" and which("afplay") else None
+        if self.vv:
+            self.vv = {**self.vv, "speed": round(self.vv.get("speed", 1.0) * boost, 2)}
         self.vv_warned = False
         self.echo = cfg["tts"].get("echo") or {}  # [tts.echo] enabled = true でエコーをかける
         self.lipsync = bool(self.vv) or (

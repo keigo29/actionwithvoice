@@ -9,9 +9,12 @@ text は Claude の返事と同じ形で、「@画面 種類 {JSON}」の行も�
 from __future__ import annotations
 
 import hashlib
+import base64
+import binascii
 import hmac
 import json
 import queue
+import secrets
 import threading
 import time
 import urllib.parse
@@ -25,6 +28,9 @@ PAGE = Path(__file__).resolve().parent / "ui" / "index.html"
 FONTS = Path(__file__).resolve().parent / "ui" / "fonts"
 VENDOR = Path(__file__).resolve().parent / "ui" / "vendor"  # Workstation から写した図を描く部分（ray/wsdiagram.py）
 FONT_TYPES = {".otf": "font/otf", ".ttf": "font/ttf", ".woff": "font/woff", ".woff2": "font/woff2"}
+IMAGE_DIR = Path(__file__).resolve().parent / "uploads"
+IMAGE_TYPES = {"image/png": (".png", b"\x89PNG\r\n\x1a\n"), "image/jpeg": (".jpg", b"\xff\xd8\xff"),
+               "image/webp": (".webp", b"RIFF")}
 
 
 class StateHub:
@@ -166,13 +172,35 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             self._command(path, local, self._body())
 
         def _body(self) -> bytes:
-            n = min(int(self.headers.get("Content-Length") or 0), 65536)
+            limit = 12 * 1024 * 1024 if self.path.split("?", 1)[0] == "/api/image" else 65536
+            n = min(int(self.headers.get("Content-Length") or 0), limit)
             return self.rfile.read(n) if n > 0 else b""
 
         def _command(self, path: str, to: dict, body: bytes) -> None:
             if path == "/api/stop":
                 to["stop"]()
                 self._json(202, {"ok": True})
+                return
+            if path == "/api/image":
+                try:
+                    data = json.loads(body.decode("utf-8"))
+                    header, encoded = str(data["data"]).split(",", 1)
+                    mime = header[5:].split(";", 1)[0]
+                    ext, signature = IMAGE_TYPES[mime]
+                    raw = base64.b64decode(encoded, validate=True)
+                except (ValueError, KeyError, TypeError, UnicodeDecodeError, binascii.Error):
+                    self._json(400, {"error": "画像形式を確認してください"})
+                    return
+                if not raw or len(raw) > 8 * 1024 * 1024 or not raw.startswith(signature):
+                    self._json(400, {"error": "画像は八メガバイト以下で選んでください"})
+                    return
+                if mime == "image/webp" and raw[8:12] != b"WEBP":
+                    self._json(400, {"error": "画像形式を確認してください"})
+                    return
+                IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+                path = IMAGE_DIR / f"{secrets.token_hex(16)}{ext}"
+                path.write_bytes(raw)
+                self._json(202, {"ok": True, "path": str(path)})
                 return
             try:
                 text = str(json.loads(body.decode("utf-8")).get("text") or "").strip()
@@ -186,10 +214,10 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
 
         def do_POST(self):
             path = self.path.split("?", 1)[0]
-            if local and not remote and path in ("/api/ask", "/api/stop"):
+            if local and not remote and path in ("/api/ask", "/api/stop", "/api/image"):
                 self._local_post(path)
                 return
-            if remote and path in ("/login", "/api/ask", "/api/stop"):
+            if remote and path in ("/login", "/api/ask", "/api/stop", "/api/image"):
                 self._remote_post(path)
                 return
             if path != "/notify" or not on_notify:

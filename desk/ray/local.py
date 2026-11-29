@@ -839,7 +839,8 @@ class HybridBrain:
 
         # 「先ほどの話」：保存してある会話を読み直して、Claude にだけ渡す
         past = recall.recent(self.cfg) if not confirmed and recall.wants(text) else []
-        reply = not confirmed and (bool(past) or continues_claude(self.history, text))
+        # 添付画像は、画像を読める Claude に回す
+        reply = not confirmed and (bool(past) or text.startswith("添付画像") or continues_claude(self.history, text))
         # コードの話（と、Codex の問いかけへの返事）は、Claude より先に Codex へ。だめなら下で Claude
         if self.use_codex and not confirmed and not reply and (
                 is_code(text) or continues_claude(self.history, text, by="codex")):
