@@ -1133,10 +1133,11 @@ async function send(text) {
       post("/api/ask", { text: `${text}（この画面では位置情報を取得できません）` });
       return;
     }
+    // 質問の文は外（検索・Gemini）や記録に渡るので、およそ1キロまで粗くしてから送る（ui.py でも粗くする）
     navigator.geolocation.getCurrentPosition(
-      ({ coords }) => post("/api/ask", { text: `${text}（現在地の緯度${coords.latitude}、経度${coords.longitude}）` }),
+      ({ coords }) => post("/api/ask", { text: `${text}（現在地はおよそ緯度${coords.latitude.toFixed(2)}、経度${coords.longitude.toFixed(2)}）` }),
       () => post("/api/ask", { text: `${text}（位置情報を取得できませんでした。許可と通信環境を確認してください）` }),
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
     );
     return;
   }

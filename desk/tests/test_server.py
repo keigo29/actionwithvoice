@@ -84,6 +84,11 @@ class HttpTest(unittest.TestCase):
         self.assertIn("HttpOnly", h["Set-Cookie"])
         self.assertIn("SameSite=Strict", h["Set-Cookie"])
 
+    def test_location_is_coarse_before_it_reaches_ray(self):
+        body = json.dumps({"text": "近くのラーメン（現在地の緯度35.4437081、経度139.6380264）"}).encode()
+        self.assertEqual(self.req("/api/ask", data=body, headers={"X-Ray": "1"})[0], 202)
+        self.assertEqual(self.asked, ["近くのラーメン（現在地の緯度35.44、経度139.64）"])
+
     def test_ask_and_stop(self):
         body = json.dumps({"text": "今日の予定は？"}).encode()
         self.assertEqual(self.req("/api/ask", data=body, headers={"X-Ray": "1"})[0], 202)

@@ -14,6 +14,7 @@ import binascii
 import hmac
 import json
 import queue
+import re
 import secrets
 import threading
 import time
@@ -31,6 +32,14 @@ FONT_TYPES = {".otf": "font/otf", ".ttf": "font/ttf", ".woff": "font/woff", ".wo
 IMAGE_DIR = Path(__file__).resolve().parent / "uploads"
 IMAGE_TYPES = {"image/png": (".png", b"\x89PNG\r\n\x1a\n"), "image/jpeg": (".jpg", b"\xff\xd8\xff"),
                "image/webp": (".webp", b"RIFF")}
+
+
+# 画面から届く位置。小数2桁（およそ1キロ）まで粗くしてから、答える側・検索・記録に渡す
+_COORD_RE = re.compile(r"((?:緯度|経度)\s*)([-+]?\d+\.\d+(?:[eE][-+]?\d+)?)")
+
+
+def coarse_location(text: str) -> str:
+    return _COORD_RE.sub(lambda m: f"{m[1]}{float(m[2]):.2f}", text)
 
 
 class StateHub:
@@ -209,7 +218,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             if not text:
                 self._json(400, {"error": "text が空です"})
                 return
-            to["ask"](text[:2000])
+            to["ask"](coarse_location(text)[:2000])
             self._json(202, {"ok": True})
 
         def do_POST(self):
