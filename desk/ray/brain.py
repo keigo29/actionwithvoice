@@ -146,7 +146,8 @@ def build_command(cfg: dict, session_id: str | None = None, confirmed: bool = Fa
     deny = list(ALWAYS_DENY)
     if me:
         prompt += SELF_PROMPT.format(dir=me)
-        secret = me / "desk" / "config.toml"  # Gemini の鍵が入っている
+    for home in dict.fromkeys(p for p in (me, SELF_DIR) if p):  # 自己改善を切っていても、鍵と合言葉は読ませない
+        secret = home / "desk" / "config.toml"
         deny += [f"Read(/{secret})", f"Edit(/{secret})", f"Write(/{secret})"]  # 「//」で始めると絶対パス
     cmd = [
         c["bin"], "-p",

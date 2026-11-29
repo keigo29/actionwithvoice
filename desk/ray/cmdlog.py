@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import atexit
+import fcntl
 import json
 import subprocess
 import threading
@@ -16,7 +17,39 @@ from pathlib import Path
 from typing import Callable
 
 JST = timezone(timedelta(hours=9))
-_lock = threading.Lock()
+LOCK_FILE = Path.home() / ".cache" / "ray" / "cmd-git.lock"
+
+
+class GitLock:
+    """Cmd の git を1つずつ動かす。別に動いている Ray（iPhone 用の --server）とも順番を待つ
+
+    待たないと、片方の pull が、もう片方の rebase を途中で取り消してしまう。
+    """
+
+    def __init__(self, path: Path = LOCK_FILE):
+        self.path, self.thread, self.file = path, threading.Lock(), None
+
+    def __enter__(self):
+        self.thread.acquire()
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.file = open(self.path, "w")
+            fcntl.flock(self.file, fcntl.LOCK_EX)
+        except OSError:  # 鍵のファイルが作れなくても、この Ray の中の順番は守る
+            self._close()
+        return self
+
+    def __exit__(self, *exc):
+        self._close()  # 閉じると外れる。途中で落ちても OS が外す
+        self.thread.release()
+
+    def _close(self):
+        if self.file:
+            self.file.close()
+            self.file = None
+
+
+_lock = GitLock()
 
 
 LOG_DIR = "Data/ray"

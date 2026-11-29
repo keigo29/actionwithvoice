@@ -91,6 +91,8 @@ Claude 行きと決まった質問のうち、**長い発話**（60字以上）�
 
 Ray の頭をサーバー（Oracle の無料枠など）に置くと、Mac を通さずに、iPhone の Safari で Ray の画面を開いて使えます。プレゼン形式（1文ずつ、その文の場面を出しながら話す）も同じです。聞き取りと読み上げは iPhone がします。入口は Tailscale の中だけで、合言葉でログインした人だけです。
 
+サーバーを借りずに、ふだんの Mac をサーバーにすることもできます（無料・カード不要。Mac が起きている間だけ）。手順は [`server/mac.md`](server/mac.md)。
+
 ```sh
 python -m ray --server     # サーバーで。手順は server/README.md（setup.sh で常駐まで）
 ```

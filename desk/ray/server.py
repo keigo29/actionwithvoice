@@ -99,6 +99,7 @@ def run(cfg: dict) -> None:
     if len(s.get("token") or "") < 16:
         sys.exit("config.toml の [server] token に、16文字以上の合言葉を書いてください"
                  "（python3 -c 'import secrets; print(secrets.token_urlsafe(24))' で作れる）")
+    cfg["self_improve"]["enabled"] = False  # iPhone からは、Ray のコードを書きかえさせない
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     hub = StateHub()
     hub.set(theme=cfg["ui"].get("theme", "blueprint"))

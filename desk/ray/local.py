@@ -696,6 +696,7 @@ class GeminiBrain(_Cancelable):
 
     def ask(self, history: list[tuple[str, str]], text: str, on_text: Callable[[str], None],
             search: bool = False, data: str = "") -> str | None:
+        self._load()  # 別に動いている Ray（iPhone 用）が使った分も数える
         if not self.available() or (search and not self.search_available()):
             return None
         self.count += 1
@@ -718,9 +719,11 @@ class GeminiBrain(_Cancelable):
     def summarize(self, system: str, history: list[tuple[str, str]], text: str,
                   on_text: Callable[[str], None]) -> str | None:
         """検索結果の要約（search.py の受け皿）。Google 検索は使わない（検索の枠を減らさない）"""
+        self._load()
         if not self.available():
             return None
         self.count += 1
+        self._save()
         contents = []
         for q, a in history[-self.c["history"]:]:
             contents += [{"role": "user", "parts": [{"text": q}]}, {"role": "model", "parts": [{"text": a}]}]
