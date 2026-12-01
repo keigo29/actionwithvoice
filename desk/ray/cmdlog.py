@@ -164,6 +164,9 @@ def log_async(cfg: dict, question: str, answer: str, extra: dict | None = None) 
     if not cfg["log"]["enabled"]:
         return
 
+    # どこで話したか。iPhone 用の --server は [log] via を "iphone" にする
+    extra = {**(extra or {}), "via": cfg["log"].get("via", "desk")}
+
     def work():
         try:
             p = write_qa(cfg["cmd_dir"], question, answer, extra=extra, folder=cfg["log"]["dir"])

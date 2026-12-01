@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import shutil
 import subprocess
@@ -64,6 +65,41 @@ def claude_usage(urlopen=urllib.request.urlopen, token=_claude_token) -> dict:
     except (OSError, ValueError) as e:
         return {"ok": False, "why": str(e)[:60]}
     return {"ok": True, "five_hour": _window(data.get("five_hour")), "seven_day": _window(data.get("seven_day"))}
+
+
+SHARED_FILE = Path.home() / ".cache" / "ray" / "claude-usage.json"
+SHARE_SEC = 120        # この秒数のうちは、ほかの Ray（机・iPhone 用）が調べた残りを使う
+BACKOFF_SEC = 600      # 断られた（429 など）あと、聞き直すまで
+KEEP_SEC = 1800        # 断られている間、前の残りを「○時時点」として出しておく長さ
+
+
+def shared_claude_usage(fetch=claude_usage, path: Path = SHARED_FILE, now=time.time) -> dict:
+    """Claude の残り。2つの Ray で分け合い、聞きすぎて断られないようにする"""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        f = open(path, "a+", encoding="utf-8")
+    except OSError:
+        return fetch()
+    with f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        try:
+            d = json.loads(f.read())
+        except ValueError:
+            d = {}
+        t, last, good = now(), d.get("last"), d.get("good")
+        age = t - d.get("at", 0)
+        if not last or age < 0 or age >= (SHARE_SEC if last.get("ok") else BACKOFF_SEC):
+            last = fetch()
+            d = {"at": t, "last": last, "good": {"at": t, "usage": last} if last.get("ok") else good}
+            f.seek(0)
+            f.truncate()
+            f.write(json.dumps(d, ensure_ascii=False))
+            f.flush()
+            good = d["good"]
+    if not last.get("ok") and good and 0 <= t - good["at"] < KEEP_SEC:
+        return {**good["usage"], "as_of": datetime.fromtimestamp(good["at"]).strftime("%H:%M")}
+    return last
 
 
 def tavily_usage(search, urlopen=urllib.request.urlopen) -> dict | None:
@@ -166,6 +202,8 @@ def gemini_usage(gemini) -> dict | None:
         return {"ok": False, "why": "使っていません"}
     if not gemini.key:
         return {"ok": False, "why": "鍵がありません"}
+    if hasattr(gemini, "_load"):
+        gemini._load()  # 別に動いている Ray が使った分も入れる
     gemini.available()  # 日が変わっていれば数を戻す
     limit = c["daily_limit"]
     left = 0 if gemini.exhausted_day == gemini.day else max(0, limit - gemini.count)
@@ -179,7 +217,7 @@ class UsageWatcher:
     """裏で残りを調べて、hub の usage に入れる。返事が終わるたび（待機中に戻ったとき）にも調べ直す"""
 
     def __init__(self, hub, gemini=None, claude_every: float = 300, every: float = 30,
-                 fetch_claude=claude_usage, clock=time.monotonic, search=None, fetch_tavily=tavily_usage,
+                 fetch_claude=shared_claude_usage, clock=time.monotonic, search=None, fetch_tavily=tavily_usage,
                  codex: dict | None = None, fetch_codex=codex_usage):
         self.hub = hub
         self.codex_cfg = codex

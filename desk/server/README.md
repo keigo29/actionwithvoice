@@ -12,7 +12,7 @@ iPhone の Safari（Ray の画面。プレゼン形式）
 ```
 
 - 頭は机の Mac の Ray と同じコードです（`python -m ray --server`）。振り分け・決まった頼みごと・朝のまとめ・図解・グラフも同じです
-- 聞き取りと読み上げは iPhone がします（Whisper・VOICEVOX は使いません）
+- 聞き取りと読み上げは iPhone がします（Whisper は使いません。VOICEVOX は、サーバーで動いていて `[tts] engine = "voicevox"` のときだけ使います）
 - 入口は Tailscale の中だけで、さらに合言葉でログインした人だけです。インターネットには開きません
 - Ray のデータはサーバーに置きません（Cmd は GitHub にあります）。サーバーが消えても、この手順でほかの場所に作り直せます
 

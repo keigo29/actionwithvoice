@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ray</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -108,6 +108,10 @@
   body.stage-on #stagewrap { display: flex; }
   header.bar { display: flex; align-items: center; gap: 16px; padding: 14px 22px; border-bottom: 1px solid var(--line); }
   header.bar .hud { --size: 60px; }
+  #homebtn { flex: none; width: 48px; height: 48px; padding: 0; border: 1px solid var(--line); border-radius: 12px; display: grid; place-items: center;
+    background: var(--panel2); color: var(--fg); cursor: pointer; }
+  #homebtn svg { width: 24px; height: 24px; }
+  #homebtn:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
   header.bar .say { flex: 1; font-size: 19px; line-height: 1.5; }
   header.bar .meta { color: var(--muted); font-size: 13px; text-align: right; white-space: nowrap; }
   /* 中身は最大 1600px の列にして、画面の真ん中に置く（左右の余白を同じにする） */
@@ -203,7 +207,9 @@
   .calc .res { font-size: 1.6em; color: var(--hi); }
   .confirm { max-width: 720px; margin: 8vh auto 0; text-align: center; border: 2px solid var(--confirm); }
   .confirm .yn { display: flex; justify-content: center; gap: 18px; margin-top: 20px; font-size: 1.2em; }
-  .confirm .yn span { padding: 8px 24px; border-radius: 999px; background: var(--panel2); }
+  .confirm .yn button { min-width: 120px; min-height: 48px; padding: 8px 24px; border: 1px solid var(--muted); border-radius: 999px; background: var(--panel2); color: inherit; font: inherit; cursor: pointer; }
+  .confirm .yn button:hover, .confirm .yn button:focus-visible { outline: 2px solid var(--confirm); }
+  .confirm .yn button:disabled { opacity: .5; cursor: default; }
   svg:not(.ws-svg) text { fill: var(--muted); font-size: 12px; }
   /* ---- 図（Mermaid）。色は JS（mermaidLook）が見た目ごとに渡す。ここは線の太さ・角・光らせ方・出し方 ---- */
   .diagram { --mm-accent: var(--neon); --mm-dim: .55;
@@ -254,7 +260,7 @@
   /* 置き場所は JS（placeUsage）が、注記の札と同じ左の列にそろえる。狭い画面では右下 */
   #usage { position: fixed; right: 20px; bottom: 18px; display: grid; gap: 10px; width: 250px;
     font-size: 12px; color: var(--muted); letter-spacing: .04em; }
-  #usage:empty { display: none; }
+  #usage:empty, #usage .line { display: none; }
   #usage { transform-origin: top left; }
   #usage.compact { gap: 5px; }
   #usage.compact .u { padding: 5px 9px; }
@@ -341,19 +347,40 @@
   @media (prefers-reduced-motion: reduce) { .hud *, #stage { animation: none !important; } #stage, header.bar .say, header.bar .meta { transition: none; } }
   /* ================= iPhone から使う画面（サーバーの Ray。window.RAY_REMOTE） ================= */
   #remote { display: none; }
-  body.remote #remote { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; gap: 10px; align-items: center;
-    padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--bg) 88%, transparent);
+  body.remote #remote { display: flex; flex-wrap: wrap; z-index: 20; align-items: center; background: color-mix(in srgb, var(--bg) 88%, transparent);
     border-top: 1px solid var(--line); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-  body.remote #remote input { flex: 1; min-width: 0; font: 16px var(--font); color: var(--fg); background: var(--panel);
-    border: 1px solid var(--line); border-radius: 999px; padding: 11px 16px; }
-  body.remote #remote button { flex: none; width: 52px; height: 52px; border-radius: 50%; border: 0; display: grid; place-items: center;
-    background: var(--panel2); color: var(--fg); }
-  body.remote #remote button.mic { width: 60px; height: 60px; background: var(--neon); color: #000; }
-  [data-theme="blueprint"] body.remote #remote button.mic { color: #fff; }
-  body.remote #remote button.mic.on { background: var(--confirm); animation: shine 1s ease-in-out infinite alternate; }
+  /* 入力バー：1本の枠の中に、左から 添付・入力・話す・（送る か 止める）を入れる */
+  #askbar { display: contents; }  /* 机の画面は、これまでどおりの並び */
+  body.typing #sendbtn { display: none !important; }
+  body.remote #askbar { display: flex; flex: 1 1 100%; min-width: 0; align-items: center; gap: 0; padding: 3px; border: 1px solid var(--muted); border-radius: 28px; background: var(--panel); }
+  body.remote #askbar:focus-within { border-color: var(--fg); }
+  body.remote #remote input#ask { order: 2; flex: 1; min-width: 0; height: 48px; font: 16px var(--font); color: var(--fg); background: transparent; border: 0; outline: 0; border-radius: 0; padding: 0 8px; }
+  body.remote #attachbtn { order: 1; }
+  body.remote #remote button.mic { order: 3; }
+  body.remote #stopbtn, body.remote #sendbtn { order: 4; }
+  body.remote #remote button { flex: none; width: 48px; height: 48px; border-radius: 50%; border: 0; padding: 0; display: grid; place-items: center;
+    background: transparent; color: var(--fg); }
+  body.remote #remote #sendbtn { background: var(--fg); color: var(--panel); margin-left: 8px; }
+  body.remote:not(.typed) #remote #sendbtn, body.remote.typed #remote #stopbtn, body.remote:not(.working) #remote #stopbtn { display: none; }
+  /* 話すボタン：待機は地のまま、準備中は輪が回る、聞いている間だけ緑で塗って波紋を出す（色だけに頼らず、上の行に文字でも出す） */
+  body.remote { --mic-on: #1f7a4d; }
+  body.remote #remote button.mic { position: relative; border: 2px solid transparent; }
+  body.remote[data-mic="prep"] #remote button.mic { border: 2px dashed var(--fg); animation: micspin 2s linear infinite; }
+  body.remote[data-mic="prep"] #remote button.mic svg { animation: micspin 2s linear infinite reverse; }
+  body.remote[data-mic="on"] #remote button.mic { background: var(--mic-on); border-color: var(--mic-on); color: #fff; }
+  body.remote[data-mic="on"] #remote button.mic::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--mic-on); animation: micwave 1.4s ease-out infinite; pointer-events: none; }
+  @keyframes micspin { to { transform: rotate(360deg); } }
+  @keyframes micwave { from { transform: scale(1); opacity: .9; } to { transform: scale(1.35); opacity: 0; } }
+  #micline { display: none; }
+  body.remote #micline { display: flex; flex: 1 0 100%; align-items: center; justify-content: center; gap: 8px; min-height: 24px; font: 400 16px/24px var(--font); color: var(--muted); }
+  #micline svg { width: 24px; height: 24px; flex: none; }
+  body.remote #micline.on { color: var(--mic-on); } body.remote #micline.act { color: var(--fg); } body.remote #micline.ng { color: var(--confirm); }
+  #micline i { display: none; align-items: center; gap: 4px; height: 24px; }
+  body.remote.level #micline.on i { display: flex; }  /* 音の大きさは、録音しているときだけわかる */
+  #micline i b { width: 4px; border-radius: 2px; height: 4px; background: currentColor; transition: height .1s linear; }
+  body.remote #label, body.remote #label2 { display: none; }  /* 状態は、話すボタンの上の行に出す */
+  @media (prefers-reduced-motion: reduce) { body.remote #remote button.mic, body.remote #remote button.mic * , body.remote #remote button.mic::after { animation: none !important; } }
   body.remote #remote button svg { width: 24px; height: 24px; }
-  body.remote #home, body.remote #stage { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
-  body.remote #usage { display: none; }
   body.remote .diagram svg { max-height: calc(100dvh - 330px - env(safe-area-inset-bottom)); }  /* 下のボタンの列に隠れないように */
   /* 机の Ray の入力欄（window.RAY_TYPING）。声は Mac が聞くので、マイクのボタンは出さない */
   body.typing #remote { display: flex; position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px; z-index: 20; gap: 8px;
@@ -394,11 +421,73 @@
   @media (max-width: 900px) { body.typing #powerbar { bottom: 80px; } body.typing #usage { bottom: 136px; }
     body.typing #home, body.typing #stage { padding-bottom: 136px; } }
   body.typing .diagram svg { max-height: calc(100dvh - 310px); }
+  /* iPhone から使う画面の骨組み：画面ぴったりの縦の列（中身だけが縦に動く）。横には動かさない。下の列と中身は重ねない */
+  body.remote { position: fixed; inset: 0; height: var(--vh, 100dvh); display: flex; flex-direction: column; overflow: hidden;
+    overscroll-behavior: none; touch-action: manipulation; -webkit-text-size-adjust: 100%; }
+  body.remote #home, body.remote #stagewrap { flex: 1; min-height: 0; min-width: 0; height: auto; }
+  body.remote #stage { min-height: 0; min-width: 0; overflow: hidden auto; overscroll-behavior: contain; overflow-wrap: anywhere; padding-bottom: 24px; }
+  body.remote #home { padding-top: env(safe-area-inset-top); padding-bottom: 16px; }
+  body.remote header.bar { padding-top: calc(8px + env(safe-area-inset-top)); flex: none; min-width: 0; }
+  body.remote #remote { position: static; flex: none; order: 9; gap: 8px; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); }
+  body.remote.keys #remote { padding-bottom: 8px; }
+  /* 使える残り：ふだんは薄い文字の1行だけ。押すと、PC と同じ札を2列で開く
+     （聞いている・考えている・話している・画面を出している・書いている間は、字幕などを優先して出さない） */
+  body.remote #usage { position: static; flex: none; order: 8; width: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+    max-height: 60%; overflow-y: auto; padding: 8px 16px; font-size: 16px; line-height: 24px; }
+  body.remote #usage:empty, body.remote.stage-on #usage, body.remote.keys #usage, body.remote.working #usage, body.remote:not([data-mic="off"]) #usage { display: none; }
+  body.remote #usage .line { grid-column: 1 / -1; min-height: 32px; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--muted); text-align: center; }
+  body.remote #usage .line svg { flex: none; } body.remote #usage .line .nb { display: inline-block; }
+  body.remote #usage.open .line svg { transform: rotate(180deg); }
+  body.remote #usage:not(.open) .u { display: none; }
+  body.remote:has(#usage.open) #home :is(.text, .q) { display: none; }
+  body.remote #usage .u { min-width: 0; padding: 8px; }
+  body.remote #usage .uh { flex-wrap: wrap; gap: 0 8px; margin-bottom: 0; }
+  body.remote #usage .uh span { color: var(--muted); }
+  body.remote #usage .uh b { font-weight: 400; }
+  body.remote #usage .ur { grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; margin-top: 0; }
+  body.remote #usage .ur > span:first-child { order: 1; } body.remote #usage .ur > :last-child { order: 2; } body.remote #usage .ur .track { order: 3; grid-column: 1 / 3; }
+  body.remote #usage .ur > span:nth-child(2) { order: 2; } body.remote #usage .ur > span.v:empty { display: none; }
+  body.remote #usage .rs { grid-column: 1 / -1; font-size: 16px; opacity: 1; margin-top: 0; }
+  body.remote #usage .uh:only-child, body.remote #usage .uh + .rs:last-child { margin: 0; }
+  body.remote #home { gap: 16px; overflow: hidden; }
+  body.remote #home .text { min-height: 0; flex: 0 1 auto; max-height: 45%; } body.remote #home .q:empty, body.remote #home .text:empty { display: none; }
   @media (max-width: 600px) {
-    body.remote .hud { --size: min(58vw, 42vh); }
-    body.remote header.bar .hud { --size: 44px; }
-    body.remote #stage { padding-left: 12px; padding-right: 12px; }
-    body.remote h2.ttl { font-size: 1.15em; }
+    body.remote .hud { --size: min(58vw, 30vh); }
+    body.remote .text { max-width: calc(100vw - 32px); overflow-y: auto; }
+    /* 上の帯：左に円、右に字幕と状態。残りの回数は出さない（長くて幅を押し広げる） */
+    body.remote header.bar { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 4px 16px; padding-left: 16px; padding-right: 16px; padding-bottom: 8px; }
+    body.remote header.bar .hud { --size: 48px; grid-row: 1 / 3; align-self: center; }
+    body.remote header.bar .say { font-size: 16px; line-height: 24px; max-height: 96px; overflow-y: auto; }
+    body.remote header.bar .meta { display: flex; gap: 16px; text-align: left; font-size: 16px; line-height: 24px; }
+    body.remote #usage2 { display: none; }
+    body.remote #stage { padding: 16px 16px 24px; font-size: 16px; }
+    body.remote h2.ttl { font-size: 20px; line-height: 1.4; }
+    body.remote .pill { font-size: 14px; }
+    /* 予定：7列は入らないので、日ごとに1行。月は予定のある日（と今日）だけ */
+    body.remote .week { grid-template-columns: minmax(0, 1fr); }
+    body.remote .week .day { min-height: 0; padding: 8px 16px; display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 0 8px; align-items: start; }
+    body.remote .week .day .dh { grid-row: 1 / 99; margin: 4px 0; font-size: 16px; }
+    body.remote .week .day .ev { grid-column: 2; font-size: 16px; padding: 4px 8px; margin: 4px 0; }
+    body.remote .week.month > :not(.day), body.remote .week.month .day:not(.today):not(:has(.ev)) { display: none; }
+    body.remote .ev .t { display: block; }
+    body.remote .tl { grid-template-columns: 56px minmax(0, 1fr); gap: 8px; }
+    body.remote .tl .ev .t { display: inline; }
+    /* 一覧・表・グラフ */
+    body.remote .row { flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; }
+    body.remote .row > span:not(.box):not(.due):not(.pill) { flex: 1 1 60%; min-width: 0; }
+    body.remote .row .due { white-space: nowrap; }
+    body.remote .bar2 { grid-template-columns: 5.5em minmax(0, 1fr) auto; gap: 8px; }
+    body.remote .grid { --habit: 6.5em; --streak: 8em; --cell: 40px; overflow-x: auto; }
+    body.remote .card { padding: 16px; overflow-x: auto; }
+    body.remote .card:not(.diagram) > svg { overflow: visible; }
+    body.remote .card:not(.diagram) > svg text { font-size: 30px !important; }  /* グラフは縮めて全部見せるので、字を大きくする */
+    body.remote th, body.remote td { padding: 8px; min-width: 5em; overflow-wrap: normal; }
+    body.remote .lines div { grid-template-columns: 2em minmax(0, 1fr); gap: 8px; padding: 0; }
+    body.remote .web { grid-template-columns: minmax(0, 1fr) !important; }
+    body.remote .calc { font-size: 16px; }
+    body.remote .diagram { padding: 16px 8px; overflow: hidden; }
+    body.remote .diagram svg { max-height: none; }
+    body.remote .confirm { margin-top: 16px; }
   }
 </style>
 </head>
@@ -411,6 +500,7 @@
   </div>
   <div id="stagewrap">
     <header class="bar">
+      <button type="button" id="homebtn" aria-label="ホームに戻る" title="ホームに戻る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
       <div class="hud" id="orb2" data-state="idle"></div>
       <div class="say" id="say"></div>
       <div class="meta"><div id="label2"></div><div id="page"></div><div class="um" id="usage2"></div></div>
@@ -421,11 +511,15 @@
 <div id="annot"></div>
 <div id="talk" role="log" aria-label="会話ログ" tabindex="0"></div>
 <form id="remote" autocomplete="off">
+  <div id="micline" role="status" aria-live="polite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg><span></span><i aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></i></div>
+  <div id="askbar">
   <button type="button" class="mic" id="mic" title="話す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
   <button type="button" id="attachbtn" title="画像を添付" aria-label="画像を添付"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
   <input id="imagefile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
   <input id="ask" enterkeyhint="send" placeholder="話すか、ここに書く">
   <button type="button" id="stopbtn" title="話を止める" aria-label="話を止める"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+  <button type="submit" id="sendbtn" title="送る" aria-label="送る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
+  </div>
 </form>
 <div id="powerbar">
   <button type="button" id="restartbtn" aria-label="Ray を再起動" title="Ray を再起動"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
@@ -483,7 +577,7 @@ R.todos = (d) => `<h2 class="ttl">${esc(d.title)}</h2>
 
 R.habits = (d) => {
   const n = d.days.length;
-  const cols = `12em repeat(${n}, minmax(18px, ${n > 10 ? "1fr" : "54px"})) 7em`;
+  const cols = `var(--habit, 12em) repeat(${n}, minmax(var(--cell, 18px), ${n > 10 ? "1fr" : "54px"})) var(--streak, 7em)`;
   return `<h2 class="ttl">${esc(d.title)}</h2><div class="grid" style="grid-template-columns:${cols}">
     <div></div>${d.days.map((x) => `<div class="muted" style="text-align:center;font-size:.75em" title="${esc(x.rest)}">${n > 10 ? +x.date.slice(8) : md(x.date) + "<br>" + x.dow}</div>`).join("")}<div></div>
     ${d.habits.map((h) => `<div class="${hits(d.highlight, h.name) ? "hl" : ""}" style="padding:4px 6px">${esc(h.name)}</div>
@@ -576,7 +670,7 @@ R.calc = (d) => `<h2 class="ttl">${esc(d.title || "計算")}</h2><div class="car
   ${(d.steps || []).map((s) => `<div class="muted">= ${esc(s)}</div>`).join("")}<div class="res">= ${esc(d.result)}</div></div>`;
 
 R.confirm = (d) => `<div class="card confirm"><div class="muted">確認</div><h2 class="ttl" style="margin-top:10px">${esc(d.action || d.text)}</h2>
-  <div class="yn"><span>はい</span><span>いいえ</span></div></div>`;
+  <div class="yn"><button type="button" data-yn="はい">はい</button><button type="button" data-yn="いいえ">いいえ</button></div></div>`;
 
 /* 図（Mermaid）。ライブラリは最初に使うときだけ読む。Workstation から写した手元のもの（ray/ui/vendor/）を使い、無ければネットから */
 const MERMAID_URLS = ["/vendor/mermaid.min.js", "https://cdn.jsdelivr.net/npm/mermaid@11.12.0/dist/mermaid.min.js"];
@@ -948,12 +1042,12 @@ function renderUsage(u) {
   if (c.ok) {
     const f = c.five_hour, w = c.seven_day;
     const resets = [f && f.resets_at ? `5時間枠 ${whenBack(f.resets_at)}` : "", w && w.resets_at ? `週 ${whenBack(w.resets_at)}` : ""].filter(Boolean).join("・");
-    html += `<div class="u"><div class="uh"><b>CLAUDE</b><span>Pro の残り</span></div>
+    html += `<div class="u"><div class="uh"><b>CLAUDE</b><span>Pro の残り</span>${c.as_of ? `<span class="st">${esc(c.as_of)} 時点</span>` : ""}</div>
       ${f ? uRow("5時間", f.left, f.left + "%") : ""}${w ? uRow("1週間", w.left, w.left + "%") : ""}
       ${resets ? `<div class="rs">戻る：${esc(resets)}</div>` : ""}</div>`;
     short.push(`Claude ${f ? f.left + "%" : "?"}${w ? " / 週" + w.left + "%" : ""}`);
   } else {
-    html += `<div class="u"><div class="uh"><b>CLAUDE</b><span>残り不明</span></div><div class="rs">${esc(c.why || "")}</div></div>`;
+    html += `<div class="u"><div class="uh"><b>CLAUDE</b><span class="st">残り不明</span></div><div class="rs">${esc(c.why === "エラー 429" ? "聞きすぎのため、少しあとで調べ直します" : c.why || "")}</div></div>`;
     short.push("Claude 不明");
   }
   if (g) {
@@ -966,7 +1060,7 @@ function renderUsage(u) {
         <div class="rs">ふつう ${g.limit}回まで・${g.reset_hour}:00 に戻る</div></div>`;
       short.push(`Gemini ${g.left}回${g.search_on ? (g.search ? (g.search_limit ? ` / 検索${Math.max(0, g.search_limit - g.search_used)}回` : "") : " / 検索0回") : ""}`);
     } else {
-      html += `<div class="u"><div class="uh"><b>GEMINI</b><span>${esc(g.why || "")}</span></div></div>`;
+      html += `<div class="u"><div class="uh"><b>GEMINI</b><span class="st">${esc(g.why || "")}</span></div></div>`;
     }
   }
   const x = u.codex;
@@ -978,7 +1072,7 @@ function renderUsage(u) {
         ${resets ? `<div class="rs">戻る：${esc(resets)}</div>` : ""}</div>`;
       short.push(`Codex ${x.windows.map(w => w.left + "%").join(" / ")}`);
     } else {
-      html += `<div class="u"><div class="uh"><b>CODEX</b><span>残り不明</span></div><div class="rs">${esc(x.why || "")}</div></div>`;
+      html += `<div class="u"><div class="uh"><b>CODEX</b><span class="st">残り不明</span></div><div class="rs">${esc(x.why || "")}</div></div>`;
       short.push("Codex 不明");
     }
   }
@@ -990,10 +1084,18 @@ function renderUsage(u) {
         <div class="rs">${t.limit}回まで・${t.used}回 使用${t.plan ? `（${esc(t.plan)}）` : ""}</div></div>`;
       short.push(`Tavily ${t.left}回`);
     } else {
-      html += `<div class="u"><div class="uh"><b>TAVILY</b><span>${esc(t.why || "")}</span></div></div>`;
+      html += `<div class="u"><div class="uh"><b>TAVILY</b><span class="st">${esc(t.why || "")}</span></div></div>`;
     }
   }
-  $("usage").innerHTML = html;
+  // iPhone の1行：Claude と Gemini。ほかは、残り2割を切ったものだけ足す
+  const brief = [];
+  if (c.ok) { const n = [c.five_hour, c.seven_day].filter(Boolean).map(w => w.left); if (n.length) brief.push(`Claude ${Math.min(...n)}%`); }
+  else brief.push("Claude 不明");
+  if (g) brief.push(g.ok ? `Gemini ${g.left}回` : "Gemini 不明");
+  if (x && x.ok && x.windows.length && Math.min(...x.windows.map(w => w.left)) <= 20) brief.push(`Codex ${Math.min(...x.windows.map(w => w.left))}%`);
+  if (t && t.ok && t.left <= t.limit * .2) brief.push(`Tavily ${t.left}回`);
+  const line = `<div class="line"><span>残り ${brief.map((b, i) => `<span class="nb">${esc((i ? "・" : "") + b)}</span>`).join("")}</span><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>`;
+  $("usage").innerHTML = line + html;
   $("usage2").textContent = short.join("・");
   placeUsage();
 }
@@ -1014,6 +1116,7 @@ function columns() {
   return { r, cx, cy, R, lx, tx };
 }
 function placeUsage() {
+  if (window.RAY_REMOTE) return;  // iPhone は CSS で並べる
   const U = $("usage");
   const r = $("orb").getBoundingClientRect();
   U.classList.remove("compact"); U.style.transform = "";
@@ -1119,7 +1222,10 @@ function apply(s) {
   $("say").textContent = s.text || "";
   document.body.classList.toggle("zoom", !!s.zoom);
   const uk = JSON.stringify(s.usage || null); if (uk !== lastUsage) { renderUsage(s.usage); lastUsage = uk; }
-  const on = !!s.scene;
+  lastApplied = s;
+  // ホームに戻ったあとは、同じ頼みの画面を出し直さない。画面が消えるか、次の頼みになったら元に戻す
+  if (homeFor !== null && (!s.scene || (s.question || "") !== homeFor)) homeFor = null;
+  const on = !!s.scene && homeFor === null;
   setStage(on);
   if (on) {
     $("page").textContent = s.scene.total > 1 ? `${s.scene.index + 1} / ${s.scene.total}` : "";
@@ -1129,22 +1235,58 @@ function apply(s) {
   } else lastScene = "";
 }
 window.__apply = apply;
+/* ---------- 確認の「はい」「いいえ」ボタン ---------- */
+$("stage").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-yn]");
+  if (!b) return;
+  const both = b.parentElement.querySelectorAll("button");
+  both.forEach((x) => { x.disabled = true; });  // 2回押して、2回頼まないように
+  if (REMOTE) { unlock(true); stopVoice(); sfx("ack"); }
+  const ok = await post("/api/ask", { text: b.dataset.yn }).catch(() => false);
+  if (!ok) both.forEach((x) => { x.disabled = false; });  // 送れなかったら、もう一度押せる
+});
+/* ---------- ホーム（円の画面）に戻る ---------- */
+var homeFor = null, lastApplied = null;
+$("homebtn").addEventListener("click", () => {
+  const s = lastApplied;
+  if (!s || !s.scene) return;
+  if (REMOTE) stopVoice();
+  // 話している・考えている途中は止める。確認待ちは、答えを待ったままにする
+  if (s.state !== "idle" && s.state !== "confirm") post("/api/stop");
+  homeFor = s.question || "";
+  apply(lastApplied);
+});
 /* ---------- iPhone から使う（サーバーの Ray）----------
    サーバーは、読み上げる文とその文の場面（utter）を先に送ってくる。ここで順番に読み上げ、
    その文を話し始めるときに、その場面を出す（机の Ray が声に合わせて画面を切り替えるのと同じ）。
    聞き取りも読み上げも iPhone がする（Safari の音声認識と読み上げ） */
 const REMOTE = !!window.RAY_REMOTE;
-let latest = null, lastUtter = null, lastCut = 0, nowUtter = null;
+let latest = null, lastUtter = null, lastCut = 0, nowUtter = null, pumping = false, listening = false;
+let micState = "off", heard = "", micError = "", micErrorT = 0, linked = true;
 const utterQ = [];
-function show() {
+function show(quiet) {
   if (!latest) return;
-  apply(nowUtter ? { ...latest, state: "speaking", text: nowUtter.text, scene: nowUtter.scene } : latest);
+  // 次の文の声を待つ間は、サーバーが先に進めた場面を出さない
+  let s = nowUtter ? { ...latest, state: "speaking", text: nowUtter.text, scene: nowUtter.scene }
+    : pumping || utterQ.length ? { ...latest, state: "thinking", scene: shownScene } : latest;
+  // 「聞いている」は、この iPhone のマイクが動いている間だけ。サーバー側の listening（割り込みの印）は出さない
+  if (micState === "on" || micState === "prep") s = { ...s, state: micState === "on" ? "listening" : s.state, text: micState === "on" ? heard || "話してください" : s.text };
+  else if (s.state === "listening") s = { ...s, state: "thinking" };
+  shownScene = s.scene;
+  const kind = s.scene ? s.scene.kind : null;
+  if (kind !== shownKind) { if (!quiet) sfx(kind ? "open" : "close"); shownKind = kind; }
+  apply(s);
+  micLine(s);
 }
 function onState(s) {
   latest = s;
+  if (lastUtter !== null) {  // Ray が起動し直すと番号が1から始まる。前の番号のままだと、しばらく話さなくなる
+    if ((s.utter ? s.utter.id : 0) < lastUtter) lastUtter = 0;
+    if ((s.cut || 0) < lastCut) lastCut = s.cut || 0;
+  }
   if (lastUtter === null) { lastUtter = s.utter ? s.utter.id : 0; lastCut = s.cut || 0; }  // つないだときの古い文は話さない
-  if ((s.cut || 0) > lastCut) { lastCut = s.cut; utterQ.length = 0; stopVoice(); }
-  if (s.utter && s.utter.id > lastUtter) { lastUtter = s.utter.id; utterQ.push(s.utter); pump(); }
+  if ((s.cut || 0) > lastCut) { lastCut = s.cut; stopVoice(); }
+  if (s.utter && s.utter.id > lastUtter) { lastUtter = s.utter.id; const u = { ...s.utter }; prepare(u); utterQ.push(u); pump(); }
   show();
 }
 let jaVoice = null;
@@ -1153,22 +1295,95 @@ function pickVoice() {
   jaVoice = vs.find((v) => /ja/i.test(v.lang) && /Kyoko|O-Ren|Hattori/i.test(v.name)) || vs.find((v) => /ja/i.test(v.lang)) || null;
 }
 if (window.speechSynthesis) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
-function pump() {
-  if (nowUtter || !utterQ.length) return;
-  nowUtter = utterQ.shift();
-  show();
-  const done = () => { nowUtter = null; show(); pump(); };
-  if (!window.speechSynthesis) { setTimeout(done, 400 + nowUtter.text.length * 120); return; }
-  const u = new SpeechSynthesisUtterance(nowUtter.text);
+/* 音：声（Mac の VOICEVOX が作る。utter.audio）と効果音は Web Audio で鳴らす。声が取れない・鳴らせないときは iPhone の声で読む */
+const AC = window.AudioContext || window.webkitAudioContext;
+let actx = null, source = null, turn = 0, booted = false, shownKind = null, shownScene = null;
+const sounds = {};
+let granted = false;  // マイクが一度でも許可されたか。それまでは音の種類を変えない（変えると、許可の画面が出ずに断られることがある）
+function session(type) { if (!granted) return; try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) { /* 古い iOS */ } }
+async function running() {
+  if (!actx) return false;
+  if (actx.state !== "running") {  // 電話・マイク・ほかのアプリで止められたあと
+    try { await Promise.race([actx.resume(), new Promise((r) => setTimeout(r, 800))]); } catch (e) { /* 下で確かめる */ }
+  }
+  return actx.state === "running";
+}
+function decode(data) { return new Promise((ok, ng) => { const p = actx.decodeAudioData(data, ok, ng); if (p && p.catch) p.catch(ng); }); }
+function loadSounds() {
+  for (const name of ["boot", "open", "close", "listen", "ack"]) {
+    fetch(`/sfx/${name}`, { credentials: "same-origin" }).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject()))
+      .then(decode).then((b) => { sounds[name] = b; if (name === "boot" && booted === "wait") { booted = true; sfx("boot"); } }).catch(() => {});
+  }
+}
+async function sfx(name) {
+  if (!sounds[name] || !(await running())) return;
+  const n = actx.createBufferSource(), g = actx.createGain();
+  g.gain.value = window.RAY_VOLUME ?? .5; n.buffer = sounds[name];
+  n.connect(g); g.connect(actx.destination); n.start();
+}
+function levels(buffer, step = 40) {  // 円の内側の光を、声の大きさに合わせる（speech.envelope と同じ）
+  const d = buffer.getChannelData(0), n = Math.max(1, Math.round(buffer.sampleRate * step / 1000)), rms = [];
+  for (let i = 0; i < d.length; i += n) {
+    let sum = 0; const end = Math.min(d.length, i + n);
+    for (let j = i; j < end; j++) sum += d[j] * d[j];
+    rms.push(Math.sqrt(sum / (end - i)));
+  }
+  const top = rms.reduce((m, x) => Math.max(m, x), 0) || 1;
+  return { step, env: rms.map((x) => Math.pow(x / top, .7)) };
+}
+function prepare(u) {  // 話す番が来る前に、声を取っておく
+  if (!u.audio || !actx) return;
+  u.abort = new AbortController();
+  u.sound = fetch(u.audio, { credentials: "same-origin", signal: u.abort.signal })
+    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))).then(decode).catch(() => null);
+}
+function phoneVoice(text, done) {
+  if (!window.speechSynthesis) { setTimeout(done, 400 + text.length * 120); return; }
+  const u = new SpeechSynthesisUtterance(text);
   u.lang = "ja-JP"; if (jaVoice) u.voice = jaVoice; u.rate = 1.35;
   u.onend = done; u.onerror = done;
   speechSynthesis.speak(u);
 }
-function stopVoice() { nowUtter = null; if (window.speechSynthesis) speechSynthesis.cancel(); show(); }
+async function pump() {
+  if (nowUtter || pumping || !utterQ.length) return;
+  const mine = turn, u = utterQ.shift();
+  pumping = true;
+  const buffer = u.sound ? await u.sound : null;   // 声ができるまでは、前の場面のまま
+  const ok = buffer && (await running());
+  if (mine !== turn) return;                       // 待っている間に止められた
+  pumping = false; nowUtter = u;
+  show();
+  let ended = false;
+  const done = () => { if (ended || mine !== turn) return; ended = true; source = null; nowUtter = null; if (utterQ.length) pump(); else show(); };
+  if (!ok) { phoneVoice(u.text, done); return; }
+  source = actx.createBufferSource();
+  source.buffer = buffer; source.connect(actx.destination); source.onended = done;
+  source.start();
+  voice = levels(buffer); voiceT0 = performance.now();
+  setTimeout(() => { if (actx.state !== "running") done(); }, buffer.duration * 1000 + 1500);  // 途中で音が止められても、次へ進む
+}
+function stopVoice() {
+  turn++; pumping = false; nowUtter = null;
+  for (const u of utterQ) if (u.abort) u.abort.abort();
+  utterQ.length = 0;
+  if (source) { source.onended = null; try { source.stop(); } catch (e) { /* もう終わっている */ } source = null; }
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  show(true);  // 止めただけで場面が変わっても、開く・閉じる音は鳴らさない
+}
+function unlock(quiet, mic) {  // iPhone は、押したときに1回鳴らさないと、あとで鳴らせない
+  if (!mic) session("playback");   // マナーモードでも鳴らす
+  if (!actx && AC) { actx = new AC(); loadSounds(); }
+  if (actx) {
+    if (actx.state !== "running") actx.resume().catch(() => {});
+    const n = actx.createBufferSource(); n.buffer = actx.createBuffer(1, 1, 22050); n.connect(actx.destination); n.start();
+  }
+  if (window.speechSynthesis && !speechSynthesis.speaking) speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+  if (!booted) { booted = quiet ? true : "wait"; }
+}
 async function post(path, body) {
   const r = await fetch(path, { method: "POST", credentials: "same-origin",
     headers: { "Content-Type": "application/json", "X-Ray": "1" }, body: JSON.stringify(body || {}) });
-  if (r.status === 401) location.href = "/login";
+  if (r.status === 401) location.reload();  // ログインの画面になる（アドレスは変えない）
   return r.ok;
 }
 let attachedImage = null;
@@ -1178,7 +1393,8 @@ async function send(text) {
   text = String(text || "").trim();
   const file = attachedImage;
   if (!text && !file) return;
-  utterQ.length = 0; stopVoice();
+  stopVoice();
+  if (REMOTE) sfx("ack");
   $("ask").value = "";
   if (file) {
     attachedImage = null; $("imagefile").value = ""; $("ask").placeholder = "話すか、ここに書く";
@@ -1206,31 +1422,185 @@ async function send(text) {
   }
   post("/api/ask", { text });
 }
+/* 話すボタンの上の1行：いまマイクが動いているかを、アイコンと文字で出す */
+const LUCIDE = {
+  mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>',
+  off: '<line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/>',
+  wait: '<path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/>',
+  talk: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
+  ask: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+  bad: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+};
+let micShown = "";
+function micLine(s) {
+  if (!REMOTE) return;
+  const [cls, icon, text] = !linked ? ["ng", "bad", "つながっていません"]
+    : micState === "prep" ? ["act", "wait", "マイクを準備しています"]
+    : micState === "on" ? ["on", "mic", "聞いています"]
+    : micError ? ["ng", "bad", micError]
+    : s.state === "confirm" ? ["act", "ask", "確認待ち：はい／いいえ"]
+    : s.state === "speaking" ? ["act", "talk", "話しています（マイクはオフ）"]
+    : s.state === "thinking" ? ["act", "wait", "考えています（マイクはオフ）"]
+    : ["", "off", "待機中：押して話す"];
+  document.body.dataset.mic = micState;
+  document.body.classList.toggle("working", s.state === "thinking" || s.state === "speaking");
+  $("mic").setAttribute("aria-label", micState === "on" ? "話し終える" : "話す");
+  $("mic").setAttribute("aria-pressed", String(micState === "on"));
+  $("ask").placeholder = micState === "on" ? "もう一度押すと送る" : attachedImage ? `画像を添付：${attachedImage.name}` : "ここに書く";
+  if (micShown === cls + text) return;
+  micShown = cls + text;
+  const el = $("micline");
+  el.className = cls; el.querySelector("svg").innerHTML = LUCIDE[icon]; el.querySelector("span").textContent = text;
+}
+function micLevel(v) { [...document.querySelectorAll("#micline i b")].forEach((b, i) => { b.style.height = `${4 + 18 * Math.min(1, v * [.6, .85, 1, .85, .6][i])}px`; }); }
+function setMic(state, error = "") {
+  micState = state; listening = state !== "off";
+  micError = error; clearTimeout(micErrorT);
+  if (error) micErrorT = setTimeout(() => { micError = ""; show(); }, 6000);
+  if (state === "off") { heard = ""; micLevel(0); session("playback"); }
+  if (latest) show(true); else micLine({ state: "idle" });
+}
+const MIC_WHY = { "not-allowed": "マイクが許可されていません", "audio-capture": "マイクが見つかりません", "no-speech": "聞き取れませんでした", network: "音声認識につながりません" };
+/* ホーム画面のアプリと、音声認識が使えないとき：録音して、Mac の Whisper で文字にする。黙ったら終わり */
+function askMic() { return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+async function record(asked, onEnd) {
+  const stream = await asked;
+  let node, src, done = false, spoke = false, quiet = 0, total = 0, floor = .012;
+  const parts = [];
+  const finish = (keep) => {
+    if (done) return; done = true;
+    try { src.disconnect(); node.disconnect(); } catch (e) { /* つなぐ前に終わった */ }
+    stream.getTracks().forEach((t) => t.stop());
+    if (!keep || !spoke) { onEnd(null); return; }
+    const n = parts.reduce((a, p) => a + p.length, 0), all = new Float32Array(n);
+    let at = 0; for (const p of parts) { all.set(p, at); at += p.length; }
+    const k = actx.sampleRate / 16000, out = new Int16Array(Math.floor(n / k));
+    for (let i = 0; i < out.length; i++) {  // 16kHz に落とす（間の平均）
+      const from = Math.floor(i * k), to = Math.max(from + 1, Math.floor((i + 1) * k));
+      let sum = 0; for (let j = from; j < to; j++) sum += all[j] || 0;
+      out[i] = Math.max(-1, Math.min(1, sum / (to - from))) * 32767;
+    }
+    onEnd(out.buffer);
+  };
+  if (!(await running())) { finish(false); throw new Error("音を扱えません"); }
+  src = actx.createMediaStreamSource(stream); node = actx.createScriptProcessor(4096, 1, 1);
+  node.onaudioprocess = (e) => {
+    if (done) return;
+    const d = new Float32Array(e.inputBuffer.getChannelData(0)), sec = d.length / actx.sampleRate;
+    let sum = 0; for (const x of d) sum += x * x;
+    const v = Math.sqrt(sum / d.length);
+    parts.push(d); total += sec; micLevel(v * 12);
+    if (v > floor) { spoke = true; quiet = 0; } else quiet += sec;
+    if (total >= 30 || (spoke ? quiet >= 1.4 : total >= 6)) finish(true);
+  };
+  src.connect(node); node.connect(actx.destination);
+  return () => finish(true);
+}
 function setupRemote() {
   document.body.classList.add("remote");
-  const unlock = () => { if (window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance("")); };  // iPhone は、押したときに1回鳴らさないと話せない
-  $("remote").addEventListener("submit", (e) => { e.preventDefault(); unlock(); send($("ask").value); });
-  $("stopbtn").addEventListener("click", () => { utterQ.length = 0; stopVoice(); post("/api/stop"); });
+  for (const ev of ["touchend", "click"]) document.addEventListener(ev, (e) => { if (!listening && !e.target.closest("#mic")) unlock(); });  // 最初に触れたとき、起動の音（話すボタンなら鳴らさない）
+  $("remote").addEventListener("submit", (e) => { e.preventDefault(); unlock(true); send($("ask").value); });
+  $("stopbtn").addEventListener("click", () => { stopVoice(); post("/api/stop"); });
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let rec = null;
-  $("mic").addEventListener("click", () => {
-    unlock();
-    if (rec) { rec.stop(); return; }
-    if (!SR) { $("ask").focus(); $("ask").placeholder = "音声入力が使えないので、キーボードのマイクで話してください"; return; }
-    utterQ.length = 0; stopVoice();
-    if (latest && latest.state !== "idle" && latest.state !== "confirm") post("/api/stop");
-    rec = new SR(); rec.lang = "ja-JP"; rec.interimResults = true; rec.continuous = false;
-    let final = "";
-    rec.onresult = (e) => {
+  const canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  const inApp = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  // ホーム画面のアプリでは、音声認識が断られることがあるので、はじめから録音する
+  let rec = null, stopRec = null, noSR = !SR || (inApp && canRecord), asking = 0, denied = false, perm = "?";
+  if (navigator.permissions) navigator.permissions.query({ name: "microphone" }).then((p) => { perm = p.state; p.onchange = () => { perm = p.state; denied = false; }; }).catch(() => { perm = "n/a"; });
+  const diag = (what, e) => {
+    const t = `mic ${what}: ${(e && (e.name || e)) || ""} ${String((e && e.message) || "").slice(0, 60)} app=${inApp} sr=${!!SR} rec=${canRecord} perm=${perm} active=${navigator.userActivation ? navigator.userActivation.isActive : "-"} secure=${isSecureContext} top=${window === window.top} ctx=${actx ? actx.state : "-"} ses=${navigator.audioSession ? navigator.audioSession.type : "-"} ua=${navigator.userAgent}`;
+    fetch("/api/diag", { method: "POST", credentials: "same-origin", headers: { "X-Ray": "1" }, body: t }).catch(() => {});
+  };
+  // 押した瞬間に呼ぶこと（iOS は、押した直後でないマイクの頼みを、聞かずに断ることがある）
+  async function byWhisper(asked) {
+    if (!canRecord || !actx) { diag("unavailable"); setMic("off", "マイクが使えません。文字で書いてください"); return; }
+    const mine = ++asking;
+    setMic("prep");
+    try {
+      asked.then(() => { granted = true; denied = false; }, () => {});
+      const stop = await record(asked, (pcm) => {
+        if (mine !== asking) return;
+        stopRec = null;
+        document.body.classList.remove("level");
+        if (!pcm) { setMic("off", "聞き取れませんでした"); return; }
+        setMic("off"); sfx("ack");
+        fetch("/api/audio", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream", "X-Ray": "1" }, body: pcm })
+          .then((r) => { if (!r.ok) setMic("off", "声を送れませんでした"); }).catch(() => setMic("off", "声を送れませんでした"));
+      });
+      if (mine !== asking) { stop(); return; }  // 準備中にやめた
+      stopRec = stop;
+      document.body.classList.add("level");
+      setMic("on"); sfx("listen");
+    } catch (e) {
+      diag("record", e);
+      if (mine !== asking) return;
+      stopRec = null;
+      denied = !!(e && e.name === "NotAllowedError");
+      setMic("off", denied ? "マイクが断られました。もう一度押すと、キーボードで話せます" : `マイクが使えません（${(e && e.name) || "不明"}）`);
+    }
+  }
+  function bySpeech() {
+    let final = "", text = "", opened = false, failed = "", manual = false;
+    const r = rec = new SR();
+    r.lang = "ja-JP"; r.interimResults = true; r.continuous = false;
+    const open = () => { if (rec !== r || opened) return; opened = true; setMic("on"); };
+    r.onaudiostart = open; r.onspeechstart = open;
+    r.onresult = (e) => {
+      open();
       let interim = "";
-      for (const r of e.results) (r.isFinal ? (final = r[0].transcript) : (interim += r[0].transcript));
-      $("ask").value = final || interim;
+      for (const x of e.results) (x.isFinal ? (final = x[0].transcript) : (interim += x[0].transcript));
+      text = final || interim; heard = text; show(true);
     };
-    rec.onend = () => { rec = null; $("mic").classList.remove("on"); send(final || $("ask").value); };
-    rec.onerror = () => { rec = null; $("mic").classList.remove("on"); };
-    $("mic").classList.add("on");
-    rec.start();
+    const end = (why) => {
+      if (rec !== r) return;
+      rec = null; clearTimeout(slow);
+      if (final || text) { setMic("off"); send(final || text); return; }
+      // 音声認識そのものが使えない：次に押したときから録音にする（ここで頼むと、押した直後でないので断られることがある）
+      if (why === "service-not-allowed" || why === "language-not-supported" || why === "slow" || why === "not-allowed") {
+        diag("speech", why);
+        noSR = canRecord;
+        setMic("off", canRecord ? "もう一度押すと、録音で聞き取ります" : MIC_WHY["not-allowed"]);
+        return;
+      }
+      setMic("off", manual || why === "aborted" ? "" : MIC_WHY[why] || "聞き取れませんでした");
+    };
+    r.onerror = (e) => { failed = e.error; if (e.error !== "no-speech") end(e.error); };
+    r.onend = () => end(failed);
+    const slow = setTimeout(() => { if (!opened) { end("slow"); try { r.abort(); } catch (e) { /* 始まっていない */ } } }, 4000);
+    stopRec = null;
+    r.finish = () => { manual = true; r.stop(); setTimeout(() => end("aborted"), 2500); };
+    try { r.start(); } catch (e) { end("service-not-allowed"); }
+  }
+  $("mic").addEventListener("click", () => {
+    if (micState === "prep") { asking++; const r = rec; rec = null; if (!r) setMic("off"); if (r) { try { r.abort(); } catch (e) { /* 始まっていない */ } setMic("off"); } return; }
+    if (rec) { rec.finish(); return; }
+    if (stopRec) { stopRec(); return; }
+    if (noSR && denied) {  // 断られている間は、キーボードのマイク（音声入力）で話せるようにする。書き終わったら ↑ で送る
+      micError = ""; $("ask").focus();
+      setMic("off", "キーボードのマイクで話して、↑で送ってください");
+      return;
+    }
+    stopVoice();
+    session("auto");
+    const asked = noSR && canRecord ? askMic() : null;  // 何よりも先に頼む（音を鳴らし始める前・押した直後）
+    if (asked) asked.catch(() => {});
+    unlock(true, true);
+    if (latest && latest.state !== "idle" && latest.state !== "confirm") post("/api/stop");
+    if (noSR) { byWhisper(asked); return; }
+    setMic("prep");
+    sfx("listen");
+    session("auto");  // playback のままだと、マイクが使えないことがある
+    bySpeech();
   });
+  const box = $("usage");
+  box.tabIndex = 0; box.setAttribute("role", "button"); box.setAttribute("aria-expanded", "false");
+  const flip = () => box.setAttribute("aria-expanded", String(box.classList.toggle("open")));
+  box.addEventListener("click", flip);
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
+  const typed = () => document.body.classList.toggle("typed", !!$("ask").value.trim() || !!attachedImage);
+  $("ask").addEventListener("input", typed); $("imagefile").addEventListener("change", typed);
+  $("remote").addEventListener("submit", () => setTimeout(typed));
+  setMic("off");
 }
 if (REMOTE) setupRemote();
 function setupTyping() {
@@ -1329,9 +1699,25 @@ function connect() {
   if (!window.EventSource || location.protocol === "file:") return;
   const es = events = new EventSource("/events");
   es.onmessage = (e) => { if (!leaving) (REMOTE ? onState : apply)(JSON.parse(e.data)); };
-  es.onerror = () => { if (leaving) return; $("label").textContent = "つながっていません（Rayが止まっています）"; $("orb").dataset.state = "idle"; };
+  es.onopen = () => { linked = true; if (REMOTE && latest) show(true); };
+  es.onerror = () => { if (leaving) return; linked = false; if (REMOTE) micLine({ state: "idle" }); $("label").textContent = "つながっていません（Rayが止まっています）"; $("orb").dataset.state = "idle"; };
 }
 connect();
+if (REMOTE) {  // 裏に回して戻ったとき：切れたままのことがあるので、つなぎ直す
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !events) return;
+    events.close(); connect();
+  });
+  // キーボードが出ている間は、残った高さに合わせる（下の列がキーボードの上に来る）
+  const vv = window.visualViewport;
+  const fit = () => {
+    const keys = vv && window.innerHeight - vv.height > 120;
+    document.body.classList.toggle("keys", !!keys);
+    if (keys) document.body.style.setProperty("--vh", `${Math.round(vv.height)}px`); else document.body.style.removeProperty("--vh");
+    window.scrollTo(0, 0);
+  };
+  if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); }
+}
 </script>
 </body>
 </html>

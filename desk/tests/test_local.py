@@ -330,7 +330,7 @@ class HybridTest(unittest.TestCase):
         g = gemini(FakeGeminiHttp())
         h, claude = hybrid(o, g)
         orig = local.health_text
-        local.health_text = lambda c, kinds: f"記録：{kinds}"
+        local.health_text = lambda c, kinds, days=30: f"記録：{kinds}"
         try:
             res = h.ask("最近の体重どう？", lambda t: None)
         finally:
@@ -344,7 +344,7 @@ class HybridTest(unittest.TestCase):
         http = FakeGeminiHttp([["体重は横ばいです。"]])
         h, claude = hybrid(FakeOllama(down=True), gemini(http))
         orig = local.health_text
-        local.health_text = lambda c, kinds: "体重：11-16 70.4"
+        local.health_text = lambda c, kinds, days=30: "体重：11-16 70.4"
         try:
             res = h.ask("最近の体重どう？", lambda t: None)
         finally:
@@ -429,7 +429,7 @@ class PanelTest(unittest.TestCase):
         o = FakeOllama(chats=[["体重はほぼ横ばいです。", "記録を続けましょう。"]])
         h, claude = hybrid(o, gemini(FakeGeminiHttp([["大雪のおそれがあります。", grounding]])))
         orig = local.health_text
-        local.health_text = lambda c, kinds: "体重：11-16 70.4"
+        local.health_text = lambda c, kinds, days=30: "体重：11-16 70.4"
         speaker, hub = FakeSpeaker(), StateHub()
         a = Assistant(cfg(), h, speaker, hub, log=lambda *x, **k: None)
         try:

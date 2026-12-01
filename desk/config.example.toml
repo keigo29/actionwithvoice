@@ -131,3 +131,17 @@ token = ""
 # お金・仕事・予定・メモの話は Codex に渡さない（これまでどおり Claude だけ）
 [codex]
 enabled = false
+
+# Ray から n8n を呼ぶ（SwitchBot・Muse）。手順は README の「声で機器を動かす・Muse に聞く」
+[n8n]
+enabled = false
+url = "http://127.0.0.1:5678/webhook"
+token = ""                   # n8n の Header Auth と同じ、16文字以上の合言葉（[notify] とは別のもの）
+muse = false                 # true で「ミューズに聞いて、…」を Muse に渡す（有料の API）
+
+# [[n8n.commands]]           # 言葉がぴったり同じときだけ動く。機器の数だけ書く
+# name = "照明をつける"
+# say = ["電気つけて", "電気をつけて", "照明をつけて"]
+# device = "（SwitchBot の deviceId）"
+# command = "turnOn"
+# reply = "電気をつけました。"

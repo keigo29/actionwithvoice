@@ -10,7 +10,7 @@ from pathlib import Path
 
 import re
 
-from . import actions, canned, cmdlog, guard, routine, scenes, shots, speech, stt, visuals
+from . import actions, canned, cmdlog, guard, n8n, routine, scenes, shots, speech, stt, visuals
 from .audio import MIN_SEC, duration, save_wav
 from .brain import RESET_RE, Result, classify_reply, is_confirm
 
@@ -72,6 +72,7 @@ class Assistant:
         self.notice_thread: threading.Thread | None = None
         self.follow = None  # ボタンなしで聞く関数（should_stop を受けて、録った音を返す）。None なら使わない
         self.actions = actions.Actions(cfg)  # 決まった頼みごとを、Claude を呼ばずに片づける
+        self.n8n = n8n.N8n(cfg)  # 機器（SwitchBot）と Muse は、n8n に頼む
         self.routine = None                  # Ray から声をかける係（routine.Routine）。「今日は静かに」に使う
         self.restart = None                  # Ray を起動し直す関数。None なら使わない（サーバーの Ray など）
         self.expect: tuple[str, float] | None = None  # Ray から聞いたことへの答えを待っている（mood / sleep, 締め切り）
@@ -313,7 +314,7 @@ class Assistant:
 
         image = question.startswith("添付画像")  # 質問の中の言葉で、定番や決まった頼みごとにしない
         hit = None if (self.awaiting_confirm or confirmed or image) else canned.find(question, canned.dirs_for(self.cfg))
-        done = None if (hit or self.awaiting_confirm or confirmed or image) else self.actions.run(question)
+        done = None if (hit or self.awaiting_confirm or confirmed or image) else (self.actions.run(question) or self.n8n.run(question))
         if hit:
             # 定番の返事：用意しておいたものをそのまま流す（Claude も Gemini も呼ばない）
             print(f"（定番の返事を使いました：{hit.name}）")
@@ -341,7 +342,8 @@ class Assistant:
         self.last = self.clock()
         if res.is_error and not res.spoken:
             on_text(res.answer)
-        self.awaiting_confirm = (not res.is_error) and is_confirm(res.answer)
+        outside = bool(done) and done.log.get("name") == "n8n"  # 外の返事の「〜しますか？」への「はい」を、Claude への許可にしない
+        self.awaiting_confirm = (not res.is_error) and not outside and is_confirm(res.answer)
         self.log(self.cfg, question, res.answer,
                  extra={"raw": raw if raw.strip() != res.answer else "", "trimmed": budget.overflow,
                         "brain": getattr(res, "by", ""), "rewrite": getattr(res, "rewrite", None),

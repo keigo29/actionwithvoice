@@ -29,6 +29,7 @@ from typing import Callable
 
 from . import recall, visuals
 from .brain import SCREEN_LITE, Result, classify_reply
+from .brain import self_dir
 from .codex import CodexBrain, is_limit
 from .rewrite import Rewriter, tidy
 from .search import SearchBrain
@@ -294,6 +295,26 @@ def needs_claude(text: str) -> bool:
     return bool(PRIVATE_RE.search(text) or WORK_RE.search(text))
 
 
+# 自分の計画・作ったものの話：Cmd に答えがあるので、Gemini の一般論にしない
+# （「引っ越しの計画を話して」「頭痛予測アプリってどういう仕組みだっけ？」が、一般の説明になった）
+OWN_TOPIC_RE = re.compile(r"引っ?越|貯金|副業|試験|応用情報|クローゼット|コーデ|資産|投資|欲しい物|欲しいもの|アプリ")
+OWN_CUE_RE = re.compile(r"計画|設計|進捗|目標|残タスク|だっけ|でしたっけ|決めた|(?:私|わたし|僕|ぼく|俺|おれ|自分|うち)の")
+OWN_TITLE_MIN = 5  # これより短い題（副業、減量など）は、ふつうの言葉と見分けられないので、題だけでは決めない
+
+
+def owns(text: str, cmd_dir: str | Path) -> bool:
+    """Cmd に書いてある、持ち主自身の計画や作ったものの話か"""
+    if OWN_TOPIC_RE.search(text) and OWN_CUE_RE.search(text):
+        return True
+    root, t = Path(cmd_dir).expanduser(), text.lower()
+    for pattern in ("Projects/*.md", "Notes/*.md", "Design/アプリ/*.md", "2*/*/*/*.md"):
+        for f in root.glob(pattern):
+            name = unicodedata.normalize("NFC", f.stem)  # Mac のファイル名は、濁点が分かれていることがある
+            if len(name) >= OWN_TITLE_MIN and name != "デイリー" and name.lower() in t:
+                return True
+    return False
+
+
 def is_code(text: str) -> bool:
     """コードの話で、持ち主のデータ（お金・仕事・予定・メモ）を含まないもの"""
     return bool(CODE_RE.search(text)) and not PRIVATE_RE.search(text)
@@ -364,7 +385,36 @@ def _now_text(now: datetime | None = None) -> str:
 
 # ---------------------------------------------------------------- 持ち主の記録を文にする
 
-def health_text(cfg: dict, kinds: list[str]) -> str:
+def asked_days(text: str) -> int:
+    """聞かれた期間の日数。言っていなければ30日"""
+    t = unicodedata.normalize("NFKC", text)
+    m = re.search(r"(\d{1,2}|[一二三四])\s*(日間|週間|周間|か月|ヶ月|カ月|ヵ月|箇月)", t)
+    if m:
+        n = int(m.group(1)) if m.group(1).isdigit() else "一二三四".index(m.group(1)) + 1
+        return max(1, min(90, n * {"日間": 1, "週間": 7, "周間": 7}.get(m.group(2), 30)))
+    return 7 if re.search(r"今週|先週|週間|周間", t) else 30
+
+
+def workout_days_text(rows: list[dict], days: int, today) -> str:
+    """その期間にした筋トレ（日付の数・週あたりの回数。14日以内なら、セットも1つずつ）"""
+    since = (today - timedelta(days=days - 1)).isoformat()
+    rows = [r for r in rows if since <= r.get("date", "") <= today.isoformat()]
+    dates = sorted({r["date"] for r in rows})
+    rate = f"、週あたり{len(dates) * 7 / days:.1f}回" if days > 7 else ""
+    out = [f"筋トレをした日（今日までの{days}日間で{len(dates)}日{rate}）：" + ("、".join(d[5:] for d in dates) or "なし")]
+    if days <= 14:
+        for d in dates:
+            sets: dict[str, list[str]] = {}
+            for r in rows:
+                if r["date"] == d:
+                    weight = f"{r['weight_kg']}キロ" if r.get("weight_kg") else "自重"
+                    sets.setdefault(r.get("exercise", ""), []).append(
+                        f"{weight}{r.get('reps', '')}回" + ("補助あり" if r.get("assisted") == "1" else ""))
+            out.append(f"{d[5:]}のセット：" + "。".join(f"{ex} {'、'.join(v)}" for ex, v in sets.items()))
+    return "\n".join(out)
+
+
+def health_text(cfg: dict, kinds: list[str], days: int = 30) -> str:
     """体重・気分・習慣・筋トレの記録を、ローカルに渡す短い文にする（画面用の読み取りを使い回す）"""
     root = Path(cfg["cmd_dir"]).expanduser()
     out = []
@@ -388,11 +438,9 @@ def health_text(cfg: dict, kinds: list[str]) -> str:
         if w.get("error"):
             out.append("筋トレ：記録なし")
         else:
-            since = (visuals.today() - timedelta(days=30)).isoformat()
             with (root / "Data" / "kintore" / "sets.csv").open(encoding="utf-8") as f:
-                days = sorted({r["date"] for r in csv.DictReader(f) if r.get("date", "") >= since})
-            out.append(f"筋トレをした日（この30日で{len(days)}日）：" + ("、".join(d[5:] for d in days) or "なし"))
-        for s in w.get("series", []):
+                out.append(workout_days_text(list(csv.DictReader(f)), days, visuals.today()))
+        for s in w.get("series", []) if days > 14 else []:  # 短い期間は、上のセットだけで足りる（期間の外の話をしない）
             pts = "、".join(f"{p['date'][5:]} {p['weight']}キロ" for p in s["points"][-5:])
             out.append(f"筋トレ「{s['name']}」の最近の重さ：{pts}")
     return "\n".join(out)
@@ -711,7 +759,7 @@ class GeminiBrain(_Cancelable):
             system = GEMINI_SEARCH_PROMPT.format(now=_now_text(self.now()), rules=SPEAK_RULES)
         else:
             system = GEMINI_PROMPT.format(now=_now_text(self.now()), rules=SPEAK_RULES, data=(
-                f"\n持ち主の体調・健康の記録（これを元に答える。無いことは無いと言う）：\n{data}" if data else ""))
+                f"\n持ち主の体調・健康の記録（これを元に答える。聞かれた期間だけの話をする。数は書いてあるものをそのまま使い、自分で計算しない。無いことは無いと言う）：\n{data}" if data else ""))
             if not data and self.cfg.get("ui", {}).get("enabled", True):
                 system += SCREEN_LITE  # 説明や手順には、画面（手順・表・図）をつける
         return self._run(system, contents, on_text, search)
@@ -807,7 +855,7 @@ class HybridBrain:
         self.cfg = cfg
         self.claude = claude
         # コードの係と、Claude が上限のときの受け皿（codex.py）
-        self.use_codex = cfg.get("codex", {}).get("enabled", False)
+        self.use_codex = cfg.get("codex", {}).get("enabled", False) and self_dir(cfg) is not None
         self.codex = codex or CodexBrain(cfg)
         self.clock = clock
         self.claude_limited_at: float | None = None  # Claude が上限を返した時刻。しばらくは Claude を起こさない
@@ -888,9 +936,11 @@ class HybridBrain:
                 return Result(answer="", session_id=self.conv, is_error=True, by="local")
         elif not confirmed and not needs_claude(text):
             kinds = health_kinds(text)
-            if kinds:
+            if not kinds and owns(text, self.cfg["cmd_dir"]):
+                pass  # 自分の計画・作ったものの話：Cmd を読める Claude へ
+            elif kinds:
                 # 体調・健康の記録：Ray が読んでローカルへ。ローカルが無理なら Gemini、それも無理なら Claude
-                data = health_text(self.cfg, kinds)
+                data = health_text(self.cfg, kinds, asked_days(text))
                 panel = health_panel(kinds)
                 if self._local_ready():
                     answer = self.local.ask(everything, text, with_panel(on_text, panel), data=data)
@@ -1006,7 +1056,7 @@ class HybridBrain:
         """Claude の代わりに Codex に渡してよいか。持ち主のデータの話・確認への返事・Claude の話の続きは渡さない"""
         c = self.cfg.get("codex", {})
         return (self.use_codex and c.get("on_claude_limit", True) and not confirmed and not reply
-                and not PRIVATE_RE.search(text))
+                and not PRIVATE_RE.search(text) and not owns(text, self.cfg["cmd_dir"]))
 
     def _ask_codex(self, text: str, on_text: Callable[[str], None], outside_ok: list[tuple[str, str]],
                    why: str) -> Result | None:

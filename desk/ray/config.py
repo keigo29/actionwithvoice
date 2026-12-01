@@ -120,6 +120,9 @@ DEFAULTS: dict = {
     # wait_sec：会話の途中なら終わるまで待つ。これより長く待ったら捨てる
     # listen：Mac の外（Tailscale の IP など）からも受けるとき、その IP。受けるのは /notify だけ
     "notify": {"enabled": False, "token": "", "wait_sec": 600, "max_bytes": 65536, "listen": ""},
+    # Ray から n8n を呼ぶ（n8n.py）。commands の言葉と同じなら SwitchBot、muse = true なら「ミューズに聞いて、…」
+    "n8n": {"enabled": False, "url": "http://127.0.0.1:5678/webhook", "token": "", "timeout": 10,
+            "muse": False, "muse_timeout": 60, "commands": []},
     # 効果音（起動・画面を開く／閉じる・聞き取り開始・聞き取れた）。Mac の afplay で鳴らす
     "sfx": {"enabled": True, "volume": 0.5, "pitch": 0.5},
 }

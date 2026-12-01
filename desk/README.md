@@ -89,7 +89,7 @@ Claude 行きと決まった質問のうち、**長い発話**（60字以上）�
 
 ## iPhone から使う（サーバーの Ray）
 
-Ray の頭をサーバー（Oracle の無料枠など）に置くと、Mac を通さずに、iPhone の Safari で Ray の画面を開いて使えます。プレゼン形式（1文ずつ、その文の場面を出しながら話す）も同じです。聞き取りと読み上げは iPhone がします。入口は Tailscale の中だけで、合言葉でログインした人だけです。
+Ray の頭をサーバー（Oracle の無料枠など）に置くと、Mac を通さずに、iPhone の Safari で Ray の画面を開いて使えます。プレゼン形式（1文ずつ、その文の場面を出しながら話す）も同じです。聞き取りは iPhone がします。声は、サーバーに VOICEVOX があれば机の Ray と同じ声と効果音、無ければ iPhone の声です。入口は Tailscale の中だけで、合言葉でログインした人だけです。
 
 サーバーを借りずに、ふだんの Mac をサーバーにすることもできます（無料・カード不要。Mac が起きている間だけ）。手順は [`server/mac.md`](server/mac.md)。
 
@@ -314,7 +314,7 @@ Codex CLI を、Claude と併用する「第二の脳」として使います（
 - Claude が5時間の上限を返したら、その話を Codex が受けます。そのあと30分（`limit_rest_min`）は Claude を起こさずに Codex へ
 - お金・仕事・予定・メモの話は、Codex には渡しません。コードの話でも、上限のときでも同じです。上限のときは「上限が戻ってから聞いてください」と言います
 - Codex に渡すやり取りは、Claude が答えたもの（持ち主のデータを含みうる）を除いた分だけです
-- 呼び方は `codex exec`（非対話）で、最終回答を標準出力から取ります。作業するのは Ray のリポジトリだけ（`-C`）。Cmd は渡しません
+- 呼び方は `codex exec`（非対話）で、最終回答を標準出力から取ります。作業するのは Ray のリポジトリだけ（`-C`）。Cmd は渡しません。自己改善を切ってあるとき（iPhone 用の `--server`）は、Codex を動かしません
 - 返事は3文まで・記号なし・日本語だけ、と指示しています
 - `~/.codex/config.toml` は読みません（`user_config = false`）。ほかの用途の既定モデル（Ollama など）を持ち込まないためです
 - 会話の記録には `brain: codex` と、回した理由（`usage.why`：`code` か `claude_limit`）が残ります
@@ -338,9 +338,24 @@ n8n のワークフロー（定時・メールが届いたとき・Webhook な�
 - n8n をサーバーに置くときは、Tailscale を通して `[notify] listen` で受けます。手順は [`n8n-server/README.md`](n8n-server/README.md)（外から受けるのは `/notify` だけで、状態の画面は見せません）
 - 合言葉が違うもの、JSON でないものは受け付けません（ブラウザで開いたページから、勝手に話させられないようにするため）
 
+## 声で機器を動かす・Muse に聞く（任意）
+
+「電気つけて」→ Ray → n8n → SwitchBot、「ミューズに聞いて、…」→ Ray → n8n → Muse とつなぎます。Ray から先に LLM は挟みません。
+
+1. n8n を起動して（`n8n start`）、`examples/n8n/ray-switchbot.json` と `ray-muse.json`（使うほうだけ）を Import する
+2. 「Ray から」のノードに Header Auth の資格情報を作る：Name は `X-Ray-Token`、Value は16文字以上の合言葉（`[notify]` とは別）
+3. SwitchBot：アプリの開発者向けオプションでトークンとシークレットを出す。トークンは「署名の材料」に、シークレットは「署名」の資格情報（Crypto）の Hmac Secret に入れる
+4. Muse：Meta Model API の鍵を、「Muse」のノードの Bearer Auth に入れる
+5. ワークフローを公開（Publish）し、`config.toml` の `[n8n]` に同じ合言葉と `[[n8n.commands]]` を書いて Ray を起動し直す（例は `config.example.toml`）
+
+- 言葉は `say` とぴったり同じときだけ動きます（「ください」「お願い」や句読点の違いは許す）。違えば、ふだんの会話になります
+- 解錠（`unlock`）は、書いてあっても受け付けません。声が聞こえれば誰でも開けられてしまうためです
+- Muse には、予定・お金・仕事・メモなど持ち主のデータの話は渡しません。**Muse の API は有料**です。例のモデルは学習に使われない `muse-spark-1.3`（`-contributor` は学習に使われる）
+- Muse の返事に入った「@画面」は無視し、Muse の問いかけへの「はい」を Claude への許可にはしません
+
 ## 料金
 
-すべて無料です。Claude Code は Pro の枠で動きます（ふだんの Claude Code と同じ上限を分け合います）。`ANTHROPIC_API_KEY` が設定されていても、Rayは子プロセスに渡さないので API の課金にはなりません。
+（`[n8n] muse` を使わなければ）すべて無料です。Claude Code は Pro の枠で動きます（ふだんの Claude Code と同じ上限を分け合います）。`ANTHROPIC_API_KEY` が設定されていても、Rayは子プロセスに渡さないので API の課金にはなりません。
 
 ## テスト
 

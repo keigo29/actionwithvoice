@@ -45,8 +45,7 @@ export async function readFiles(env, paths) {
     const vars = { owner: r.owner, name: r.name };
     const decl = ["$owner: String!", "$name: String!"];
     const fields = chunk.map((p, i) => {
-      vars[`p${i}`] = `${r.branch}:${p}`;
-      decl.push(`$p${i}: String!`);
+      vars[`p${i}`] = `${r.branch}:${p}`; 
       return `f${i}: object(expression: $p${i}) { ... on Blob { text } }`;
     });
     const query = `query(${decl.join(", ")}) { repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`;
