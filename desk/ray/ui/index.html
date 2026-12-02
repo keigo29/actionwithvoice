@@ -395,7 +395,12 @@
   /* 左上の会話ログ（机の Ray だけ。場所は JS の placeTalk）。文字 16px、余白は8の倍数、Lucide 24px。狭いので枠はつけない */
   #talk { display: none; }
   body.typing #talk.on { display: flex; flex-direction: column; gap: 8px; position: fixed; z-index: 5; overflow-y: auto; overscroll-behavior: contain;
-    font: 400 16px/24px var(--font); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+    padding: 0 8px 8px; background: #05060a; border: 1px solid rgba(255, 255, 255, .56);
+    font: 400 16px/24px var(--font-mono); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+  #talk.on::before { content: "CHAT LOG"; flex: none; position: sticky; top: 0; margin: 0 -8px; padding: 4px 8px;
+    background: #05060a; border-bottom: 1px solid rgba(255, 255, 255, .56); color: #fff; font-weight: 700; letter-spacing: .08em; }
+  #talk .ln .who { display: block; width: fit-content; padding: 0 4px; border: 1px solid var(--line); color: var(--muted); font-size: 12px; line-height: 16px; }
+  #talk .ln.you .body { color: #fff; font-weight: 700; }
   body.stage-on #talk.on { display: none; }
   #talk .ln { flex: none; display: grid; grid-template-columns: 24px 1fr; gap: 8px; overflow-wrap: anywhere; }
   #talk .ln svg { width: 24px; height: 24px; }
@@ -1141,7 +1146,7 @@ function placeTalk() {
   const T = $("talk"), { r, cy, R, lx } = columns();
   // ray / DESK ASSISTANT（2行で 32px 弱）の下から、DATE の札の上まで。幅は札と同じ
   const top = Math.max(16, cy - R - 10) + 48, h = cy + R * .15 - 16 - top;
-  const fits = r.width && innerWidth > 860 && h >= 56;  // 2行も入らない画面では出さない
+  const fits = r.width && innerWidth > 860 && h >= 96;  // 見出しと1件も入らない画面では出さない
   T.classList.toggle("on", !!fits);
   if (!fits) return;
   const atEnd = talkAtEnd();
@@ -1676,7 +1681,8 @@ function addTalk(items) {
     const ln = document.createElement("div");
     ln.className = `ln ${i.kind}`; ln.title = `${name} ${i.at}`;
     ln.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${name}">${icon}</svg>`;
-    const t = document.createElement("span"); t.textContent = i.text; ln.append(t);
+    const t = document.createElement("span"), who = document.createElement("span"), body = document.createElement("span");
+    who.className = "who"; who.textContent = name; body.className = "body"; body.textContent = i.text; t.append(who, body); ln.append(t);
     T.append(ln);
   }
   while (T.children.length > 200) T.firstChild.remove();
