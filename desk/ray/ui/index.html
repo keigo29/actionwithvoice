@@ -489,6 +489,9 @@
     body.remote .diagram svg { max-height: none; }
     body.remote .confirm { margin-top: 16px; }
   }
+  /* 画像をドラッグしている間の目印 */
+  body.dragging::after { content: "ここに画像をドロップ"; position: fixed; inset: 16px; z-index: 30; display: grid; place-items: center;
+    border: 2px dashed var(--fg); border-radius: 16px; background: color-mix(in srgb, var(--bg) 88%, transparent); color: var(--fg); font: 400 20px/24px var(--font); pointer-events: none; }
 </style>
 </head>
 <body>
@@ -1388,7 +1391,31 @@ async function post(path, body) {
 }
 let attachedImage = null;
 $("attachbtn").addEventListener("click", () => $("imagefile").click());
-$("imagefile").addEventListener("change", () => { attachedImage = $("imagefile").files[0] || null; $("ask").placeholder = attachedImage ? `画像を添付：${attachedImage.name}` : "話すか、ここに書く"; });
+function attach(file) {
+  attachedImage = file;
+  $("ask").placeholder = file ? `画像を添付：${file.name}` : "話すか、ここに書く";
+  document.body.classList.toggle("typed", !!$("ask").value.trim() || !!file);
+}
+$("imagefile").addEventListener("change", () => attach($("imagefile").files[0] || null));
+/* 画面のどこに画像を落としても添付する。送るのは Enter か送るボタン */
+const hasFiles = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+const canDrop = () => document.body.classList.contains("typing") || document.body.classList.contains("remote");
+let dragDepth = 0;
+const dragging = (on) => { if (!on) dragDepth = 0; document.body.classList.toggle("dragging", on); };
+document.addEventListener("dragenter", (e) => { if (hasFiles(e) && canDrop()) { e.preventDefault(); dragDepth++; dragging(true); } });
+document.addEventListener("dragover", (e) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = canDrop() ? "copy" : "none"; } });
+document.addEventListener("dragleave", (e) => { if (hasFiles(e) && --dragDepth <= 0) dragging(false); });
+document.addEventListener("drop", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();  // ブラウザが画像を開いて、画面が切り替わらないように
+  dragging(false);
+  if (!canDrop()) return;
+  const file = [...e.dataTransfer.files].find((f) => /^image\/(png|jpeg|webp)$/.test(f.type));
+  $("imagefile").value = "";
+  if (!file) { attach(null); $("ask").placeholder = "画像は PNG・JPEG・WebP にしてください"; return; }
+  attach(file);
+  $("ask").focus();
+});
 async function send(text) {
   text = String(text || "").trim();
   const file = attachedImage;
