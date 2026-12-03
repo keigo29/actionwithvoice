@@ -64,6 +64,17 @@ class SfxTest(unittest.TestCase):
             self.assertTrue(s2.ready.wait(5))
             self.assertEqual((Path(d) / "boot.wav").stat().st_mtime_ns, mtime)
 
+    def test_remakes_deleted_sounds(self):
+        played = threading.Event()
+        with tempfile.TemporaryDirectory() as d:
+            s = sfx.Sfx({"sfx": {"enabled": True}}, popen=lambda cmd, **kw: played.set(),
+                        which=lambda b: "/usr/bin/afplay", folder=Path(d))
+            self.assertTrue(s.ready.wait(20))
+            (Path(d) / "open.wav").unlink()
+            s.play("open")
+            self.assertTrue(played.wait(20))
+            self.assertTrue((Path(d) / "open.wav").exists())
+
     def test_off_without_afplay_or_when_disabled(self):
         calls = []
         sfx.Sfx({"sfx": {"enabled": True}}, popen=lambda cmd, **kw: calls.append(cmd), which=lambda b: None).play("boot")
