@@ -199,9 +199,10 @@ class VisionFlagTest(DeskTest):
     def test_token_says_vision_ready(self):
         class V:
             status = "ready"
+            object_model = "efficientdet_lite2.tflite"
         d = live.LiveDesk(live_cfg(self.tmp.name, mirror=False), self.hub, self.sp, urlopen=self.api, env={}, vision=V())
         r = d.handle("token", {})
-        self.assertEqual((r["vision"], r["mirror"]), (True, False))
+        self.assertEqual((r["vision"], r["mirror"], r["vision_model"]), (True, False, "efficientdet_lite2.tflite"))
 
 
 class AssistantTest(unittest.TestCase):

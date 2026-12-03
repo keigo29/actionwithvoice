@@ -277,7 +277,7 @@ def run(cfg: dict, use_ui: bool) -> None:
                 from .live import LiveDesk
                 if cfg["live"].get("vision", True):  # 物と手を見つける枠（MediaPipe を1回だけ取ってくる）
                     from .vision import Vision
-                    vision = Vision()
+                    vision = Vision(model=cfg["live"].get("vision_model", "lite2"))
                     vision.start()
                 assistant.live = LiveDesk(cfg, hub, speaker, vision=vision)
                 local["live"] = assistant.live.handle
