@@ -102,7 +102,7 @@ def cookies(headers) -> dict:
 
 def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None = None,
           notify_cfg: dict | None = None, host: str = "127.0.0.1", notify_only: bool = False,
-          remote: dict | None = None, local: dict | None = None) -> ThreadingHTTPServer:
+          remote: dict | None = None, local: dict | None = None, vision=None) -> ThreadingHTTPServer:
     """状態の画面と知らせの受け口。notify_only なら POST /notify だけ受ける（Mac の外に開くとき用）
 
     remote（サーバーの Ray。iPhone から使う）：{"token", "ask"(文), "stop"()}。
@@ -269,6 +269,18 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 self.send_header("Content-Type", kind)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "max-age=86400")
+                self.end_headers()
+                self.wfile.write(body)
+            elif vision is not None and path.startswith("/vision/"):  # カメラモードの見つける枠（MediaPipe）
+                got = vision.file(path[len("/vision/"):])
+                if not got:
+                    self.send_error(404)
+                    return
+                body, kind = got
+                self.send_response(200)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "max-age=604800")
                 self.end_headers()
                 self.wfile.write(body)
             elif self.path.startswith("/vendor/"):

@@ -5,7 +5,8 @@
   画面の色を変え、カメラの映像も小さく出して、何が送られているか分かるようにする
 - カメラ・マイク・スピーカーは Ray の画面（ブラウザ）が扱う。ブラウザの「こだま消し」でスピーカーの声をマイクが拾わない
 - Gemini の鍵はブラウザに渡さない。Mac の Ray が、1回だけ使える短い合鍵（ephemeral token）を作って渡す
-- Gemini に持たせる道具は「メモに残す」「終わる」だけ。Cmd を読む道具は渡さない（予定や家計は Gemini に届かない）
+- Gemini に持たせる道具は「メモに残す」「物を枠で示す」「終わる」だけ。Cmd を読む道具は渡さない（予定や家計は Gemini に届かない）
+- 画面では、Mac の中の MediaPipe（vision.py）が物と手を見つけて枠を出す（外には送らない）
 - 終わりは「終わり」と言う／しばらく黙る／キー（Ray を呼ぶキー・画面の Esc）
 """
 
@@ -36,6 +37,7 @@ START_RE = re.compile(
 LIVE_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。今はカメラモードで、持ち主の手元の映像と声が届いています。
 持ち主は、机の上で何かを作ったり組み立てたりしています。映像をよく見て、次の手順、うまくいっていない所、気をつける所を教えてください。
 話し方：日本語だけで、1回に2〜3文まで。短く、やさしい言葉で。見えないもの・分からないものは、分からないと言う。映像に写っていないことを、写っているように言わない。
+部品や場所について話すときは、point_at でその物を枠で示す（画面に枠が出る）。位置は、いちばん新しい映像の中で、[上, 左, 下, 右] を 0〜1000 で。見えていない物は示さない。
 持ち主が「メモして」「残して」と言ったら、save_memo で作り方や気づいたことを短く残す。
 持ち主が「終わり」「ありがとう、もういいよ」と言ったら、ひとこと返してから end_session を呼ぶ。
 持ち主の予定・お金・メモ・ファイルなどのデータは、あなたには見えません。聞かれたら「それはいつものレイで聞いてください」と答える。"""
@@ -46,6 +48,15 @@ TOOLS = [{"functionDeclarations": [
      "parameters": {"type": "OBJECT", "properties": {
          "text": {"type": "STRING", "description": "残す内容。日本語で短く。数字や名前はそのまま"}},
          "required": ["text"]}},
+    {"name": "point_at",
+     "description": "今話している部品や場所を、画面の映像の上に枠で示す。映像に写っている物だけ。1〜4個まで",
+     "parameters": {"type": "OBJECT", "properties": {
+         "items": {"type": "ARRAY", "description": "示す物", "items": {"type": "OBJECT", "properties": {
+             "label": {"type": "STRING", "description": "物の名前（日本語で短く）"},
+             "box_2d": {"type": "ARRAY", "items": {"type": "INTEGER"},
+                        "description": "いちばん新しい映像の中の位置 [上, 左, 下, 右]。それぞれ 0〜1000"}},
+             "required": ["label", "box_2d"]}}},
+         "required": ["items"]}},
     {"name": "end_session",
      "description": "カメラモードを終わる。持ち主が終わりと言ったときに使う",
      "parameters": {"type": "OBJECT", "properties": {}}},
@@ -133,7 +144,7 @@ class LiveDesk:
     """机の Ray のカメラモードの、Mac 側の係（入る・合鍵を渡す・メモを書く・終わりを記録する）"""
 
     def __init__(self, cfg: dict, hub, speaker, log=cmdlog.log_async, urlopen=urllib.request.urlopen,
-                 save: Callable | None = None, env: dict | None = None):
+                 save: Callable | None = None, env: dict | None = None, vision=None):
         self.cfg = cfg
         self.hub = hub
         self.speaker = speaker
@@ -141,6 +152,7 @@ class LiveDesk:
         self.urlopen = urlopen
         self.save = save or (lambda path, msg: cmdlog.SYNC.save(cfg, path, message=msg))
         self.key = api_key(cfg, env)
+        self.vision = vision  # vision.Vision（見つける枠の準備）。無ければ枠なし
         self.lock = threading.Lock()
         self.id = 0
         self.active = False
@@ -206,7 +218,8 @@ class LiveDesk:
             return {"ok": False, "error": "Gemini につながりませんでした"}
         c = self.cfg["live"]
         return {"ok": True, "url": ws_url(token), "setup": setup_message(self.cfg, handle),
-                "fps": c.get("fps", 1), "idle_sec": c.get("idle_sec", 180), "max_sec": c.get("max_minutes", 30) * 60}
+                "fps": c.get("fps", 1), "idle_sec": c.get("idle_sec", 180), "max_sec": c.get("max_minutes", 30) * 60,
+                "vision": bool(self.vision and self.vision.status == "ready"), "mirror": bool(c.get("mirror", True))}
 
     def _memo(self, text: str) -> dict:
         text = text.strip()
