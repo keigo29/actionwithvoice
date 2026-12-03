@@ -80,6 +80,12 @@ open_browser = true
 theme = "blueprint"          # 画面の見た目。blueprint（明るい設計図風・既定）／neon（暗い背景・オレンジの光）。画面で T キーでも切り替えられる
 browser = "Safari"           # 画面を開くブラウザ（"Safari"・"Google Chrome" など）。"" ならふだん使うブラウザ
 
+[live]
+enabled = true               # 「カメラで見て」で、手元の映像と声を Gemini Live に見てもらう（その間は映像と声が Google に届く）
+model = "gemini-3.1-flash-live-preview"   # Live のモデル。試作版は入れ替わるので、動かなくなったらここを変える
+idle_sec = 180               # この秒数だれも話さなければ終わる
+max_minutes = 30             # 1回の長さの上限
+
 [weather]
 place = "横浜"               # 画面に出す天気の場所
 latitude = 35.44
