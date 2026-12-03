@@ -341,5 +341,5 @@ class TidyTest(unittest.TestCase):
 class PromptTest(unittest.TestCase):
     def test_asks_for_honest_feedback(self):
         p = live.setup_message(live_cfg("/tmp"))["setup"]["systemInstruction"]["parts"][0]["text"]
-        for word in ("本音", "下着", "外に出てよいか", "具体的"):
+        for word in ("本音", "何を聞かれても", "同意せず", "下着", "外に出てよいか", "具体的"):
             self.assertIn(word, p)
