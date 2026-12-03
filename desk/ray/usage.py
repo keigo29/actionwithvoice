@@ -5,11 +5,14 @@
   鍵は Anthropic にだけ送る。取れなければ画面には「不明」と出す（Ray の動きには影響しない）
 - Gemini：Ray が数えている回数（GeminiBrain.count）と、上限（daily_limit）から出す
 - Tavily（検索 API）：Tavily に今のプランの使用回数と上限を聞く（/usage。検索の枠は使わない）。鍵は Tavily にだけ送る
+- Codex：codex app-server に account/rateLimits/read で聞く（ログインは Codex が持つ。Ray は鍵に触れない。利用枠は使わない）
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
+import shutil
 import subprocess
 import threading
 import time
@@ -17,6 +20,8 @@ import urllib.error
 import urllib.request
 from datetime import datetime
 from pathlib import Path
+
+from .brain import clean_env
 
 CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 TAVILY_USAGE_URL = "https://api.tavily.com/usage"
@@ -62,6 +67,41 @@ def claude_usage(urlopen=urllib.request.urlopen, token=_claude_token) -> dict:
     return {"ok": True, "five_hour": _window(data.get("five_hour")), "seven_day": _window(data.get("seven_day"))}
 
 
+SHARED_FILE = Path.home() / ".cache" / "ray" / "claude-usage.json"
+SHARE_SEC = 120        # この秒数のうちは、ほかの Ray（机・iPhone 用）が調べた残りを使う
+BACKOFF_SEC = 600      # 断られた（429 など）あと、聞き直すまで
+KEEP_SEC = 1800        # 断られている間、前の残りを「○時時点」として出しておく長さ
+
+
+def shared_claude_usage(fetch=claude_usage, path: Path = SHARED_FILE, now=time.time) -> dict:
+    """Claude の残り。2つの Ray で分け合い、聞きすぎて断られないようにする"""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        f = open(path, "a+", encoding="utf-8")
+    except OSError:
+        return fetch()
+    with f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        try:
+            d = json.loads(f.read())
+        except ValueError:
+            d = {}
+        t, last, good = now(), d.get("last"), d.get("good")
+        age = t - d.get("at", 0)
+        if not last or age < 0 or age >= (SHARE_SEC if last.get("ok") else BACKOFF_SEC):
+            last = fetch()
+            d = {"at": t, "last": last, "good": {"at": t, "usage": last} if last.get("ok") else good}
+            f.seek(0)
+            f.truncate()
+            f.write(json.dumps(d, ensure_ascii=False))
+            f.flush()
+            good = d["good"]
+    if not last.get("ok") and good and 0 <= t - good["at"] < KEEP_SEC:
+        return {**good["usage"], "as_of": datetime.fromtimestamp(good["at"]).strftime("%H:%M")}
+    return last
+
+
 def tavily_usage(search, urlopen=urllib.request.urlopen) -> dict | None:
     """検索 API（Tavily）の今の枠。プランの上限（plan_limit）と使った回数（plan_usage）から残りを出す"""
     if search is None:
@@ -88,6 +128,72 @@ def tavily_usage(search, urlopen=urllib.request.urlopen) -> dict | None:
             "plan": acc.get("current_plan") or ""}
 
 
+def _codex_window(w: dict | None) -> dict | None:
+    if not w or w.get("usedPercent") is None:
+        return None
+    # 枠の長さはプランで違う（5時間・1週間・30日など）
+    mins = w.get("windowDurationMins") or 0
+    if not mins:
+        name = "枠"
+    elif mins == 10080:
+        name = "1週間"
+    elif mins >= 1440:
+        name = f"{mins // 1440}日"
+    else:
+        name = f"{max(1, mins // 60)}時間"
+    at = w.get("resetsAt")
+    return {"name": name, "left": max(0, round(100 - float(w["usedPercent"]))),
+            "resets_at": datetime.fromtimestamp(at).astimezone().isoformat() if at else None}
+
+
+def codex_usage(c: dict | None, popen=subprocess.Popen, which=shutil.which, timeout: float = 15) -> dict | None:
+    """Codex の今の枠。codex が入っていなければ、使う設定のときだけ理由を出す"""
+    if c is None:
+        return None
+    path = which(c.get("bin") or "codex")
+    if not path:
+        return {"ok": False, "why": "codex がありません"} if c.get("enabled") else None
+    messages = [
+        {"method": "initialize", "id": 1, "params": {"clientInfo": {"name": "ray", "title": "Ray", "version": "1"}}},
+        {"method": "initialized"},
+        {"method": "account/rateLimits/read", "id": 2},
+    ]
+    try:
+        proc = popen([path, "app-server"], env=clean_env(), text=True,
+                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        return {"ok": False, "why": str(e)[:60]}
+    timer = threading.Timer(timeout, proc.kill)  # 返事が来なければ打ち切る
+    timer.start()
+    reply = None
+    try:
+        proc.stdin.write("".join(json.dumps(m) + "\n" for m in messages))
+        proc.stdin.flush()  # 返事が来るまで入力は閉じない
+        for line in proc.stdout:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(d, dict) and d.get("id") == 2:
+                reply = d
+                break
+    except OSError as e:
+        return {"ok": False, "why": str(e)[:60]}
+    finally:
+        timer.cancel()
+        proc.kill()
+        proc.wait()
+    if reply is None:
+        return {"ok": False, "why": "返事がありません"}
+    if reply.get("error"):
+        return {"ok": False, "why": str(reply["error"].get("message") or "エラー")[:60]}
+    limits = (reply.get("result") or {}).get("rateLimits") or {}
+    windows = [w for w in (_codex_window(limits.get(k)) for k in ("primary", "secondary")) if w]
+    if not windows:
+        return {"ok": False, "why": "残りが分かりません"}
+    return {"ok": True, "windows": windows}
+
+
 def gemini_usage(gemini) -> dict | None:
     if gemini is None:
         return None
@@ -96,6 +202,8 @@ def gemini_usage(gemini) -> dict | None:
         return {"ok": False, "why": "使っていません"}
     if not gemini.key:
         return {"ok": False, "why": "鍵がありません"}
+    if hasattr(gemini, "_load"):
+        gemini._load()  # 別に動いている Ray が使った分も入れる
     gemini.available()  # 日が変わっていれば数を戻す
     limit = c["daily_limit"]
     left = 0 if gemini.exhausted_day == gemini.day else max(0, limit - gemini.count)
@@ -109,8 +217,12 @@ class UsageWatcher:
     """裏で残りを調べて、hub の usage に入れる。返事が終わるたび（待機中に戻ったとき）にも調べ直す"""
 
     def __init__(self, hub, gemini=None, claude_every: float = 300, every: float = 30,
-                 fetch_claude=claude_usage, clock=time.monotonic, search=None, fetch_tavily=tavily_usage):
+                 fetch_claude=shared_claude_usage, clock=time.monotonic, search=None, fetch_tavily=tavily_usage,
+                 codex: dict | None = None, fetch_codex=codex_usage):
         self.hub = hub
+        self.codex_cfg = codex
+        self.fetch_codex = fetch_codex
+        self.codex: dict | None = None
         self.gemini = gemini
         self.search = search
         self.fetch_tavily = fetch_tavily
@@ -128,8 +240,9 @@ class UsageWatcher:
         if force_claude or self.claude_at is None or now - self.claude_at >= self.claude_every:
             self.claude = self.fetch_claude()
             self.tavily = self.fetch_tavily(self.search)  # Tavily も Claude と同じ間隔で聞く
+            self.codex = self.fetch_codex(self.codex_cfg)  # Codex も同じ間隔
             self.claude_at = now
-        usage = {"claude": self.claude, "gemini": gemini_usage(self.gemini), "tavily": self.tavily,
+        usage = {"claude": self.claude, "gemini": gemini_usage(self.gemini), "tavily": self.tavily, "codex": self.codex,
                  "checked": datetime.now().strftime("%H:%M")}
         self.hub.set(usage=usage)
         return usage

@@ -5,6 +5,7 @@ import json
 import unittest
 import urllib.error
 from datetime import datetime
+from unittest import mock
 
 from ray import brain, config, local
 
@@ -161,6 +162,19 @@ class AskingClaude(FakeClaude):
         return brain.Result(answer=self.answer, session_id=f"claude-{len(self.calls)}", spoken=[self.answer])
 
 
+class HandoffReasonTest(unittest.TestCase):
+    def test_reasons(self):
+        self.assertEqual(local.handoff_reason("@ クロード", "STOP"), "自分では無理と返した")
+        self.assertEqual(local.handoff_reason("", "SAFETY"), "返事が空（SAFETY）")
+        self.assertIn("foo@bar", local.handoff_reason("foo@bar\n", "STOP"))
+
+    def test_printed_only_when_not_answered(self):
+        for text, shown in (("@クロード", True), ("はい、分かりました。", False)):
+            with mock.patch("builtins.print") as out:
+                gemini(FakeGeminiHttp([[text]])).ask([], "ローストビーフの燻製方法", lambda t: None)
+            self.assertEqual(any("自分では無理と返した" in str(c) for c in out.call_args_list), shown)
+
+
 class FollowUpTest(unittest.TestCase):
     def setUp(self):
         self.http = FakeGeminiHttp([["ゲミニの答えです。"]] * 3)
@@ -193,7 +207,20 @@ class FollowUpTest(unittest.TestCase):
     def test_rules(self):
         self.assertFalse(local.continues_claude([], "はい"))
         self.assertFalse(local.continues_claude([("q", "どうしますか？", "gemini")], "はい"))
-        self.assertTrue(local.continues_claude([("q", "直しましょうか？", "claude")], "ブラックホールって何？"))
+        # 申し出のあとの新しい話は、Claude に回さない
+        self.assertFalse(local.continues_claude([("q", "直しましょうか？", "claude")], "ブラックホールって何？"))
+        self.assertFalse(local.continues_claude([("q", "続きを話しましょうか？", "claude")], "ターミネーター2のあらすじを教えて"))
+        self.assertFalse(local.continues_claude([("q", "予定を移しましょうか？", "claude")], "レイをいろんなデバイスから使いたい"))
+        # 申し出への返事・続きとわかる発話・前の答えを指す発話は、Claude
+        self.assertTrue(local.continues_claude([("q", "設定を変える作業を始めてよいですか？", "claude")], "始めよう"))
+        self.assertTrue(local.continues_claude([("q", "続きを話しましょうか？", "claude")], "で、どうなった結果"))
+        self.assertTrue(local.continues_claude([("q", "記録しましょうか？", "claude")], "いや、1400円で済んだからいいよ"))
+        self.assertTrue(local.continues_claude([("q", "追加しましょうか？", "claude")], "どうやってその制限を解除できる?"))
+        # 聞き返しへの答えは、何でも Claude
+        self.assertTrue(local.continues_claude([("q", "機種はスリープロですか？", "claude")], "ツープロ"))
+        self.assertTrue(local.continues_claude([("q", "最寄りの駅を教えてもらえますか？", "claude")], "桜木町か港未来"))
+        self.assertTrue(local.continues_claude([("q", "どれから決めましょうか？", "claude")], "まずジャンルは今話題のやつ"))
+        self.assertTrue(local.continues_claude([("q", "調べました。続きを話しましょうか？確認です。", "claude")], "はい"))
         self.assertFalse(local.continues_claude([("q", "直しました。", "claude")], "はいはい、それでブラックホールって何なのか教えて"))
 
     def test_screen_capture_question_is_not_web_search(self):
@@ -303,7 +330,7 @@ class HybridTest(unittest.TestCase):
         g = gemini(FakeGeminiHttp())
         h, claude = hybrid(o, g)
         orig = local.health_text
-        local.health_text = lambda c, kinds: f"記録：{kinds}"
+        local.health_text = lambda c, kinds, days=30: f"記録：{kinds}"
         try:
             res = h.ask("最近の体重どう？", lambda t: None)
         finally:
@@ -317,7 +344,7 @@ class HybridTest(unittest.TestCase):
         http = FakeGeminiHttp([["体重は横ばいです。"]])
         h, claude = hybrid(FakeOllama(down=True), gemini(http))
         orig = local.health_text
-        local.health_text = lambda c, kinds: "体重：11-16 70.4"
+        local.health_text = lambda c, kinds, days=30: "体重：11-16 70.4"
         try:
             res = h.ask("最近の体重どう？", lambda t: None)
         finally:
@@ -402,7 +429,7 @@ class PanelTest(unittest.TestCase):
         o = FakeOllama(chats=[["体重はほぼ横ばいです。", "記録を続けましょう。"]])
         h, claude = hybrid(o, gemini(FakeGeminiHttp([["大雪のおそれがあります。", grounding]])))
         orig = local.health_text
-        local.health_text = lambda c, kinds: "体重：11-16 70.4"
+        local.health_text = lambda c, kinds, days=30: "体重：11-16 70.4"
         speaker, hub = FakeSpeaker(), StateHub()
         a = Assistant(cfg(), h, speaker, hub, log=lambda *x, **k: None)
         try:

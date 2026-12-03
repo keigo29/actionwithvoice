@@ -9,9 +9,13 @@ text は Claude の返事と同じ形で、「@画面 種類 {JSON}」の行も�
 from __future__ import annotations
 
 import hashlib
+import base64
+import binascii
 import hmac
 import json
 import queue
+import re
+import secrets
 import threading
 import time
 import urllib.parse
@@ -25,6 +29,17 @@ PAGE = Path(__file__).resolve().parent / "ui" / "index.html"
 FONTS = Path(__file__).resolve().parent / "ui" / "fonts"
 VENDOR = Path(__file__).resolve().parent / "ui" / "vendor"  # Workstation から写した図を描く部分（ray/wsdiagram.py）
 FONT_TYPES = {".otf": "font/otf", ".ttf": "font/ttf", ".woff": "font/woff", ".woff2": "font/woff2"}
+IMAGE_DIR = Path(__file__).resolve().parent / "uploads"
+IMAGE_TYPES = {"image/png": (".png", b"\x89PNG\r\n\x1a\n"), "image/jpeg": (".jpg", b"\xff\xd8\xff"),
+               "image/webp": (".webp", b"RIFF")}
+
+
+# 画面から届く位置。小数2桁（およそ1キロ）まで粗くしてから、答える側・検索・記録に渡す
+_COORD_RE = re.compile(r"((?:緯度|経度)\s*)([-+]?\d+\.\d+(?:[eE][-+]?\d+)?)")
+
+
+def coarse_location(text: str) -> str:
+    return _COORD_RE.sub(lambda m: f"{m[1]}{float(m[2]):.2f}", text)
 
 
 class StateHub:
@@ -77,13 +92,34 @@ def check_notify(headers, body: bytes, token: str, max_bytes: int = 65536) -> tu
 
 
 COOKIE = "ray_session"
+# ホーム画面に追加したとき、ブラウザの枠を出さず、アプリとして開くための決まり（ログイン前にも読まれる。秘密は入れない）
+APP_HEAD = """<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png?v=2">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ray"><meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#e8eef0">
+"""
+MANIFEST = {"name": "Ray", "short_name": "Ray", "id": "/", "start_url": "/", "scope": "/", "display": "standalone",
+            "background_color": "#e8eef0", "theme_color": "#e8eef0", "lang": "ja",
+            "icons": [{"src": f"/icon-{n}.png?v=2", "sizes": f"{n}x{n}", "type": "image/png"} for n in (180, 512)]}
+APP_FILES = ("/manifest.webmanifest", "/icon-180.png", "/icon-512.png")
 LOGIN_PAGE = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Ray</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d12;color:#e8eaf0;font-family:-apple-system,"Hiragino Sans",sans-serif}
-form{display:grid;gap:14px;width:min(320px,86vw)}input,button{font-size:17px;padding:12px 14px;border-radius:10px;border:1px solid #283044;background:#141821;color:inherit}
-button{background:#ff6a1a;border:0;color:#000;font-weight:700}p{color:#ff5a5a;margin:0}</style></head>
-<body><form method="post" action="/login"><b>Ray</b>%s<input type="password" name="token" placeholder="合言葉" autocomplete="current-password" required>
-<button>ひらく</button></form></body></html>"""
+""" + APP_HEAD + """<style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#e8eef0;color:#1d2a2f;font-family:-apple-system,"Hiragino Sans",sans-serif}
+form{display:grid;gap:16px;width:min(320px,86vw)}input,button{font-size:16px;padding:12px 16px;border-radius:12px;border:1px solid #56676d;background:#fbfcfc;color:inherit}
+button{background:#1d2a2f;border:0;color:#fff}p{color:#b8433a;margin:0}b{font-size:20px;font-weight:400}</style></head>
+<body><form method="post" action="/login"><b>Ray</b><div id="msg">%s</div><input type="password" name="token" placeholder="合言葉" autocomplete="current-password" required>
+<button>ひらく</button></form>
+<script>
+// ページを移らずにログインして、同じアドレスのまま開き直す（移ると、ホーム画面のアプリで Safari の枠が出ることがある）
+document.forms[0].addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const r = await fetch("/login", { method: "POST", credentials: "same-origin", body: new URLSearchParams(new FormData(e.target)) });
+    if (r.ok) { location.reload(); return; }
+    document.getElementById("msg").innerHTML = "<p>合言葉が違います</p>";
+  } catch (x) { document.getElementById("msg").innerHTML = "<p>つながりません。Tailscale を確かめてください</p>"; }
+});
+</script></body></html>"""
 
 
 def session_value(token: str) -> str:
@@ -107,10 +143,12 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
 
     remote（サーバーの Ray。iPhone から使う）：{"token", "ask"(文), "stop"()}。
     画面も含めて、合言葉でログインした人だけに見せる。POST /api/ask {"text"} で頼み、POST /api/stop で止める
-    local（机の Ray の入力欄）：{"ask"(文), "stop"()}。この Mac の画面から書いた文だけを受ける
+    local（机の Ray の入力欄）：{"ask"(文), "stop"(), "restart"(), "quit"(), "log"(番号)}。この Mac の画面からだけ受ける
+    （restart・quit は Ray の再起動と停止。サーバーの Ray では受けない）
     """
     notify_cfg =notify_cfg or {}
     want = session_value(remote["token"]) if remote else ""
+    boot = secrets.token_hex(8)  # 起動ごとの印。画面が、起動し直したことを見分ける
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -137,6 +175,17 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             self.end_headers()
             self.wfile.write(body)
 
+        def _file(self, kind: str, body: bytes, keep: int = 0, code: int = 200) -> None:
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", kind or "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", f"private, max-age={keep}" if keep else "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # 待っている間に、iPhone が止めた
+
         def _remote_post(self, path: str) -> None:
             body = self._body()
             if path == "/login":
@@ -157,16 +206,22 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 return
             self._command(path, remote, body)
 
-        def _local_post(self, path: str) -> None:
-            # ほかのサイトから勝手に頼まれないよう、あて先が localhost で、決まったヘッダーがあるものだけ受ける
+        def _from_screen(self) -> bool:
+            # ほかのサイトから勝手に使われないよう、あて先が localhost で、決まったヘッダーがあるものだけ受ける
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
-            if host not in ("localhost", "127.0.0.1") or self.headers.get("X-Ray") != "1":
-                self._json(403, {"error": "この Mac の画面からだけ使えます"})
+            if host in ("localhost", "127.0.0.1") and self.headers.get("X-Ray") == "1":
+                return True
+            self._json(403, {"error": "この Mac の画面からだけ使えます"})
+            return False
+
+        def _local_post(self, path: str) -> None:
+            if not self._from_screen():
                 return
             self._command(path, local, self._body())
 
         def _body(self) -> bytes:
-            n = min(int(self.headers.get("Content-Length") or 0), 262144)  # カメラモードの会話の記録も受ける
+            limit = 12 * 1024 * 1024 if self.path.split("?", 1)[0] in ("/api/image", "/api/audio") else 262144  # カメラモードの会話の記録も受ける
+            n = min(int(self.headers.get("Content-Length") or 0), limit)
             return self.rfile.read(n) if n > 0 else b""
 
         def _command(self, path: str, to: dict, body: bytes) -> None:
@@ -176,12 +231,58 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 except (UnicodeDecodeError, ValueError):
                     d = {}
                 d = d if isinstance(d, dict) else {}
+                if path == "/api/live/say":  # Gemini の返事の1文を、VOICEVOX の声にして返す
+                    made = to["live_say"](str(d.get("text") or "")) if to.get("live_say") else None
+                    self._file(*made) if made else self._json(503, {"ok": False})
+                    return
                 res = to["live"](path.rsplit("/", 1)[1], d)
                 self._json(200 if res.get("ok") else 503, res)
                 return
             if path == "/api/stop":
                 to["stop"]()
                 self._json(202, {"ok": True})
+                return
+            if path == "/api/diag":  # iPhone のマイクなどの失敗の理由を、ログに残す（会話の中身は入れない）
+                print("📱 " + re.sub(r"[^\x20-\x7e]", "?", body.decode("utf-8", "replace"))[:600])
+                self._json(202, {"ok": True})
+                return
+            if path == "/api/audio":  # iPhone で録った声（16kHz・モノラル・16ビット）。Mac の Whisper で文字にする
+                if not to.get("audio"):
+                    self._json(404, {"error": "使えません"})
+                elif not body or len(body) % 2 or len(body) > 16000 * 2 * 31:
+                    self._json(400, {"error": "録音の形式を確認してください"})
+                else:
+                    to["audio"](body)
+                    self._json(202, {"ok": True})
+                return
+            if path in ("/api/restart", "/api/quit"):
+                act = to.get(path.rsplit("/", 1)[1])
+                if not act:
+                    self._json(404, {"error": "使えません"})
+                    return
+                self._json(202, {"ok": True})
+                act()
+                return
+            if path == "/api/image":
+                try:
+                    data = json.loads(body.decode("utf-8"))
+                    header, encoded = str(data["data"]).split(",", 1)
+                    mime = header[5:].split(";", 1)[0]
+                    ext, signature = IMAGE_TYPES[mime]
+                    raw = base64.b64decode(encoded, validate=True)
+                except (ValueError, KeyError, TypeError, UnicodeDecodeError, binascii.Error):
+                    self._json(400, {"error": "画像形式を確認してください"})
+                    return
+                if not raw or len(raw) > 8 * 1024 * 1024 or not raw.startswith(signature):
+                    self._json(400, {"error": "画像は八メガバイト以下で選んでください"})
+                    return
+                if mime == "image/webp" and raw[8:12] != b"WEBP":
+                    self._json(400, {"error": "画像形式を確認してください"})
+                    return
+                IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+                path = IMAGE_DIR / f"{secrets.token_hex(16)}{ext}"
+                path.write_bytes(raw)
+                self._json(202, {"ok": True, "path": str(path)})
                 return
             try:
                 text = str(json.loads(body.decode("utf-8")).get("text") or "").strip()
@@ -190,16 +291,16 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             if not text:
                 self._json(400, {"error": "text が空です"})
                 return
-            to["ask"](text[:2000])
+            to["ask"](coarse_location(text)[:2000])
             self._json(202, {"ok": True})
 
         def do_POST(self):
             path = self.path.split("?", 1)[0]
-            live_paths = ("/api/live/token", "/api/live/memo", "/api/live/end") if local and local.get("live") else ()
-            if local and not remote and path in ("/api/ask", "/api/stop") + live_paths:
+            live_paths = ("/api/live/token", "/api/live/memo", "/api/live/end", "/api/live/say") if local and local.get("live") else ()
+            if local and not remote and path in ("/api/ask", "/api/stop", "/api/image", "/api/restart", "/api/quit") + live_paths:
                 self._local_post(path)
                 return
-            if remote and path in ("/login", "/api/ask", "/api/stop"):
+            if remote and path in ("/login", "/api/ask", "/api/stop", "/api/image", "/api/audio", "/api/diag"):
                 self._remote_post(path)
                 return
             if path != "/notify" or not on_notify:
@@ -221,24 +322,33 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             path = self.path.split("?", 1)[0]
             if notify_only:  # 画面には会話の中身が出るので、外からは見せない
                 self.send_error(404)
-            elif remote and path == "/login":
-                self._html(200, (LOGIN_PAGE % "").encode())
-            elif remote and not self._authed() and not path.startswith("/fonts/"):
-                if path == "/":
-                    self._html(303, b"", {"Location": "/login"})
+            elif remote and path in APP_FILES:
+                if path.endswith(".png"):
+                    self._file("image/png", (PAGE.parent / path[1:]).read_bytes(), 86400)
                 else:
-                    self.send_error(401)
-            elif path == "/":  # 「/?theme=blueprint」のように見た目を選べる
+                    self._file("application/manifest+json", json.dumps(MANIFEST).encode())
+            elif remote and path in ("/", "/login") and not self._authed():
+                self._html(200, (LOGIN_PAGE % "").encode())  # 別のアドレスへ移らない（アプリの外と見なされないように）
+            elif remote and not self._authed() and not path.startswith("/fonts/"):
+                self.send_error(401)
+            elif path == "/" or (remote and path == "/login"):  # 「/?theme=blueprint」のように見た目を選べる
                 body = PAGE.read_bytes()
                 if remote:  # iPhone から使う画面（話すボタン・iPhone で読み上げ）にする
-                    body = body.replace(b"</head>", b"<script>window.RAY_REMOTE = true;</script>\n</head>", 1)
+                    volume = float(remote.get("volume", 0.5))
+                    body = body.replace(b"</head>", f"<script>window.RAY_REMOTE = true; window.RAY_VOLUME = {volume};</script>\n{APP_HEAD}</head>".encode(), 1)
                 elif local:  # 机の Ray：書いて頼む入力欄を出す
-                    body = body.replace(b"</head>", b"<script>window.RAY_TYPING = true;</script>\n</head>", 1)
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                    body = body.replace(b"</head>", f'<script>window.RAY_TYPING = true; window.RAY_BOOT = "{boot}";</script>\n</head>'.encode(), 1)
+                self._html(200, body)
+            elif remote and path.startswith("/voice/"):  # 文の声（できあがるまで待つ）。無ければ iPhone の声で読む
+                made = remote["voice"](path[len("/voice/"):]) if remote.get("voice") else None
+                self._file(*made) if made else self._file("", b"", code=404)
+            elif remote and path.startswith("/sfx/"):  # 効果音
+                f = remote["sfx"](path[len("/sfx/"):]) if remote.get("sfx") else None
+                self._file("audio/wav", f.read_bytes(), 86400) if f and f.exists() else self.send_error(404)
+            elif path == "/api/log" and local and not remote and "log" in local:  # 会話ログ（机の Ray だけ）
+                if self._from_screen():
+                    after = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("after", ["0"])[0]
+                    self._json(200, {"boot": boot, **local["log"](int(after) if after.isdecimal() else 0)})
             elif self.path == "/events":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")

@@ -5,6 +5,7 @@
 - お金の詳細・仕事の機密・予定やメモは、これまでどおり Claude だけ（振り分けは local.py が決める）
 - 最終回答は標準出力から取る（途中経過は標準エラーに出る）
 - 作業するのは Ray のリポジトリだけ（-C）。Cmd は渡さない
+- 自己改善が切ってあるとき（iPhone 用の --server）は動かさない。作業フォルダが Cmd になっていた
 """
 
 from __future__ import annotations
@@ -66,12 +67,15 @@ class CodexBrain:
         self.lock = threading.Lock()
 
     def ask(self, text: str, on_text: Callable[[str], None], history: list[tuple[str, str]] | None = None) -> Result:
+        me = self_dir(self.cfg)
+        if not me:  # 作業してよいフォルダが無い。Cmd では絶対に動かさない
+            return Result(answer="", is_error=True, by="codex")
         lines = "\n".join(f"持ち主：{q}\nレイ：{a}" for q, a in (history or []))
         screen = SCREEN_LITE if self.cfg.get("ui", {}).get("enabled", True) else ""
         prompt = CODEX_PROMPT + screen + (f"\n（ここまでのやり取り）\n{lines}\n" if lines else "") + f"\n（今の頼み）\n{text}\n"
         started = time.monotonic()
         try:
-            proc = self.popen(build_command(self.cfg), cwd=str(self_dir(self.cfg) or self.cfg["cmd_dir"]),
+            proc = self.popen(build_command(self.cfg), cwd=str(me),
                               env=clean_env(), text=True,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:

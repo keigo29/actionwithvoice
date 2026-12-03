@@ -43,7 +43,7 @@ def live_cfg(tmp, **over):
 
 class StartPhraseTest(unittest.TestCase):
     def test_phrases(self):
-        for q in ["カメラで見て", "カメラモード", "レイ、カメラつけて", "これ見て", "手元を見てて", "カメラで見てくれる？", "カメラを起動して。"]:
+        for q in ["カメラで見て", "かめらで見て", "かめらモード", "カメラモード", "レイ、カメラつけて", "これ見て", "手元を見てて", "カメラで見てくれる？", "カメラを起動して。"]:
             self.assertTrue(live.START_RE.match(q), q)
         for q in ["カメラの値段を調べて", "これを見てから予定を決めたい", "カメラで見てどう思うか教えて", "見ててくれた？"]:
             self.assertFalse(live.START_RE.match(q), q)  # 普通の頼みは、いつもの Ray へ
@@ -250,6 +250,27 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.post("/api/live/token", {}, {})[0], 403)  # 決まったヘッダーが無い
         self.assertEqual(self.post("/api/live/memo", {"text": "a"}, {"X-Ray": "1", "Host": "evil.example"})[0], 403)
 
+    def test_say_returns_audio(self):
+        said = []
+        srv = serve(StateHub(), 0, local={"ask": lambda t: None, "stop": lambda: None, "live": lambda w, b: {"ok": True},
+                                          "live_say": lambda t: said.append(t) or (("audio/mp4", b"m4a") if t else None)})
+        try:
+            def post(body, h):
+                r = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/api/live/say", data=json.dumps(body).encode(),
+                                           headers=h, method="POST")
+                try:
+                    with urllib.request.urlopen(r, timeout=3) as resp:
+                        return resp.status, resp.headers["Content-Type"], resp.read()
+                except urllib.error.HTTPError as e:
+                    return e.code, "", b""
+            self.assertEqual(post({"text": "回して。"}, {"X-Ray": "1"}), (200, "audio/mp4", b"m4a"))
+            self.assertEqual(post({"text": ""}, {"X-Ray": "1"})[0], 503)
+            self.assertEqual(post({"text": "a"}, {})[0], 403)  # この Mac の画面からだけ
+            self.assertEqual(said, ["回して。", ""])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     def test_not_on_remote_or_without_live(self):
         srv = serve(StateHub(), 0, local={"ask": lambda t: None, "stop": lambda: None})
         try:
@@ -263,5 +284,76 @@ class HttpTest(unittest.TestCase):
             srv.server_close()
 
 
+class VoicevoxTest(unittest.TestCase):
+    """カメラモードの声を、ふだんの Ray の声（VOICEVOX）にする"""
+
+    class Voice:
+        def __init__(self, up=True):
+            self.up, self.texts = up, []
+
+        def ready(self):
+            return self.up
+
+        def make(self, text):
+            self.texts.append(text)
+            return "n"
+
+        def get(self, name):
+            return ("audio/mp4", b"m4a")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def desk(self, voice, **over):
+        return live.LiveDesk(live_cfg(self.tmp.name, **over), StateHub(), FakeSpeaker(),
+                             log=lambda *a, **k: None, urlopen=FakeApi(), env={}, voice=voice)
+
+    def test_speaker_follows_tts_engine(self):
+        c = live_cfg(self.tmp.name)
+        c["tts"]["engine"] = "voicevox"
+        self.assertEqual(live.speaker_of(c), "voicevox")
+        c["live"]["speaker"] = "gemini"
+        self.assertEqual(live.speaker_of(c), "gemini")
+        c["tts"]["engine"], c["live"]["speaker"] = "say", ""
+        self.assertEqual(live.speaker_of(c), "gemini")
+
+    def test_token_says_which_voice(self):
+        for voice, want in ((self.Voice(), "voicevox"), (self.Voice(up=False), "gemini"), (None, "gemini")):
+            d = self.desk(voice)
+            d.cfg["tts"]["engine"] = "voicevox"
+            self.assertEqual(d.handle("token", {})["voice"], want)
+
+    def test_say(self):
+        v = self.Voice()
+        d = self.desk(v)
+        self.assertIsNone(d.say("こんにちは"))  # カメラモードの外では作らない
+        d.active = True
+        self.assertEqual(d.say("ネジを 右に 回して ください。"), ("audio/mp4", b"m4a"))
+        self.assertEqual(v.texts, ["ネジを右に回してください。"])  # 書き起こしの字の間のすきまを詰める
+        self.assertIsNone(d.say("  "))
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class TidyTest(unittest.TestCase):
+    def test_spaces(self):
+        self.assertEqual(live.tidy("うん 、 そっ から 見え てる よ 。 マジ か ?"), "うん、そっから見えてるよ。マジか?")
+        self.assertEqual(live.tidy("MX Master の 名前"), "MX Master の名前")  # 英語との間は残す
+
+    def test_log_is_tidy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = []
+            d = live.LiveDesk(live_cfg(tmp), StateHub(), FakeSpeaker(), log=lambda c, q, a, extra=None: logs.append((q, a)),
+                              urlopen=FakeApi(), env={})
+            d.handle("end", {"id": 1, "turns": [{"q": "これ 何 だ と 思う ?", "a": "マウス ですね。"}]})
+            self.assertEqual(logs[0], ("これ何だと思う?", "マウスですね。"))
+
+
+class PromptTest(unittest.TestCase):
+    def test_asks_for_honest_feedback(self):
+        p = live.setup_message(live_cfg("/tmp"))["setup"]["systemInstruction"]["parts"][0]["text"]
+        for word in ("本音", "何を聞かれても", "同意せず", "下着", "外に出てよいか", "具体的"):
+            self.assertIn(word, p)

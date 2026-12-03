@@ -1,0 +1,163 @@
+{
+  "id": "raySwitchBot",
+  "name": "Ray → SwitchBot",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ray-switchbot",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "b2f0c2d4-0001-4000-8000-000000000001",
+      "name": "Ray から",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "ray-switchbot"
+    },
+    {
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ (() => { const t = String(Date.now()); const nonce = t + '-' + Math.random().toString(36).slice(2); const token = 'ここに SwitchBot のトークン'; return JSON.stringify({ token, t, nonce, data: token + t + nonce }); })() }}",
+        "options": {}
+      },
+      "id": "b2f0c2d4-0002-4000-8000-000000000001",
+      "name": "署名の材料",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.data }}",
+        "dataPropertyName": "sign",
+        "encoding": "base64"
+      },
+      "id": "b2f0c2d4-0003-4000-8000-000000000001",
+      "name": "署名",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.switch-bot.com/v1.1/devices/{{ encodeURIComponent($('Ray から').first().json.body.device) }}/commands",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ $json.token }}"
+            },
+            {
+              "name": "sign",
+              "value": "={{ $json.sign }}"
+            },
+            {
+              "name": "t",
+              "value": "={{ $json.t }}"
+            },
+            {
+              "name": "nonce",
+              "value": "={{ $json.nonce }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ command: $('Ray から').first().json.body.command, parameter: $('Ray から').first().json.body.parameter, commandType: $('Ray から').first().json.body.commandType }) }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "b2f0c2d4-0004-4000-8000-000000000001",
+      "name": "SwitchBot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: $json.statusCode === 100, error: $json.statusCode === 100 ? '' : String($json.message || 'SwitchBot error') }) }}",
+        "options": {}
+      },
+      "id": "b2f0c2d4-0005-4000-8000-000000000001",
+      "name": "Ray に返す",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        880,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Ray から": {
+      "main": [
+        [
+          {
+            "node": "署名の材料",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "署名の材料": {
+      "main": [
+        [
+          {
+            "node": "署名",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "署名": {
+      "main": [
+        [
+          {
+            "node": "SwitchBot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SwitchBot": {
+      "main": [
+        [
+          {
+            "node": "Ray に返す",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

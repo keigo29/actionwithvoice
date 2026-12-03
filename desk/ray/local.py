@@ -29,6 +29,7 @@ from typing import Callable
 
 from . import recall, visuals
 from .brain import SCREEN_LITE, Result, classify_reply
+from .brain import self_dir
 from .codex import CodexBrain, is_limit
 from .rewrite import Rewriter, tidy
 from .search import SearchBrain
@@ -55,8 +56,9 @@ LOCAL_PROMPT = """あなたは、机の前にいる持ち主の音声アシス�
 
 GEMINI_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま日本語で読み上げられます。
 今は{now}です。
-一般知識、公開されている情報の説明、翻訳や言い換え、考え方の相談に、短く分かりやすく答えてください。
-持ち主の予定、メモ、ファイル、お金などのデータが必要なとき、ウェブで最新の情報を調べる必要があるとき、作業が必要なときは、答えずに「@クロード」とだけ書いてください。
+一般知識、公開されている情報の説明、料理や物の作り方・手順、翻訳や言い換え、考え方の相談に、短く分かりやすく答えてください。方法やレシピを聞かれただけなら作業ではないので、自分で答えること。
+肉・魚・卵の加熱、薬、けが、火や電気など、体に危険がありうる話では、聞かれたこと（作り方や手順）を2文で答えてから、最後の1文だけを安全の目安にしてください。安全の話だけで終わらないこと。肉のかたまりや鶏肉なら、中心を63度で30分以上、または75度で1分以上。確かでない数字は作らないこと。
+持ち主の予定、メモ、ファイル、お金などのデータが必要なとき、ウェブで最新の情報を調べる必要があるとき、レイに代わりにしてほしい作業（ファイルを書く、アプリを操作するなど）のときは、答えずに「@クロード」とだけ書いてください。
 レイ自身（ロゴ、画面、文字、話し方、設定）を変える頼みも、ソースコードを直す作業なので「@クロード」とだけ書いてください。できないと断ったり、あとで知らせると約束したりしないこと。
 {rules}{data}"""
 
@@ -76,7 +78,7 @@ PRIVATE_RE = re.compile(
 )
 # 作業（ファイル・コード・画面つきの返事）：道具を持っている Claude の仕事
 WORK_RE = re.compile(
-    r"追加|書いて|書き込|記録して|つけて|消して|削除|直して|編集|変えて|保存|コミット|プッシュ|push|git|ギット"
+    r"追加|書いて|書き込|記載|記録して|つけて|消して|削除|直して|編集|変えて|保存|コミット|プッシュ|push|git|ギット"
     r"|ファイル|フォルダ|cmd|コマンド|リポジトリ|プロジェクト|テスト"
     r"|コード|ソース|プログラム|スクリプト|関数|バグ"
     # 変える頼み（「変える」「変えたら」「変更して」「直す」）と、Ray 自身の見た目の言葉。
@@ -293,20 +295,71 @@ def needs_claude(text: str) -> bool:
     return bool(PRIVATE_RE.search(text) or WORK_RE.search(text))
 
 
+# 自分の計画・作ったものの話：Cmd に答えがあるので、Gemini の一般論にしない
+# （「引っ越しの計画を話して」「頭痛予測アプリってどういう仕組みだっけ？」が、一般の説明になった）
+OWN_TOPIC_RE = re.compile(r"引っ?越|貯金|副業|試験|応用情報|クローゼット|コーデ|資産|投資|欲しい物|欲しいもの|アプリ")
+OWN_CUE_RE = re.compile(r"計画|設計|進捗|目標|残タスク|だっけ|でしたっけ|決めた|(?:私|わたし|僕|ぼく|俺|おれ|自分|うち)の")
+OWN_TITLE_MIN = 5  # これより短い題（副業、減量など）は、ふつうの言葉と見分けられないので、題だけでは決めない
+
+
+def owns(text: str, cmd_dir: str | Path) -> bool:
+    """Cmd に書いてある、持ち主自身の計画や作ったものの話か"""
+    if OWN_TOPIC_RE.search(text) and OWN_CUE_RE.search(text):
+        return True
+    root, t = Path(cmd_dir).expanduser(), text.lower()
+    for pattern in ("Projects/*.md", "Notes/*.md", "Design/アプリ/*.md", "2*/*/*/*.md"):
+        for f in root.glob(pattern):
+            name = unicodedata.normalize("NFC", f.stem)  # Mac のファイル名は、濁点が分かれていることがある
+            if len(name) >= OWN_TITLE_MIN and name != "デイリー" and name.lower() in t:
+                return True
+    return False
+
+
 def is_code(text: str) -> bool:
     """コードの話で、持ち主のデータ（お金・仕事・予定・メモ）を含まないもの"""
     return bool(CODE_RE.search(text)) and not PRIVATE_RE.search(text)
 
 
+# Claude の問いかけの種類を見分ける（最後の一文で見る）
+# 聞き返し：場所・機種・名前などを尋ねている。答えは何でも続きとして Claude へ（「ツープロ」「桜木町か港未来」）
+ASKS_RE = re.compile(r"教えて|聞かせて|言って|ですか[？?]|ますか[？?]|でしょうか[？?]|どちら|どっち|どれ|どの|何|なに|いつ|どこ|誰|だれ|いくら")
+# 申し出：「続きを話しましょうか？」「直してよいですか？」。こちらは「はい」などの返事か、続きとわかる発話だけ Claude へ
+OFFER_RE = re.compile(r"(?:ましょう|しょう)か[？?]$|(?:よい|いい|よろしい)(?:です|でしょう)か[？?]$")
+# 続きとわかる出だし（「で、どうなった」「いや、1400円で済んだから」「そして」）
+FOLLOW_RE = re.compile(r"^(?:それ|その|そこ|そっち|じゃあ|じゃ、|では|で、|そして|あと|続き|つづき|さっき|先ほど|ごめん"
+                       r"|はい|うん|ええ|いや|いいえ|ううん|お願い|おねがい)")
+# 前の答えを指す言葉（「どうやってその制限を解除できる?」「この仕組みにした時のデメリット」）。どこにあっても続き
+POINT_RE = re.compile(r"これ|この|それ|その|そこ|あれ|あの")
+# 申し出に条件をつける答え（「ラーメン屋の写真だけでいい」「別の方法がいいな」「明日にして」）
+TERMS_RE = re.compile(r"(?:で|が|に)(?:いい|良い|お願い)[よねな]?$|(?:に|で)して[よね]?$|だけ$")
+# 申し出への短い受け答え（「始めよう」「出して」「進めてください」）。？で終わる新しい質問は除く
+OFFER_REPLY_MAX = 10
+
+
+def _last_sentence(answer: str) -> str:
+    a = answer.strip().rstrip("」』）)")
+    parts = [p for p in re.split(r"(?<=[。！!\n])", a) if p.strip()]
+    return parts[-1].strip() if parts else a
+
+
 def continues_claude(history: list[tuple[str, str, str]], text: str, by: str = "claude") -> bool:
-    """直前に Claude が答えていて、それが問いかけ（？で終わる）か、今の発話が短い返事なら、続きとして Claude に回す
-    （「調べて直しましょうか？」→「はい」を Gemini が受けると、話の流れを知らずに噛み合わない）"""
+    """直前に Claude が答えていて、今の発話がその続きなら、Claude に回す
+    （「調べて直しましょうか？」→「はい」を Gemini が受けると、話の流れを知らずに噛み合わない）
+    - 短い返事（「はい」「許可する」）は、いつでも続き
+    - 聞き返し（「機種はスリープロですか？」）への答えは、何でも続き
+    - 申し出（「続きを話しましょうか？」）のあとは、続きとわかる発話と短い受け答えだけ。
+      ほかは新しい話としてふつうに振り分ける（何でも Claude に回すと、一度 Claude に行くと抜けにくかった）"""
     if not history or history[-1][2] != by:
         return False
-    if history[-1][1].rstrip().rstrip("」』）)").endswith(("？", "?")):
-        return True
     t = text.strip().lstrip("、。 ")
-    return len(t) <= REPLY_MAX and bool(REPLY_RE.match(t))
+    if len(t) <= REPLY_MAX and REPLY_RE.match(t):
+        return True
+    last = _last_sentence(history[-1][1])
+    if not last.endswith(("？", "?")):
+        return False
+    if OFFER_RE.search(last) and not ASKS_RE.search(OFFER_RE.sub("", last)):
+        return bool(FOLLOW_RE.match(t) or POINT_RE.search(t) or TERMS_RE.search(t.rstrip("。！!"))) or (len(t) <= OFFER_REPLY_MAX and not t.endswith(("？", "?")))
+    return True
 
 
 def needs_search(text: str) -> bool:
@@ -332,7 +385,36 @@ def _now_text(now: datetime | None = None) -> str:
 
 # ---------------------------------------------------------------- 持ち主の記録を文にする
 
-def health_text(cfg: dict, kinds: list[str]) -> str:
+def asked_days(text: str) -> int:
+    """聞かれた期間の日数。言っていなければ30日"""
+    t = unicodedata.normalize("NFKC", text)
+    m = re.search(r"(\d{1,2}|[一二三四])\s*(日間|週間|周間|か月|ヶ月|カ月|ヵ月|箇月)", t)
+    if m:
+        n = int(m.group(1)) if m.group(1).isdigit() else "一二三四".index(m.group(1)) + 1
+        return max(1, min(90, n * {"日間": 1, "週間": 7, "周間": 7}.get(m.group(2), 30)))
+    return 7 if re.search(r"今週|先週|週間|周間", t) else 30
+
+
+def workout_days_text(rows: list[dict], days: int, today) -> str:
+    """その期間にした筋トレ（日付の数・週あたりの回数。14日以内なら、セットも1つずつ）"""
+    since = (today - timedelta(days=days - 1)).isoformat()
+    rows = [r for r in rows if since <= r.get("date", "") <= today.isoformat()]
+    dates = sorted({r["date"] for r in rows})
+    rate = f"、週あたり{len(dates) * 7 / days:.1f}回" if days > 7 else ""
+    out = [f"筋トレをした日（今日までの{days}日間で{len(dates)}日{rate}）：" + ("、".join(d[5:] for d in dates) or "なし")]
+    if days <= 14:
+        for d in dates:
+            sets: dict[str, list[str]] = {}
+            for r in rows:
+                if r["date"] == d:
+                    weight = f"{r['weight_kg']}キロ" if r.get("weight_kg") else "自重"
+                    sets.setdefault(r.get("exercise", ""), []).append(
+                        f"{weight}{r.get('reps', '')}回" + ("補助あり" if r.get("assisted") == "1" else ""))
+            out.append(f"{d[5:]}のセット：" + "。".join(f"{ex} {'、'.join(v)}" for ex, v in sets.items()))
+    return "\n".join(out)
+
+
+def health_text(cfg: dict, kinds: list[str], days: int = 30) -> str:
     """体重・気分・習慣・筋トレの記録を、ローカルに渡す短い文にする（画面用の読み取りを使い回す）"""
     root = Path(cfg["cmd_dir"]).expanduser()
     out = []
@@ -356,11 +438,9 @@ def health_text(cfg: dict, kinds: list[str]) -> str:
         if w.get("error"):
             out.append("筋トレ：記録なし")
         else:
-            since = (visuals.today() - timedelta(days=30)).isoformat()
             with (root / "Data" / "kintore" / "sets.csv").open(encoding="utf-8") as f:
-                days = sorted({r["date"] for r in csv.DictReader(f) if r.get("date", "") >= since})
-            out.append(f"筋トレをした日（この30日で{len(days)}日）：" + ("、".join(d[5:] for d in days) or "なし"))
-        for s in w.get("series", []):
+                out.append(workout_days_text(list(csv.DictReader(f)), days, visuals.today()))
+        for s in w.get("series", []) if days > 14 else []:  # 短い期間は、上のセットだけで足りる（期間の外の話をしない）
             pts = "、".join(f"{p['date'][5:]} {p['weight']}キロ" for p in s["points"][-5:])
             out.append(f"筋トレ「{s['name']}」の最近の重さ：{pts}")
     return "\n".join(out)
@@ -588,6 +668,16 @@ class LocalBrain(_Cancelable):
 
 # ---------------------------------------------------------------- Gemini 無料枠
 
+def handoff_reason(raw: str, finish: str) -> str:
+    """Gemini が答えなかった理由（ログ用）"""
+    text = " ".join(raw.split())
+    if HANDOFF in text.replace(" ", ""):
+        return "自分では無理と返した"
+    if not text:
+        return f"返事が空（{finish or '理由なし'}）"
+    return f"読めない返事（{finish or '理由なし'}）{text[:60]}"
+
+
 class GeminiBrain(_Cancelable):
     """Gemini API（無料枠のみ）。上限に当たったら、次のリセット（日本時間17時）まで使わない"""
 
@@ -654,6 +744,7 @@ class GeminiBrain(_Cancelable):
 
     def ask(self, history: list[tuple[str, str]], text: str, on_text: Callable[[str], None],
             search: bool = False, data: str = "") -> str | None:
+        self._load()  # 別に動いている Ray（iPhone 用）が使った分も数える
         if not self.available() or (search and not self.search_available()):
             return None
         self.count += 1
@@ -668,7 +759,7 @@ class GeminiBrain(_Cancelable):
             system = GEMINI_SEARCH_PROMPT.format(now=_now_text(self.now()), rules=SPEAK_RULES)
         else:
             system = GEMINI_PROMPT.format(now=_now_text(self.now()), rules=SPEAK_RULES, data=(
-                f"\n持ち主の体調・健康の記録（これを元に答える。無いことは無いと言う）：\n{data}" if data else ""))
+                f"\n持ち主の体調・健康の記録（これを元に答える。聞かれた期間だけの話をする。数は書いてあるものをそのまま使い、自分で計算しない。無いことは無いと言う）：\n{data}" if data else ""))
             if not data and self.cfg.get("ui", {}).get("enabled", True):
                 system += SCREEN_LITE  # 説明や手順には、画面（手順・表・図）をつける
         return self._run(system, contents, on_text, search)
@@ -676,9 +767,11 @@ class GeminiBrain(_Cancelable):
     def summarize(self, system: str, history: list[tuple[str, str]], text: str,
                   on_text: Callable[[str], None]) -> str | None:
         """検索結果の要約（search.py の受け皿）。Google 検索は使わない（検索の枠を減らさない）"""
+        self._load()
         if not self.available():
             return None
         self.count += 1
+        self._save()
         contents = []
         for q, a in history[-self.c["history"]:]:
             contents += [{"role": "user", "parts": [{"text": q}]}, {"role": "model", "parts": [{"text": a}]}]
@@ -715,8 +808,10 @@ class GeminiBrain(_Cancelable):
         self._hold(resp)
         sources: list[dict] = []
         self.last_usage = None
+        raw, finish = "", ""  # 回した理由をログに残すため
 
         def piece_of(line: str) -> str:
+            nonlocal raw, finish
             if not line.startswith("data:"):
                 return ""
             ev = json.loads(line[5:])
@@ -730,8 +825,11 @@ class GeminiBrain(_Cancelable):
                 if web.get("uri") and all(s["url"] != web["uri"] for s in sources):
                     title = web.get("title") or "出典"
                     sources.append({"title": title, "url": web["uri"], "site": title})
+            finish = cand.get("finishReason") or (ev.get("promptFeedback") or {}).get("blockReason") or finish
             parts = cand.get("content", {}).get("parts", [])
-            return "".join(p.get("text", "") for p in parts if not p.get("thought"))
+            piece = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+            raw += piece
+            return piece
 
         try:
             answer = _read_stream(resp, _Sentences(on_text), piece_of, "Gemini ")
@@ -740,6 +838,8 @@ class GeminiBrain(_Cancelable):
         if answer and sources:
             # 調べたページの一覧を画面に出す（読み上げはしない）
             on_text(panel_line("sources", {"items": sources[: self.c["max_sources"]]}))
+        if not answer:
+            print(f"（Gemini が答えずに回しました：{handoff_reason(raw, finish)}）")
         self.last = "ok" if answer else ("handoff" if answer is None else "error")
         return answer
 
@@ -755,7 +855,7 @@ class HybridBrain:
         self.cfg = cfg
         self.claude = claude
         # コードの係と、Claude が上限のときの受け皿（codex.py）
-        self.use_codex = cfg.get("codex", {}).get("enabled", False)
+        self.use_codex = cfg.get("codex", {}).get("enabled", False) and self_dir(cfg) is not None
         self.codex = codex or CodexBrain(cfg)
         self.clock = clock
         self.claude_limited_at: float | None = None  # Claude が上限を返した時刻。しばらくは Claude を起こさない
@@ -808,7 +908,8 @@ class HybridBrain:
 
         # 「先ほどの話」：保存してある会話を読み直して、Claude にだけ渡す
         past = recall.recent(self.cfg) if not confirmed and recall.wants(text) else []
-        reply = not confirmed and (bool(past) or continues_claude(self.history, text))
+        # 添付画像は、画像を読める Claude に回す
+        reply = not confirmed and (bool(past) or text.startswith("添付画像") or continues_claude(self.history, text))
         # コードの話（と、Codex の問いかけへの返事）は、Claude より先に Codex へ。だめなら下で Claude
         if self.use_codex and not confirmed and not reply and (
                 is_code(text) or continues_claude(self.history, text, by="codex")):
@@ -835,9 +936,11 @@ class HybridBrain:
                 return Result(answer="", session_id=self.conv, is_error=True, by="local")
         elif not confirmed and not needs_claude(text):
             kinds = health_kinds(text)
-            if kinds:
+            if not kinds and owns(text, self.cfg["cmd_dir"]):
+                pass  # 自分の計画・作ったものの話：Cmd を読める Claude へ
+            elif kinds:
                 # 体調・健康の記録：Ray が読んでローカルへ。ローカルが無理なら Gemini、それも無理なら Claude
-                data = health_text(self.cfg, kinds)
+                data = health_text(self.cfg, kinds, asked_days(text))
                 panel = health_panel(kinds)
                 if self._local_ready():
                     answer = self.local.ask(everything, text, with_panel(on_text, panel), data=data)
@@ -953,7 +1056,7 @@ class HybridBrain:
         """Claude の代わりに Codex に渡してよいか。持ち主のデータの話・確認への返事・Claude の話の続きは渡さない"""
         c = self.cfg.get("codex", {})
         return (self.use_codex and c.get("on_claude_limit", True) and not confirmed and not reply
-                and not PRIVATE_RE.search(text))
+                and not PRIVATE_RE.search(text) and not owns(text, self.cfg["cmd_dir"]))
 
     def _ask_codex(self, text: str, on_text: Callable[[str], None], outside_ok: list[tuple[str, str]],
                    why: str) -> Result | None:

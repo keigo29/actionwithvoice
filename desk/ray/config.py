@@ -32,7 +32,8 @@ DEFAULTS: dict = {
     },
     # lipsync：声をいったん書き出して大きさを測り、画面の円の内側の光を発音に合わせて光らせる（false で say に直接）
     # engine：say（Mac の声）／voicevox（VOICEVOX のアプリを入れて使う。起動していなければ Ray が起動し、準備できるまでは say）
-    "tts": {"voice": "Kyoko", "rate": 210, "lipsync": True, "engine": "say",
+    # boost：rate と voicevox の speed に掛ける倍率（読み上げ全体を速くする。1.0 でそのまま）
+    "tts": {"voice": "Kyoko", "rate": 240, "boost": 1.15, "lipsync": True, "engine": "say",
             "voicevox": {"url": "http://127.0.0.1:50021", "speaker": 3, "speed": 1.15, "app": "VOICEVOX", "timeout": 20},
             # エコー：delay_ms ずつ遅らせて、decay 倍ずつ小さくした声を repeats 回重ねる（say で直接読むときはかからない）
             "echo": {"enabled": False, "delay_ms": 180, "decay": 0.35, "repeats": 3}},
@@ -93,7 +94,8 @@ DEFAULTS: dict = {
     "live": {
         "enabled": True,
         "model": "gemini-3.1-flash-live-preview",  # Gemini API の Live のモデル（試作版は入れ替わるので、ここで変える）
-        "voice": "",             # 声の名前（空なら Gemini の既定）
+        "speaker": "",           # 話す声：voicevox（ふだんの Ray の声）／gemini。空なら [tts] engine に合わせる
+        "voice": "",             # Gemini の声の名前（speaker が gemini のとき。空なら Gemini の既定）
         "language": "",          # 例 "ja-JP"。空なら言葉は Gemini に任せる（話す言葉は指示文で日本語にしている）
         "media_resolution": "MEDIA_RESOLUTION_LOW",  # 映像の細かさ。低いほど長く続けられる
         "fps": 1,                # 1秒に送る映像の枚数
@@ -133,6 +135,9 @@ DEFAULTS: dict = {
     # wait_sec：会話の途中なら終わるまで待つ。これより長く待ったら捨てる
     # listen：Mac の外（Tailscale の IP など）からも受けるとき、その IP。受けるのは /notify だけ
     "notify": {"enabled": False, "token": "", "wait_sec": 600, "max_bytes": 65536, "listen": ""},
+    # Ray から n8n を呼ぶ（n8n.py）。commands の言葉と同じなら SwitchBot、muse = true なら「ミューズに聞いて、…」
+    "n8n": {"enabled": False, "url": "http://127.0.0.1:5678/webhook", "token": "", "timeout": 10,
+            "muse": False, "muse_timeout": 60, "commands": []},
     # 効果音（起動・画面を開く／閉じる・聞き取り開始・聞き取れた）。Mac の afplay で鳴らす
     "sfx": {"enabled": True, "volume": 0.5, "pitch": 0.5},
 }

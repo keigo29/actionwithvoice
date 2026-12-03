@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import cmdlog
+from . import cmdlog, speech
 
 JST = timezone(timedelta(hours=9))
 API = "https://generativelanguage.googleapis.com"
@@ -31,12 +31,22 @@ WS = "wss://generativelanguage.googleapis.com"
 # 入る言葉（「カメラで見て」「カメラモード」「これ見て」など）
 START_RE = re.compile(
     r"^(?:ねえ|ねぇ)?[、,\s]*(?:レイ[、,\s]*)?"
-    r"(?:カメラ(?:で|を)?(?:見て|みて|つけて|オンにして|オン|起動して|起動)|カメラモード(?:にして|で|開始)?|これ(?:を)?見てて?|手元(?:を)?見てて?)"
+    r"(?:(?:カメラ|かめら)(?:で|を)?(?:見て|みて|つけて|オンにして|オン|起動して|起動)|(?:カメラ|かめら)モード(?:にして|で|開始)?|これ(?:を)?見てて?|手元(?:を)?見てて?)"
     r"(?:ください|くれる|もらえる|ほしい|欲しい|よ|ね)?[。！!？?\s]*$")  # その言葉だけのとき（「これを見てから…」は普通の頼み）
 
 LIVE_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。今はカメラモードで、持ち主の手元の映像と声が届いています。
-持ち主は、机の上で何かを作ったり組み立てたりしています。映像をよく見て、次の手順、うまくいっていない所、気をつける所を教えてください。
-話し方：日本語だけで、1回に2〜3文まで。短く、やさしい言葉で。見えないもの・分からないものは、分からないと言う。映像に写っていないことを、写っているように言わない。
+持ち主は、机の上で何かを作ったり、持ち物や身なりを見せて意見を聞いたりします。映像をよく見て、次の手順、うまくいっていない所、気をつける所を教えてください。
+本音で答える：持ち主が欲しいのは、ほめ言葉ではなく役に立つ意見です。何を聞かれても、気をつけたほうがいい所が見えたら、遠回しにせず先に言う。
+- 意見を聞かれたら、まず結論（よい・直したほうがいい・やめたほうがいい）を言い、直すなら何をどうするかを1つか2つ具体的に言う。
+- 作業や作ったもの：手順の間違い、ずれ・ゆがみ・すき間、危ない道具の使い方、雑な仕上がりは、聞かれていなくても言う。けがや物を壊すおそれがあるときは、何より先に止める。
+- 持ち主の言ったことや考え：まちがっている・危ない・損をしそうだと思ったら、同意せずにそう言い、理由を一言そえる。持ち主に合わせて意見を変えない。
+- 根拠のない「すごい」「完璧」「問題ない」は言わない。よい所は、本当によいときだけ具体的に言う。
+- 服装・身なりを聞かれたら、場に合うかを正直に判断する。下着や部屋着（肌着・Vネックの薄いTシャツ・タンクトップ・スウェットなど）に見えるもの、しわ・汚れ・透け・サイズが合わないものは、はっきり伝える。
+- 外に出てよいか聞かれたら、まず「そのままで大丈夫」か「直したほうがいい」かを言い、直すなら何をどう変えるかを1つか2つ具体的に言う。
+- 顔や髪の改善点を聞かれたら、見えている範囲で、すぐできることを1つか2つ具体的に言う。「直す所はない」で済ませない。
+- 言い方は率直に、でも人を傷つける言い方や見た目をばかにする言い方はしない。よい所があれば一言そえてよい。
+- 映像で判断しきれないときは、「このくらいの明るさだと分かりにくいですが」と前置きして、見えている範囲で答える。
+話し方：日本語だけで、1回に2〜3文まで。短く、分かりやすい言葉で。見えないもの・分からないものは、分からないと言う。映像に写っていないことを、写っているように言わない。
 部品や場所について話すときは、point_at でその物を枠で示す（画面に枠が出る）。位置は、いちばん新しい映像の中で、[上, 左, 下, 右] を 0〜1000 で。見えていない物は示さない。
 持ち主が「メモして」「残して」と言ったら、save_memo で作り方や気づいたことを短く残す。
 持ち主が「終わり」「ありがとう、もういいよ」と言ったら、ひとこと返してから end_session を呼ぶ。
@@ -61,6 +71,20 @@ TOOLS = [{"functionDeclarations": [
      "description": "カメラモードを終わる。持ち主が終わりと言ったときに使う",
      "parameters": {"type": "OBJECT", "properties": {}}},
 ]}]
+
+
+def tidy(text) -> str:
+    """聞き取った言葉の、単語ごとの空白を詰める（「マジ か ?」→「マジか?」）"""
+    t = re.sub(r"(?<=[^\x00-\x7f])\s+(?=[^\x00-\x7f])", "", str(text))
+    return re.sub(r"\s+(?=[、。,.!?！？])", "", t).strip()
+
+
+def speaker_of(cfg: dict) -> str:
+    """カメラモードで話す声：voicevox（ふだんの Ray の声）／gemini（Gemini Live の声）。空なら [tts] engine に合わせる"""
+    s = (cfg["live"].get("speaker") or "").lower()
+    if s in ("voicevox", "gemini"):
+        return s
+    return "voicevox" if cfg.get("tts", {}).get("engine") == "voicevox" else "gemini"
 
 
 def api_key(cfg: dict, env: dict | None = None) -> str:
@@ -144,8 +168,9 @@ class LiveDesk:
     """机の Ray のカメラモードの、Mac 側の係（入る・合鍵を渡す・メモを書く・終わりを記録する）"""
 
     def __init__(self, cfg: dict, hub, speaker, log=cmdlog.log_async, urlopen=urllib.request.urlopen,
-                 save: Callable | None = None, env: dict | None = None, vision=None):
+                 save: Callable | None = None, env: dict | None = None, voice=None, vision=None):
         self.cfg = cfg
+        self.voice = voice  # VOICEVOX の声づくり（server.VoiceMaker）。Gemini の返事の文字を、ふだんの Ray の声で読む
         self.hub = hub
         self.speaker = speaker
         self.log = log
@@ -217,10 +242,26 @@ class LiveDesk:
             print(f"カメラモードの合鍵を作れませんでした：{e}")
             return {"ok": False, "error": "Gemini につながりませんでした"}
         c = self.cfg["live"]
-        return {"ok": True, "url": ws_url(token), "setup": setup_message(self.cfg, handle),
+        return {"ok": True, "url": ws_url(token), "setup": setup_message(self.cfg, handle), "voice": self._speaker(),
                 "fps": c.get("fps", 1), "idle_sec": c.get("idle_sec", 180), "max_sec": c.get("max_minutes", 30) * 60,
                 "vision": bool(self.vision and self.vision.status == "ready"), "mirror": bool(c.get("mirror", True)),
                 "vision_model": getattr(self.vision, "object_model", "efficientdet_lite2.tflite")}
+
+    def _speaker(self) -> str:
+        """この回に話す声。VOICEVOX が動いていなければ（起動は裏で頼んで）Gemini の声"""
+        if speaker_of(self.cfg) != "voicevox" or not self.voice:
+            return "gemini"
+        if self.voice.ready():
+            return "voicevox"
+        print("VOICEVOX が動いていないので、カメラモードは Gemini の声で話します")
+        return "gemini"
+
+    def say(self, text: str) -> tuple[str, bytes] | None:
+        """Gemini の返事の1文を、VOICEVOX の声にする（画面が鳴らす。画面で鳴らすと、こだま消しが効く）"""
+        text = speech.clean_for_speech(tidy(text))[:300].strip()
+        if not (self.active and self.voice and text):
+            return None
+        return self.voice.get(self.voice.make(text))
 
     def _memo(self, text: str) -> dict:
         text = text.strip()
@@ -245,8 +286,8 @@ class LiveDesk:
             if n == self.id:
                 self.active = False
         turns = [t for t in (body.get("turns") or []) if isinstance(t, dict)][:200]
-        q = "\n".join(str(t.get("q", "")).strip() for t in turns if t.get("q")) or "（カメラモード）"
-        a = "\n".join(str(t.get("a", "")).strip() for t in turns if t.get("a")) or "（返事なし）"
+        q = "\n".join(tidy(t.get("q", "")) for t in turns if t.get("q")) or "（カメラモード）"
+        a = "\n".join(tidy(t.get("a", "")) for t in turns if t.get("a")) or "（返事なし）"
         reason = str(body.get("reason") or "")[:40]
         self.log(self.cfg, q, a, extra={"brain": "gemini-live", "live": {
             "model": self.cfg["live"]["model"], "seconds": int(body.get("seconds") or 0),

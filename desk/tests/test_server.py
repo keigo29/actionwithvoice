@@ -1,8 +1,13 @@
+import contextlib
+import io
 import json
+import tempfile
+import threading
 import time
 import unittest
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from ray import server
 from ray.app import Assistant
@@ -40,7 +45,117 @@ class RemoteSpeakerTest(unittest.TestCase):
         self.assertFalse(a.busy.is_set())
 
 
+def voice(synth, up=lambda c: True, popen=lambda *a, **k: None):
+    c = cfg()
+    c["tts"]["echo"] = {"enabled": False}
+    return server.VoiceMaker(c, synth=synth, up=up, popen=popen, which=lambda n: None)
+
+
+class VoiceMakerTest(unittest.TestCase):
+    def test_sentence_carries_its_voice(self):
+        def synth(text, path, c):
+            Path(path).write_bytes(b"RIFF" + text.encode())
+            return True
+        hub, v = StateHub(), voice(synth)
+        server.RemoteSpeaker(hub, v).say("はい。")
+        name = hub.state["utter"]["audio"].rsplit("/", 1)[1]
+        self.assertEqual(v.get(name), ("audio/wav", b"RIFF" + "はい。".encode()))
+        self.assertIsNone(v.get("ない"))
+
+    def test_falls_back_when_voicevox_fails_or_is_down(self):
+        def broken(*a):
+            raise OSError("だめ")
+        v = voice(broken)
+        self.assertIsNone(v.get(v.make("はい。")))
+        v = voice(broken, up=lambda c: False)
+        self.assertIsNone(v.get(v.make("はい。")))
+
+    def test_cancel_drops_waiting_voices(self):
+        go, made = threading.Event(), []
+
+        def slow(text, path, c):
+            go.wait(3)
+            made.append(text)
+            return False
+        v = voice(slow)
+        a, b = v.make("1"), v.make("2")
+        time.sleep(0.2)
+        v.cancel()
+        go.set()
+        self.assertIsNone(v.get(a))
+        self.assertIsNone(v.get(b))
+        self.assertEqual(made, ["1"])
+
+
+class AudioHttpTest(unittest.TestCase):
+    def test_voice_and_sounds_need_login(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "ack.wav"
+            f.write_bytes(b"RIFFack")
+            srv = serve(StateHub(), 0, remote={
+                "token": TOKEN, "ask": None, "stop": None, "sfx": {"ack": f}.get,
+                "voice": {"a": ("audio/mp4", b"voice")}.get})
+            base = f"http://127.0.0.1:{srv.server_address[1]}"
+            try:
+                def get(path, login=True):
+                    r = urllib.request.Request(base + path, headers={"Cookie": f"ray_session={session_value(TOKEN)}"} if login else {})
+                    try:
+                        with urllib.request.urlopen(r, timeout=3) as x:
+                            return x.status, x.read()
+                    except urllib.error.HTTPError as e:
+                        return e.code, b""
+                self.assertEqual(get("/voice/a"), (200, b"voice"))
+                self.assertEqual(get("/sfx/ack"), (200, b"RIFFack"))
+                for path in ("/voice/a", "/sfx/ack"):
+                    self.assertEqual(get(path, login=False)[0], 401)
+                for path in ("/voice/x", "/sfx/..%2f..%2fconfig.toml", "/sfx/../../config.toml"):
+                    self.assertEqual(get(path)[0], 404)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+
+class AppTest(unittest.TestCase):
+    def test_home_screen_files_open_without_login(self):
+        srv = serve(StateHub(), 0, remote={"token": TOKEN, "ask": None, "stop": None})
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        try:
+            with urllib.request.urlopen(base + "/manifest.webmanifest", timeout=3) as r:
+                m = json.loads(r.read())
+            self.assertEqual((m["display"], m["scope"], m["start_url"]), ("standalone", "/", "/"))
+            for icon in m["icons"]:
+                with urllib.request.urlopen(base + icon["src"], timeout=3) as r:
+                    self.assertTrue(r.read().startswith(b"\x89PNG"))
+            with urllib.request.urlopen(base + "/login", timeout=3) as r:
+                self.assertIn(b"manifest.webmanifest", r.read())
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
 class HttpTest(unittest.TestCase):
+    def test_phone_failure_is_logged(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.req("/api/diag", data="mic record: NotAllowedError\n声".encode(), headers={"X-Ray": "1"})[0], 202)
+        self.assertEqual(out.getvalue(), "📱 mic record: NotAllowedError??\n")
+        self.assertEqual(self.req("/api/diag", data=b"x", headers={"X-Ray": "1"}, cookie=False)[0], 401)
+
+    def test_recorded_voice(self):
+        heard = []
+        srv = serve(StateHub(), 0, remote={"token": TOKEN, "ask": None, "stop": None, "audio": heard.append})
+        base, self.base = self.base, f"http://127.0.0.1:{srv.server_address[1]}"
+        try:
+            self.assertEqual(self.req("/api/audio", data=b"\0\0" * 70000, headers={"X-Ray": "1"})[0], 202)
+            self.assertEqual(self.req("/api/audio", data=b"\0", headers={"X-Ray": "1"})[0], 400)
+            self.assertEqual(self.req("/api/audio", data=b"\0\0")[0], 401)
+            self.assertEqual(self.req("/api/audio", data=b"\0\0", headers={"X-Ray": "1"}, cookie=False)[0], 401)
+            self.assertEqual([len(x) for x in heard], [140000])
+        finally:
+            self.base = base
+            srv.shutdown()
+            srv.server_close()
+
     def setUp(self):
         self.asked, self.stopped = [], []
         self.srv = serve(StateHub(), 0, remote={"token": TOKEN, "ask": self.asked.append, "stop": lambda: self.stopped.append(1)})
@@ -63,8 +178,11 @@ class HttpTest(unittest.TestCase):
             return e.code, e.headers, e.read()
 
     def test_page_needs_login(self):
-        code, h, _ = self.req("/", cookie=False)
-        self.assertEqual((code, h["Location"]), (303, "/login"))
+        code, h, body = self.req("/", cookie=False)  # 別のアドレスへは移らない（ホーム画面のアプリで枠が出ないように）
+        self.assertEqual(code, 200)
+        self.assertIn("合言葉".encode(), body)
+        self.assertNotIn(b"window.RAY_REMOTE", body)
+        self.assertIn(b"window.RAY_REMOTE", self.req("/login")[2])  # /login を追加した人も、そのまま使える
         for path in ("/events", "/vendor/diagram-draw.js", "/shot/a.png"):
             self.assertEqual(self.req(path, cookie=False)[0], 401, path)
         code, _, body = self.req("/")
@@ -83,6 +201,11 @@ class HttpTest(unittest.TestCase):
         self.assertNotIn(TOKEN, h["Set-Cookie"])  # 合言葉そのものは cookie に入れない
         self.assertIn("HttpOnly", h["Set-Cookie"])
         self.assertIn("SameSite=Strict", h["Set-Cookie"])
+
+    def test_location_is_coarse_before_it_reaches_ray(self):
+        body = json.dumps({"text": "近くのラーメン（現在地の緯度35.4437081、経度139.6380264）"}).encode()
+        self.assertEqual(self.req("/api/ask", data=body, headers={"X-Ray": "1"})[0], 202)
+        self.assertEqual(self.asked, ["近くのラーメン（現在地の緯度35.44、経度139.64）"])
 
     def test_ask_and_stop(self):
         body = json.dumps({"text": "今日の予定は？"}).encode()

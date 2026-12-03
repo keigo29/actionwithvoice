@@ -553,8 +553,8 @@ class Sfx:
         self.paths: dict[str, Path] = {}
         self.ready = threading.Event()
         if self.enabled:
-            folder = folder or Path(tempfile.gettempdir()) / f"ray-sfx-v{VERSION}-p{self.pitch:g}"
-            threading.Thread(target=self._prepare, args=(folder,), daemon=True).start()
+            self.folder = folder or Path(tempfile.gettempdir()) / f"ray-sfx-v{VERSION}-p{self.pitch:g}"
+            threading.Thread(target=self._prepare, args=(self.folder,), daemon=True).start()
 
     def _prepare(self, folder: Path) -> None:
         try:
@@ -574,6 +574,21 @@ class Sfx:
         if wait:
             self.ready.wait(wait)
         p = self.paths.get(name)
-        if p:
-            self.popen(["afplay", "-v", str(self.volume), str(p)],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not p:
+            return
+        if p.exists():
+            self._afplay(p)
+        elif self.ready.is_set():
+            # 起動中に一時フォルダの音が消えた：裏で作り直してから鳴らす（会話は待たせない）
+            self.ready.clear()
+            threading.Thread(target=self._restore, args=(name,), daemon=True).start()
+
+    def _restore(self, name: str) -> None:
+        self._prepare(self.folder)
+        p = self.paths.get(name)
+        if p and p.exists():
+            self._afplay(p)
+
+    def _afplay(self, p: Path) -> None:
+        self.popen(["afplay", "-v", str(self.volume), str(p)],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

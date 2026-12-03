@@ -170,6 +170,16 @@ class CodexBrainTest(unittest.TestCase):
         self.assertIn("前の答え", proc.stdin_text)
         self.assertNotIn("ANTHROPIC_API_KEY", seen["kw"]["env"])
 
+    def test_never_runs_in_cmd(self):
+        c = cfg()
+        c["self_improve"] = {"enabled": False}
+        started = []
+        res = codex.CodexBrain(c, popen=lambda *a, **k: started.append(a)).ask("関数を直して", lambda t: None)
+        self.assertTrue(res.is_error)
+        self.assertEqual(started, [])
+        c["codex"]["enabled"] = True
+        self.assertFalse(local.HybridBrain(c, FakeClaude(), local.LocalBrain(c, urlopen=FakeOllama()), gemini(key="")).use_codex)
+
     def test_error(self):
         res, said, _ = self.run_with(FakeProc(out="", err="ERROR: stream disconnected", code=1))
         self.assertTrue(res.is_error)

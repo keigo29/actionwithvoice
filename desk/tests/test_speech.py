@@ -192,7 +192,7 @@ class VoicevoxTest(unittest.TestCase):
         s.say("こんにちは。")
         self.assertTrue(s.wait(timeout=3))
         self.assertTrue(any("/audio_query?" in u and "speaker=3" in u for u in self.vv.calls))
-        self.assertEqual(self.vv.query["speedScale"], 1.15)
+        self.assertEqual(self.vv.query["speedScale"], 1.32)  # speed 1.15 × boost 1.15
         self.assertEqual([c[0] for c in self.events], ["afplay"])   # say は使わない
         self.assertEqual(len(self.voices), 1)                       # 画面の光も動く
 

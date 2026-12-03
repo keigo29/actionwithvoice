@@ -83,6 +83,8 @@ browser = "Safari"           # 画面を開くブラウザ（"Safari"・"Google 
 [live]
 enabled = true               # 「カメラで見て」で、手元の映像と声を Gemini Live に見てもらう（その間は映像と声が Google に届く）
 model = "gemini-3.1-flash-live-preview"   # Live のモデル。試作版は入れ替わるので、動かなくなったらここを変える
+speaker = ""                 # 話す声：voicevox（ふだんの Ray の声）／gemini（Gemini Live の声）。空なら [tts] engine に合わせる
+voice = ""                   # speaker = "gemini" のときの声の名前（Kore・Puck など）。空なら Gemini の既定
 idle_sec = 180               # この秒数だれも話さなければ終わる
 max_minutes = 30             # 1回の長さの上限
 mirror = true                # 映像を鏡のように左右反転して見せる（カメラを上から机に向けるときは false）
@@ -140,3 +142,17 @@ token = ""
 # お金・仕事・予定・メモの話は Codex に渡さない（これまでどおり Claude だけ）
 [codex]
 enabled = false
+
+# Ray から n8n を呼ぶ（SwitchBot・Muse）。手順は README の「声で機器を動かす・Muse に聞く」
+[n8n]
+enabled = false
+url = "http://127.0.0.1:5678/webhook"
+token = ""                   # n8n の Header Auth と同じ、16文字以上の合言葉（[notify] とは別のもの）
+muse = false                 # true で「ミューズに聞いて、…」を Muse に渡す（有料の API）
+
+# [[n8n.commands]]           # 言葉がぴったり同じときだけ動く。機器の数だけ書く
+# name = "照明をつける"
+# say = ["電気つけて", "電気をつけて", "照明をつけて"]
+# device = "（SwitchBot の deviceId）"
+# command = "turnOn"
+# reply = "電気をつけました。"

@@ -137,6 +137,39 @@ class TavilyUsageTest(unittest.TestCase):
         self.assertEqual(usage.tavily_usage(FakeSearch(), urlopen=boom), {"ok": False, "why": "エラー 401"})
 
 
+class FakeProc:
+    def __init__(self, lines):
+        self.stdin = io.StringIO()
+        self.stdout = iter(lines)
+
+    def kill(self):
+        pass
+
+    def wait(self):
+        pass
+
+
+class CodexUsageTest(unittest.TestCase):
+    def ask(self, reply):
+        proc = FakeProc(['{"id": 1, "result": {}}\n', json.dumps(reply) + "\n"])
+        u = usage.codex_usage({"enabled": True, "bin": "codex"}, popen=lambda cmd, **kw: proc, which=lambda b: b)
+        self.assertIn("account/rateLimits/read", proc.stdin.getvalue())
+        return u
+
+    def test_reads_left_percent(self):
+        u = self.ask({"id": 2, "result": {"rateLimits": {
+            "primary": {"usedPercent": 25, "windowDurationMins": 300, "resetsAt": 1796004891},
+            "secondary": {"usedPercent": 60, "windowDurationMins": 10080, "resetsAt": None}}}})
+        self.assertTrue(u["ok"])
+        self.assertEqual([(w["name"], w["left"]) for w in u["windows"]], [("5時間", 75), ("1週間", 40)])
+
+    def test_error_or_missing(self):
+        self.assertEqual(self.ask({"id": 2, "error": {"message": "no login"}}), {"ok": False, "why": "no login"})
+        self.assertIsNone(usage.codex_usage(None))
+        self.assertIsNone(usage.codex_usage({"enabled": False}, which=lambda b: None))
+        self.assertFalse(usage.codex_usage({"enabled": True}, which=lambda b: None)["ok"])
+
+
 class WatcherTest(unittest.TestCase):
     def test_puts_usage_on_hub_and_caches_claude(self):
         hub = StateHub()

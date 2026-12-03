@@ -380,7 +380,7 @@ class ConfigTest(unittest.TestCase):
             p.write_text('cmd_dir = "~/x"\n[tts]\nvoice = "Otoya"\n')
             c = config.load(p)
             self.assertEqual(c["tts"]["voice"], "Otoya")
-            self.assertEqual((c["tts"]["rate"], c["tts"]["lipsync"], c["tts"]["engine"]), (210, True, "say"))
+            self.assertEqual((c["tts"]["rate"], c["tts"]["lipsync"], c["tts"]["engine"]), (240, True, "say"))
             self.assertEqual(c["tts"]["voicevox"]["speaker"], 3)  # 書いていない入れ子も、既定で埋まる
             self.assertTrue(c["cmd_dir"].endswith("/x") and not c["cmd_dir"].startswith("~"))
 

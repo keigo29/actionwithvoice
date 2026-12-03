@@ -1,0 +1,90 @@
+{
+  "id": "rayMuse",
+  "name": "Ray → Muse",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ray-muse",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "b2f0c2d4-0011-4000-8000-000000000001",
+      "name": "Ray から",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "ray-muse"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.meta.ai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'muse-spark-1.3', messages: [{ role: 'system', content: '声で読み上げます。日本語で、記号を使わず、3文以内で答えてください。' }, { role: 'user', content: $json.body.text }] }) }}",
+        "options": {
+          "timeout": 50000
+        }
+      },
+      "id": "b2f0c2d4-0012-4000-8000-000000000001",
+      "name": "Muse",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        0
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ text: $json.choices?.[0]?.message?.content || '', error: $json.choices ? '' : 'Muse error' }) }}",
+        "options": {}
+      },
+      "id": "b2f0c2d4-0013-4000-8000-000000000001",
+      "name": "Ray に返す",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        440,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Ray から": {
+      "main": [
+        [
+          {
+            "node": "Muse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Muse": {
+      "main": [
+        [
+          {
+            "node": "Ray に返す",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

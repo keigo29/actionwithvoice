@@ -3,27 +3,129 @@
     python -m ray --server
 
 - 頭（振り分け・トークンを使わない頼みごと・Gemini・Claude Code）は Mac の Ray と同じ。マイク・スピーカー・キーは使わない
-- iPhone の Safari で Ray の画面を開く。聞き取りと読み上げは iPhone がする（Whisper・say・VOICEVOX は使わない）
+- iPhone の Safari で Ray の画面を開く。聞き取りは iPhone がする
+- 声：この機械に VOICEVOX があれば、机の Ray と同じ声を作って iPhone に送り、iPhone が鳴らす。無ければ iPhone の声
+- 効果音：この機械で作った音を iPhone が取りに来て、iPhone が鳴らす
 - 読み上げる文は、その文の場面（画面）と一緒に画面へ送る。iPhone は、その文を話し始めるときに、その場面を出す
 - 入口は合言葉（[server] token）でログインした人だけ。外に開くときは Tailscale（tailscale serve）の中だけにする
 """
 
 from __future__ import annotations
 
+import secrets
+import shutil
 import signal
+import subprocess
 import sys
+import tempfile
 import threading
+import time
+from collections import OrderedDict
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from pathlib import Path
 
-from . import speech
+from . import sfx, speech
 from .app import Assistant
 from .ui import StateHub, serve
+
+
+class VoiceMaker:
+    """文の声を VOICEVOX で作っておき、iPhone が取りに来たら渡す（順番に1つずつ作る）
+
+    だめなときは None を返し、iPhone が自分の声で読む。
+    """
+
+    KEEP = 60     # 取っておく数
+    WAIT = 25     # iPhone が取りに来たとき、できあがりを待つ秒数
+    RETRY = 30    # VOICEVOX が動いていないとき、起動し直しを試す間隔（秒）
+
+    def __init__(self, cfg: dict, synth=speech.voicevox_wav, up=speech.voicevox_up, popen=subprocess.Popen,
+                 run=subprocess.run, which=shutil.which):
+        t = cfg["tts"]
+        self.vv = {**t["voicevox"], "speed": round(t["voicevox"].get("speed", 1.0) * float(t.get("boost", 1.0)), 2)}
+        self.echo = t.get("echo") or {}
+        self.synth, self.up, self.popen, self.run, self.which = synth, up, popen, run, which
+        self.pool = ThreadPoolExecutor(1)
+        self.made: OrderedDict[str, Future] = OrderedDict()
+        self.lock = threading.Lock()
+        self.tried = -1e9
+        self.pool.submit(self._wake)
+
+    def _wake(self) -> bool:
+        """VOICEVOX が動いているか。止まっていれば裏で起動しておく（その文は iPhone の声）"""
+        if self.up(self.vv):
+            return True
+        if sys.platform == "darwin" and time.monotonic() - self.tried > self.RETRY:
+            self.tried = time.monotonic()
+            print("VOICEVOX が止まっているので起動します（それまでは iPhone の声で読みます）")
+            try:
+                self.popen(["open", "-g", "-a", self.vv.get("app", "VOICEVOX")])
+            except OSError as e:
+                print(f"VOICEVOX を起動できませんでした：{e}")
+        return False
+
+    def ready(self) -> bool:
+        """VOICEVOX が動いているか（止まっていれば起動を頼む）"""
+        return self._wake()
+
+    def make(self, text: str) -> str:
+        name = secrets.token_hex(12)
+        with self.lock:
+            self.made[name] = self.pool.submit(self._make, text)
+            while len(self.made) > self.KEEP:
+                self.made.popitem(last=False)
+        return name
+
+    def _make(self, text: str) -> tuple[str, bytes] | None:
+        if not self._wake():
+            return None
+        with tempfile.TemporaryDirectory(prefix="ray-voice-") as d:
+            wav, small = Path(d) / "v.wav", Path(d) / "v.m4a"
+            try:
+                if not self.synth(text, str(wav), self.vv):
+                    return None
+                if self.echo.get("enabled"):
+                    speech.add_echo(str(wav), int(self.echo.get("delay_ms", 180)),
+                                    float(self.echo.get("decay", 0.35)), int(self.echo.get("repeats", 3)))
+            except Exception as e:  # noqa: BLE001 声が作れなくても、iPhone の声で読める
+                print(f"VOICEVOX で声を作れませんでした（iPhone の声で読みます）：{e}")
+                return None
+            if self.which("afconvert"):  # 外の回線でも軽いように、小さくして送る（10分の1くらい）
+                try:
+                    r = self.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", "64000", str(wav), str(small)],
+                                 capture_output=True, timeout=10)
+                    if r.returncode == 0 and small.exists():
+                        return "audio/mp4", small.read_bytes()
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            return "audio/wav", wav.read_bytes()
+
+    def get(self, name: str) -> tuple[str, bytes] | None:
+        with self.lock:
+            f = self.made.get(name)
+        if not f:
+            return None
+        try:
+            return f.result(timeout=self.WAIT)
+        except (CancelledError, TimeoutError):
+            return None
+        except Exception as e:  # noqa: BLE001
+            print(f"声を渡せませんでした：{e}")
+            return None
+
+    def cancel(self) -> None:
+        """まだ作り始めていない声は、もう作らない"""
+        with self.lock:
+            for f in self.made.values():
+                f.cancel()
 
 
 class RemoteSpeaker:
     """声は鳴らさず、文と、その文の場面を画面（iPhone）へ送る。鳴らすのも、鳴り終わりを待つのも iPhone"""
 
-    def __init__(self, hub: StateHub):
+    def __init__(self, hub: StateHub, voice: VoiceMaker | None = None):
         self.hub = hub
+        self.voice = voice
         self.lock = threading.Lock()
         self.n = 0
         self.cut = 0
@@ -35,10 +137,13 @@ class RemoteSpeaker:
                 on_start()  # 場面を決める（サーバーの状態を、この文の場面にする）
             if text:
                 self.n += 1
-                self.hub.set(utter={"id": self.n, "text": text, "scene": self.hub.state.get("scene")})
+                audio = {"audio": f"/voice/{self.voice.make(text)}"} if self.voice else {}
+                self.hub.set(utter={"id": self.n, "text": text, "scene": self.hub.state.get("scene"), **audio})
 
     def stop(self) -> None:
         with self.lock:
+            if self.voice:
+                self.voice.cancel()
             self.cut += 1
             self.hub.set(cut=self.cut)  # iPhone は、話している途中と順番待ちを止める
 
@@ -55,17 +160,27 @@ class RemoteRay:
         self.lock = threading.Lock()
 
     def ask(self, text: str) -> None:
+        self._start(text)
+
+    def audio(self, frames: bytes) -> None:
+        """iPhone の音声認識が使えないとき：録った声を、ここの Whisper で文字にする"""
+        self._start(frames)
+
+    def _start(self, what: str | bytes) -> None:
         with self.lock:
             if self.worker and self.worker.is_alive():
                 self.a.interrupt()
                 self.worker.join(timeout=5)
-            self.worker = threading.Thread(target=self._run, args=(text,), daemon=True)
+            self.worker = threading.Thread(target=self._run, args=(what,), daemon=True)
             self.worker.start()
 
-    def _run(self, text: str) -> None:
+    def _run(self, what: str | bytes) -> None:
         self.a.busy.set()
         try:
-            self.a.handle_text(text)
+            if isinstance(what, bytes):
+                self.a.handle_audio(what)
+            else:
+                self.a.handle_text(what)
         except Exception as e:  # noqa: BLE001 1つの失敗で、受け口ごと止めない
             print(f"答えられませんでした：{e}")
             self.a.hub.set(state="idle", text="")
@@ -92,6 +207,31 @@ class TypedRay(RemoteRay):
             self.a.worker.start()
 
 
+class Stamped:
+    """行の頭に日付と時刻をつける（launchd のログには時刻が無い）。いくつもの糸から書かれても、行を混ぜない"""
+
+    def __init__(self, stream, clock=lambda: time.strftime("%m-%d %H:%M:%S ")):
+        self.stream, self.clock, self.lock, self.rest = stream, clock, threading.Lock(), threading.local()
+
+    def write(self, s: str) -> int:
+        *lines, self.rest.s = (getattr(self.rest, "s", "") + s).split("\n")
+        if lines:
+            with self.lock:
+                self.stream.write("".join(self.clock() + ln + "\n" if ln else "\n" for ln in lines))
+                self.stream.flush()
+        return len(s)
+
+    def flush(self) -> None:
+        self.stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
+def stamp_output() -> None:
+    sys.stdout, sys.stderr = Stamped(sys.stdout), Stamped(sys.stderr)
+
+
 def run(cfg: dict) -> None:
     from .__main__ import make_brain
 
@@ -99,17 +239,24 @@ def run(cfg: dict) -> None:
     if len(s.get("token") or "") < 16:
         sys.exit("config.toml の [server] token に、16文字以上の合言葉を書いてください"
                  "（python3 -c 'import secrets; print(secrets.token_urlsafe(24))' で作れる）")
+    stamp_output()
+    cfg["self_improve"]["enabled"] = False  # iPhone からは、Ray のコードを書きかえさせない（Codex も動かない）
+    cfg["log"]["via"] = "iphone"
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     hub = StateHub()
     hub.set(theme=cfg["ui"].get("theme", "blueprint"))
     brain = make_brain(cfg)
-    assistant = Assistant(cfg, brain, RemoteSpeaker(hub), hub)
+    voice = VoiceMaker(cfg) if cfg["tts"].get("engine") == "voicevox" else None
+    sounds = sfx.Sfx(cfg)  # ここでは鳴らさない。iPhone に渡す音のファイルを作るだけ
+    assistant = Assistant(cfg, brain, RemoteSpeaker(hub, voice), hub)
     remote = RemoteRay(assistant)
     if cfg["ui"].get("usage", True):
         from .usage import UsageWatcher
-        UsageWatcher(hub, gemini=getattr(brain, "gemini", None), search=getattr(brain, "search", None)).start()
+        UsageWatcher(hub, gemini=getattr(brain, "gemini", None), search=getattr(brain, "search", None),
+                     codex=cfg["codex"]).start()
     serve(hub, s["port"], host=s["listen"],
           on_notify=assistant.notify if cfg["notify"]["enabled"] else None, notify_cfg=cfg["notify"],
-          remote={"token": s["token"], "ask": remote.ask, "stop": remote.stop})
+          remote={"token": s["token"], "ask": remote.ask, "stop": remote.stop, "audio": remote.audio,
+                  "voice": voice.get if voice else None, "sfx": lambda name: sounds.paths.get(name), "volume": sounds.volume})
     print(f"Ray（サーバー）を起動しました：http://{s['listen']}:{s['port']}/  （iPhone では tailscale serve の https のアドレスで開く）")
     threading.Event().wait()
