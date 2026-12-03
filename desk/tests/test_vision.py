@@ -40,13 +40,24 @@ class EnsureTest(unittest.TestCase):
             d = Path(d)
             net = FakeNet()
             self.assertTrue(vision.ensure(d, urlopen=net))
-            self.assertEqual(sorted(p.name for p in d.iterdir()), sorted(vision.FILES))
+            self.assertEqual(sorted(p.name for p in d.iterdir()), sorted(vision.needed("lite2")))  # 選んだ見分け役（既定 lite2）の分だけ
+            self.assertIn("efficientdet_lite2.tflite", vision.needed("lite2"))
             self.assertEqual((d / "vision_bundle.mjs").read_text(), "// package/vision_bundle.mjs")
             self.assertEqual(net.urls[0], f"https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-{vision.VERSION}.tgz")
             self.assertTrue(all(u.startswith("https://storage.googleapis.com/mediapipe-models/") for u in net.urls[1:]))
             n = len(net.urls)
             vision.ensure(d, urlopen=net)
             self.assertEqual(len(net.urls), n)  # 2回目は取らない
+
+    def test_lite0_when_chosen(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            self.assertTrue(vision.ensure(d, urlopen=FakeNet(), model="lite0"))
+            self.assertTrue((d / "efficientdet_lite0.tflite").exists())
+            self.assertFalse((d / "efficientdet_lite2.tflite").exists())
+            v = vision.Vision(d, model="lite0")
+            self.assertEqual((v.status, v.object_model), ("ready", "efficientdet_lite0.tflite"))
+            self.assertEqual(vision.Vision(d).status, "missing")  # lite2 はまだ無い
 
     def test_failure_leaves_no_half_files(self):
         with tempfile.TemporaryDirectory() as d:

@@ -244,7 +244,8 @@ class LiveDesk:
         c = self.cfg["live"]
         return {"ok": True, "url": ws_url(token), "setup": setup_message(self.cfg, handle), "voice": self._speaker(),
                 "fps": c.get("fps", 1), "idle_sec": c.get("idle_sec", 180), "max_sec": c.get("max_minutes", 30) * 60,
-                "vision": bool(self.vision and self.vision.status == "ready"), "mirror": bool(c.get("mirror", True))}
+                "vision": bool(self.vision and self.vision.status == "ready"), "mirror": bool(c.get("mirror", True)),
+                "vision_model": getattr(self.vision, "object_model", "efficientdet_lite2.tflite")}
 
     def _speaker(self) -> str:
         """この回に話す声。VOICEVOX が動いていなければ（起動は裏で頼んで）Gemini の声"""

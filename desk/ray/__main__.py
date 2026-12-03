@@ -346,7 +346,7 @@ def run(cfg: dict, use_ui: bool) -> None:
                     voice = VoiceMaker(cfg)
                 if cfg["live"].get("vision", True):  # 物と手を見つける枠（MediaPipe を1回だけ取ってくる）
                     from .vision import Vision
-                    vision = Vision()
+                    vision = Vision(model=cfg["live"].get("vision_model", "lite2"))
                     vision.start()
                 assistant.live = LiveDesk(cfg, hub, speaker, voice=voice, vision=vision)
                 local["live"] = assistant.live.handle

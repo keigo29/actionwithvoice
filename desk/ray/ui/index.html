@@ -1889,7 +1889,7 @@ async function liveConnect() {
   const d = await livePost("/api/live/token", { handle: LIVE.handle });
   if (!d.ok || !d.url) throw new Error(d.error || "合鍵をもらえませんでした");
   LIVE.vv = d.voice === "voicevox";
-  LIVE.fps = d.fps || 1; LIVE.idleSec = d.idle_sec || 180; LIVE.maxSec = d.max_sec || 1800; LIVE.vision = !!d.vision; LIVE.mirror = d.mirror !== false;
+  LIVE.fps = d.fps || 1; LIVE.idleSec = d.idle_sec || 180; LIVE.maxSec = d.max_sec || 1800; LIVE.vision = !!d.vision; LIVE.mirror = d.mirror !== false; LIVE.visionModel = d.vision_model || "efficientdet_lite2.tflite";
   $("liveview").classList.toggle("mirror", LIVE.mirror);
   LIVE.ready = false; LIVE.goAway = false;
   const ws = new WebSocket(d.url); LIVE.ws = ws;
@@ -2000,7 +2000,7 @@ async function liveStart(id) {
    - 白い枠：Mac の中の MediaPipe が見つけた物と手（1秒に十数回。映像は外に送らない）
    - 差し色の枠：Gemini が「これ」と示した物（point_at。数秒で消える）
    箱は映像の画素で持ち、描くときに画面の大きさと左右の反転（鏡のように見せている）に合わせる */
-const VIS = { ok: false, loading: false, error: "", obj: null, hand: null, lastObj: 0, lastHand: 0 };
+const VIS = { ok: false, loading: false, error: "", obj: null, hand: null, lastObj: 0, lastHand: 0, objMs: 30, handMs: 20 };
 const HUD = { tracks: [], hands: [], points: [], scan: 0 };
 const JA = { cup: "コップ", bottle: "ボトル", "wine glass": "グラス", fork: "フォーク", knife: "ナイフ", spoon: "スプーン", bowl: "ボウル",
   banana: "バナナ", apple: "リンゴ", orange: "オレンジ", sandwich: "サンドイッチ", carrot: "ニンジン", broccoli: "ブロッコリー", donut: "ドーナツ", cake: "ケーキ",
@@ -2018,7 +2018,7 @@ async function visionInit() {
       try { return await Cls.createFromOptions(fs, { ...opts, baseOptions: { ...opts.baseOptions, delegate: "GPU" } }); }
       catch (e) { return await Cls.createFromOptions(fs, { ...opts, baseOptions: { ...opts.baseOptions, delegate: "CPU" } }); }
     };
-    VIS.obj = await make(m.ObjectDetector, { baseOptions: { modelAssetPath: "/vision/efficientdet_lite0.tflite" }, runningMode: "VIDEO", scoreThreshold: .4, maxResults: 8 });
+    VIS.obj = await make(m.ObjectDetector, { baseOptions: { modelAssetPath: `/vision/${LIVE.visionModel || "efficientdet_lite2.tflite"}` }, runningMode: "VIDEO", scoreThreshold: .35, maxResults: 8 });
     VIS.hand = await make(m.HandLandmarker, { baseOptions: { modelAssetPath: "/vision/hand_landmarker.task" }, runningMode: "VIDEO", numHands: 2 });
     VIS.ok = true;
   } catch (e) {
@@ -2030,27 +2030,45 @@ function iou(a, b) {
   const x = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), y = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
   const i = x * y; return i / (a.w * a.h + b.w * b.h - i || 1);
 }
+function voteLabel(votes) {
+  // 同じ場所の物の名前は、ここ数回の判定の多数決で決める。上の2つが拮抗していたら「スマホ／リモコン？」と迷っていると出す
+  const top = Object.entries(votes).filter(([, v]) => v > .05).sort((a, b) => b[1] - a[1]);
+  if (!top.length) return { name: "", text: "" };
+  const ja = (n) => JA[n] || n.toUpperCase();
+  if (top[1] && top[1][1] > top[0][1] * .7) return { name: top[0][0], text: `${ja(top[0][0])}／${ja(top[1][0])}？`, unsure: true };
+  return { name: top[0][0], text: ja(top[0][0]) };
+}
 function visionStep(v, now) {
   // 物は 1秒に約8回、手は 1秒に約15回。見つけた箱は前の箱へなめらかに寄せる（ぶれを減らす）
+  // 名前がスマホ↔リモコンのように入れ替わっても、同じ場所なら同じ枠のまま、名前は多数決で決める
   if (!VIS.ok || !v.videoWidth) return;
-  if (now - VIS.lastObj > 120) {
+  // 見つけるのにかかった時間の4倍あけて次を見る（GPU なら 1秒に約8回。遅い Mac では回数を減らして、画面を止めない）
+  if (now - VIS.lastObj > Math.max(120, VIS.objMs * 4)) {
     VIS.lastObj = now;
     try {
+      const t0 = performance.now();
       const r = VIS.obj.detectForVideo(v, now);
+      VIS.objMs = VIS.objMs * .7 + (performance.now() - t0) * .3;
       for (const d of r.detections || []) {
         const c = (d.categories || [])[0]; if (!c || SKIP.has(c.categoryName)) continue;
         const b = { x: d.boundingBox.originX, y: d.boundingBox.originY, w: d.boundingBox.width, h: d.boundingBox.height };
-        const t = HUD.tracks.find((t) => t.name === c.categoryName && iou(t.box, b) > .25);
-        if (t) { for (const k of ["x", "y", "w", "h"]) t.box[k] += (b[k] - t.box[k]) * .5; t.score = c.score; t.seen = now; }
-        else HUD.tracks.push({ name: c.categoryName, box: b, score: c.score, seen: now, born: now });
+        let t = null, best = .3;
+        for (const u of HUD.tracks) { const o = iou(u.box, b); if (o > best && u.seen !== now) { best = o; t = u; } }
+        if (t) { for (const k of ["x", "y", "w", "h"]) t.box[k] += (b[k] - t.box[k]) * .5; t.seen = now; }
+        else { t = { box: b, seen: now, born: now, votes: {} }; HUD.tracks.push(t); }
+        for (const n in t.votes) t.votes[n] *= .85;  // 古い判定ほど軽く
+        t.votes[c.categoryName] = (t.votes[c.categoryName] || 0) + c.score;
+        t.score = c.score; t.label = voteLabel(t.votes);
       }
     } catch (e) {}
     HUD.tracks = HUD.tracks.filter((t) => now - t.seen < 600);
   }
-  if (now - VIS.lastHand > 66) {
+  if (now - VIS.lastHand > Math.max(66, VIS.handMs * 4)) {
     VIS.lastHand = now;
     try {
+      const t0 = performance.now();
       const r = VIS.hand.detectForVideo(v, now);
+      VIS.handMs = VIS.handMs * .7 + (performance.now() - t0) * .3;
       HUD.hands = (r.landmarks || []).map((pts) => pts.map((p) => ({ x: p.x * v.videoWidth, y: p.y * v.videoHeight })));
     } catch (e) {}
   }
@@ -2106,7 +2124,8 @@ function hudFrame(now) {
     const r = rect(t.box), a = Math.min(1, (now - t.born) / 200);
     brackets(r, `rgba(235, 248, 255, ${.9 * a})`, 2, 16);
     g.shadowBlur = 0;
-    tag(r.x, r.y, `${JA[t.name] || t.name.toUpperCase()} ${Math.round(t.score * 100)}%`, "rgba(5, 8, 11, .62)", "#eef4f6");
+    const lb = t.label || voteLabel(t.votes || {});
+    tag(r.x, r.y, lb.unsure ? lb.text : `${lb.text} ${Math.round(t.score * 100)}%`, "rgba(5, 8, 11, .62)", "#eef4f6");
     g.shadowBlur = 6;
   }
   for (const h of HUD.hands) {  // 手：指先に照準、手のまわりに薄い枠

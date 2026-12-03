@@ -102,6 +102,7 @@ DEFAULTS: dict = {
         "idle_sec": 180,         # この秒数だれも話さなければ終わる
         "max_minutes": 30,       # 1回の長さの上限
         "mirror": True,          # 映像を鏡のように左右反転して見せる（カメラを上から机に向けるときは false）
+        "vision_model": "lite2",  # 物の見分け役：lite2（似た物を見分けやすい）／lite0（軽い）
         "vision": True,          # 画面の中で物と手を見つけて枠を出す（MediaPipe。最初に約30MB取ってくる。映像は外に送らない）
     },
     "wake": {
