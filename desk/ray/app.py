@@ -31,6 +31,10 @@ AGAIN_RE = re.compile(r"^(もう一回|もう一度|もういっかい|最初か
 BIG_RE = re.compile(r"^(大きく|おおきく|拡大)" + _END)
 SMALL_RE = re.compile(r"^(小さく|ちいさく|戻して|元に戻して)" + _END)
 CLOSE_RE = re.compile(r"^(閉じて|画面を閉じて|画面を消して)" + _END)
+# 手で操作するモード（ジェスチャー）。カメラは Mac の中だけで使い、映像は外に送らない
+GESTURE_ON_RE = re.compile(r"^(?:手で(?:操作|動かす|動かし)|ジェスチャー(?:モード)?|ハンドモード)(?:を|に)?(?:して|する|で|開始|オン|使う|使って)?(?:ください)?" + _END)
+GESTURE_OFF_RE = re.compile(r"^(?:手の操作|手で操作|ジェスチャー(?:モード)?|ハンドモード)(?:を|は)?(?:やめて|やめる|終わり|終了|オフ|止めて|切って)" + _END)
+GESTURE_HELP = "手で操作できるようにしました。親指を上げるとはい、下げるといいえ、手のひらで話を止めて、左右に払うと次と前です"
 
 
 def asks_more(answer: str) -> bool:
@@ -77,6 +81,8 @@ class Assistant:
         self.restart = None                  # Ray を起動し直す関数。None なら使わない（サーバーの Ray など）
         self.expect: tuple[str, float] | None = None  # Ray から聞いたことへの答えを待っている（mood / sleep, 締め切り）
         self.live = None  # カメラモードの係（live.LiveDesk）。画面があるときだけ
+        self.vision = None  # 見つける枠の準備（vision.Vision）。手で操作するモードにも使う
+        self.gesture_id = 0
         self.announce_lock = threading.Lock()  # 知らせと声かけが重ならないように
         cmdlog.SYNC.busy = lambda: self.busy.is_set() or self.hub.state.get("state") not in ("idle", "confirm")
 
@@ -257,6 +263,10 @@ class Assistant:
             self.speaker.wait(timeout=10)  # 話し終えてから起動し直す
             self.restart()
             return "再起動します"
+        if GESTURE_OFF_RE.match(question):
+            return self.set_gesture(False, question=question)
+        if GESTURE_ON_RE.match(question):
+            return self.set_gesture(True, question=question)
         if self.live and not self.awaiting_confirm and live.START_RE.match(question):
             self.log(self.cfg, question, "（カメラモードを始めました）", extra={"brain": "gemini-live"})
             return self.live.start(question)  # 振り分けを通さず、画面が Gemini Live につなぐ
@@ -521,6 +531,21 @@ class Assistant:
         path = canned.save(q, raw, canned.saved_dir(self.cfg))
         print(f"（定番に保存しました：{path}）")
         return self._local(question, "今の答えを定番にしました。次からは同じ答えをすぐ返します")
+
+    def set_gesture(self, on: bool, question: str = "", quiet: bool = False) -> str:
+        """手で操作するモードを入れる・切る。画面が live の合図と同じように hub の gesture を見て、カメラを開け閉めする"""
+        g = self.cfg.get("gesture", {})
+        if on and (not g.get("enabled", True) or self.vision is None):
+            answer = "手で操作するモードは、画面を出しているときだけ使えます" if self.vision is None else "手で操作するモードは止めてあります"
+            return answer if quiet else self._local(question, answer)
+        if on and self.vision.status != "ready":
+            self.vision.start()
+            answer = "手を見分ける準備をしています。少し待ってから、もう一度言ってください"
+            return answer if quiet else self._local(question, answer)
+        self.gesture_id += 1
+        self.hub.set(gesture={"on": on, "id": self.gesture_id, "idle_min": g.get("idle_minutes", 10)})
+        answer = GESTURE_HELP if on else "手での操作をやめました"
+        return answer if quiet else self._local(question, answer)
 
     def _local(self, question: str, answer: str) -> str:
         """Claude を呼ばずに返す返事"""
