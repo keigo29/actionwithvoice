@@ -76,7 +76,8 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(s["generationConfig"]["responseModalities"], ["AUDIO"])
         self.assertEqual(s["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Kore")
         self.assertEqual(s["generationConfig"]["mediaResolution"], "MEDIA_RESOLUTION_LOW")
-        self.assertEqual([f["name"] for f in s["tools"][0]["functionDeclarations"]], ["save_memo", "end_session"])
+        self.assertEqual([f["name"] for f in s["tools"][0]["functionDeclarations"]], ["save_memo", "point_at", "end_session"])
+        self.assertIn("point_at", s["systemInstruction"]["parts"][0]["text"])
         self.assertEqual(s["contextWindowCompression"], {"slidingWindow": {}})  # 映像つきでも長く続ける
         self.assertEqual(s["sessionResumption"], {"handle": "h1"})
         self.assertIn("inputAudioTranscription", s)
@@ -84,7 +85,9 @@ class ProtocolTest(unittest.TestCase):
 
     def test_no_tool_reads_cmd(self):
         names = [f["name"] for f in live.TOOLS[0]["functionDeclarations"]]
-        self.assertEqual(names, ["save_memo", "end_session"])  # 予定や家計を読む道具は渡さない
+        self.assertEqual(names, ["save_memo", "point_at", "end_session"])  # 予定や家計を読む道具は渡さない
+        box = live.TOOLS[0]["functionDeclarations"][1]["parameters"]["properties"]["items"]["items"]["properties"]["box_2d"]
+        self.assertEqual(box["items"], {"type": "INTEGER"})
 
 
 class MemoTest(unittest.TestCase):
@@ -144,6 +147,7 @@ class DeskTest(unittest.TestCase):
         self.assertEqual(r["setup"]["setup"]["sessionResumption"], {"handle": "h"})
         self.assertNotIn("real-key", json.dumps(r))  # 本物の鍵は画面に渡さない
         self.assertEqual((r["fps"], r["idle_sec"], r["max_sec"]), (1, 180, 1800))
+        self.assertEqual((r["vision"], r["mirror"]), (False, True))  # 見つける枠の準備が無ければ、枠なし
 
     def test_token_error(self):
         self.api.code = 403
@@ -189,6 +193,15 @@ class DeskTest(unittest.TestCase):
         self.wait_live()
         d.stop("key")
         self.assertEqual(self.hub.state["live"], {"on": False, "id": 1, "reason": "key"})
+
+
+class VisionFlagTest(DeskTest):
+    def test_token_says_vision_ready(self):
+        class V:
+            status = "ready"
+        d = live.LiveDesk(live_cfg(self.tmp.name, mirror=False), self.hub, self.sp, urlopen=self.api, env={}, vision=V())
+        r = d.handle("token", {})
+        self.assertEqual((r["vision"], r["mirror"]), (True, False))
 
 
 class AssistantTest(unittest.TestCase):
