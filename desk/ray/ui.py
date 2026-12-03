@@ -220,11 +220,20 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             self._command(path, local, self._body())
 
         def _body(self) -> bytes:
-            limit = 12 * 1024 * 1024 if self.path.split("?", 1)[0] in ("/api/image", "/api/audio") else 65536
+            limit = 12 * 1024 * 1024 if self.path.split("?", 1)[0] in ("/api/image", "/api/audio") else 262144  # カメラモードの会話の記録も受ける
             n = min(int(self.headers.get("Content-Length") or 0), limit)
             return self.rfile.read(n) if n > 0 else b""
 
         def _command(self, path: str, to: dict, body: bytes) -> None:
+            if path.startswith("/api/live/"):  # カメラモード（机の Ray の画面から）
+                try:
+                    d = json.loads(body.decode("utf-8") or "{}")
+                except (UnicodeDecodeError, ValueError):
+                    d = {}
+                d = d if isinstance(d, dict) else {}
+                res = to["live"](path.rsplit("/", 1)[1], d)
+                self._json(200 if res.get("ok") else 503, res)
+                return
             if path == "/api/stop":
                 to["stop"]()
                 self._json(202, {"ok": True})
@@ -283,7 +292,8 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
 
         def do_POST(self):
             path = self.path.split("?", 1)[0]
-            if local and not remote and path in ("/api/ask", "/api/stop", "/api/image", "/api/restart", "/api/quit"):
+            live_paths = ("/api/live/token", "/api/live/memo", "/api/live/end") if local and local.get("live") else ()
+            if local and not remote and path in ("/api/ask", "/api/stop", "/api/image", "/api/restart", "/api/quit") + live_paths:
                 self._local_post(path)
                 return
             if remote and path in ("/login", "/api/ask", "/api/stop", "/api/image", "/api/audio", "/api/diag"):

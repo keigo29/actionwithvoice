@@ -346,6 +346,22 @@
   #annot.dim svg { opacity: 0; }  /* 待機中は輪が散っているので、引き出し線は消しておき、呼ばれたら引く */
   #annot svg, #annot .read { transition: opacity .6s ease; }
   @media (max-width: 860px) { [data-theme="blueprint"] #annot { display: none; } }
+
+  /* ================= カメラモード（Gemini Live）。映像と声が Google に届いている間は、枠の色・アイコン・文字で分かるようにする =================
+     Design/共通ルール.md：文字は 16px、余白は 8 の倍数、カードの丸みは 16px、アイコンは Lucide（video）24px */
+  #live { display: none; }
+  body.live-on #live { display: block; position: fixed; right: 16px; bottom: 16px; width: min(304px, 44vw); z-index: 6;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 8px; overflow: hidden; }
+  body.live-on #usage, body.live-on #annot .read .bars { display: none; }  /* 右下の映像と重ねない */
+  body.typing.live-on #live { bottom: 80px; }  /* 入力欄（と止めるボタン）にかからないように */
+  body.live-on::after { content: ""; position: fixed; inset: 0; border: 3px solid var(--hi); pointer-events: none; z-index: 20; }
+  #live video { width: 100%; display: block; aspect-ratio: 16 / 9; object-fit: cover; background: #000; border-radius: 8px; transform: scaleX(-1); }
+  #live .lvbar { display: flex; align-items: center; gap: 8px; margin-top: 8px; font: 700 16px/24px var(--font); color: var(--fg); }
+  #live .lvbar svg { color: var(--hi); flex: none; animation: lvblink 1.6s steps(1) infinite; }
+  #live .lvbar span:last-child { margin-left: auto; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  #live .lvnote, #live .lvstat { font-size: 16px; line-height: 24px; color: var(--muted); margin-top: 8px; }
+  #live .lvstat { color: var(--fg); }
+  @keyframes lvblink { 50% { opacity: .35; } }
   @media (prefers-reduced-motion: reduce) { .hud *, #stage { animation: none !important; } #stage, header.bar .say, header.bar .meta { transition: none; } }
   /* ================= iPhone から使う画面（サーバーの Ray。window.RAY_REMOTE） ================= */
   #remote { display: none; }
@@ -525,6 +541,11 @@
 <div id="usage"></div>
 <div id="annot"></div>
 <div id="talk" role="log" aria-label="会話ログ" tabindex="0"></div>
+<div id="live" aria-live="polite"><video id="livecam" muted playsinline autoplay></video>
+  <div class="lvbar"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>
+    <span>カメラモード</span><span id="livetime">00:00</span></div>
+  <div class="lvnote">映像と声が Google に届いています</div>
+  <div class="lvstat" id="livestat"></div></div>
 <form id="remote" autocomplete="off">
   <div id="micline" role="status" aria-live="polite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg><span></span><i aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></i></div>
   <div id="askbar">
@@ -1022,11 +1043,12 @@ function voiceFrame(now) {
     const i = Math.floor((now - voiceT0) / voice.step);
     v = voice.env[i] || 0;
   }
+  if (typeof LIVE !== "undefined" && LIVE.on && LIVE.analyser) v = liveLevel();  // カメラモード：Gemini の声の大きさ
   voiceLevel = Math.max(v, voiceLevel * .82);   // 立ち上がりは速く、消えるのはなめらかに
   for (const id of ["orb", "orb2"]) {
     const el = $(id);
     el.style.setProperty("--voice", voiceLevel.toFixed(3));
-    el.classList.toggle("voiced", !!voice && speaking);
+    el.classList.toggle("voiced", (!!voice && speaking) || (typeof LIVE !== "undefined" && LIVE.on && liveBusy()));
   }
   requestAnimationFrame(voiceFrame);
 }
@@ -1215,6 +1237,7 @@ setTimeout(() => { layoutAnnot(); tickAnnot(); }, 0);
 let lastScene = "";
 let lastServerTheme = "";
 function apply(s) {
+  liveFollow(s);
   // 設定の見た目は、変わったときだけ当てる（T キーで選んだ見た目を、毎回の状態で戻さないため）
   if (!urlTheme && s.theme && s.theme !== lastServerTheme) { lastServerTheme = s.theme; setTheme(s.theme); }
   for (const id of ["orb", "orb2"]) $(id).dataset.state = s.state;
@@ -1235,6 +1258,10 @@ function apply(s) {
     qEl.appendChild(document.createTextNode(" " + s.question));
   }
   $("say").textContent = s.text || "";
+  if (LIVE.on) {  // カメラモードの間は、Gemini とのやり取りを出し続ける
+    liveShow();
+    for (const id of ["orb", "orb2"]) $(id).dataset.state = liveBusy() ? "speaking" : "listening";
+  }
   document.body.classList.toggle("zoom", !!s.zoom);
   const uk = JSON.stringify(s.usage || null); if (uk !== lastUsage) { renderUsage(s.usage); lastUsage = uk; }
   lastApplied = s;
@@ -1730,6 +1757,203 @@ async function doPower(kind) {
   undo("うまくいきませんでした", kind === "restart" ? "起動し直せませんでした。Ray.app を開いてください。" : "まだ止まっていません。もう一度押してください。");
 }
 if (window.RAY_TYPING && !REMOTE) { setupTyping(); pollTalk(); }
+
+/* ---------- カメラモード（Gemini Live） ---------- */
+// 「カメラで見て」で、Ray が live.on を送ってくる。カメラ・マイク・スピーカーはこの画面が扱い、Gemini Live に直接つなぐ
+// 鍵は Mac の Ray が作る1回だけの合鍵（/api/live/token）。マイクは「こだま消し」つきで、Gemini の声を拾わない
+const LIVE = { on: false, id: 0, ws: null, media: null, inCtx: null, outCtx: null, gain: null, analyser: null, nextT: 0, srcs: [],
+  handle: "", goAway: false, ready: false, timers: [], turns: [], q: "", a: "", t0: 0, last: 0, endAt: 0,
+  idleSec: 180, maxSec: 1800, fps: 1, error: "", canvas: null, lvl: null };
+const liveBusy = () => !!(LIVE.outCtx && LIVE.nextT > LIVE.outCtx.currentTime + .05);
+function b64(bytes) { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
+function unb64(str) { const s = atob(str), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+function liveSend(msg) { if (LIVE.ws && LIVE.ws.readyState === 1 && LIVE.ready) LIVE.ws.send(JSON.stringify(msg)); }
+function liveStatus(t) { $("livestat").textContent = t; }
+function liveShow() {
+  $("label").textContent = "カメラモード"; $("label2").textContent = "カメラモード";
+  $("text").textContent = LIVE.a; $("say").textContent = LIVE.a;
+  const qEl = $("q"); qEl.textContent = "";
+  if (LIVE.q) { qEl.insertAdjacentHTML("beforeend", MIC_ICON); qEl.appendChild(document.createTextNode(" " + LIVE.q)); }
+}
+function livePost(path, body) {
+  return fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Ray": "1" }, body: JSON.stringify(body || {}) })
+    .then((r) => r.json().then((d) => Object.assign({ ok: r.ok }, d)).catch(() => ({ ok: false })))
+    .catch(() => ({ ok: false, error: "Ray につながりません" }));
+}
+function liveFollow(s) {
+  // Ray から届いた live の合図で、始める・止める（iPhone から開いた画面や、裏にあるタブでは始めない）
+  const L = s.live;
+  if (!L || REMOTE) return;
+  if (L.on && !LIVE.on && L.id !== LIVE.id && !document.hidden) liveStart(L.id);
+  else if (!L.on && LIVE.on && L.id === LIVE.id) liveStop(L.reason || "key");
+}
+function down16k(f32, rate) {
+  // マイクの音（rate）を 16kHz・16ビットに直す
+  const ratio = rate / 16000, n = Math.round(f32.length / ratio), out = new Int16Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor(i * ratio), b = Math.min(f32.length, Math.floor((i + 1) * ratio));
+    let sum = 0; for (let j = a; j < b; j++) sum += f32[j];
+    const v = Math.max(-1, Math.min(1, b > a ? sum / (b - a) : 0));
+    out[i] = v < 0 ? v * 32768 : v * 32767;
+  }
+  return out;
+}
+async function liveAudio() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  LIVE.outCtx = new AC();   // Gemini の声（24kHz）。大きさを測って、円の内側を光らせる
+  LIVE.gain = LIVE.outCtx.createGain(); LIVE.analyser = LIVE.outCtx.createAnalyser(); LIVE.analyser.fftSize = 512;
+  LIVE.lvl = new Float32Array(LIVE.analyser.fftSize);
+  LIVE.gain.connect(LIVE.analyser); LIVE.analyser.connect(LIVE.outCtx.destination);
+  LIVE.inCtx = new AC();    // マイク（こだま消しずみ）→ 0.1秒ずつ 16kHz で送る
+  await Promise.all([LIVE.outCtx.resume(), LIVE.inCtx.resume()]).catch(() => {});
+  const rate = LIVE.inCtx.sampleRate;
+  const code = 'class P extends AudioWorkletProcessor { process(i) { const c = i[0] && i[0][0]; if (c) this.port.postMessage(c.slice(0)); return true; } } registerProcessor("ray-mic", P);';
+  await LIVE.inCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+  const src = LIVE.inCtx.createMediaStreamSource(LIVE.media);
+  const node = new AudioWorkletNode(LIVE.inCtx, "ray-mic");
+  const mute = LIVE.inCtx.createGain(); mute.gain.value = 0;  // 自分の声はスピーカーから出さない
+  src.connect(node); node.connect(mute); mute.connect(LIVE.inCtx.destination);
+  let acc = [], n = 0;
+  node.port.onmessage = (e) => {
+    acc.push(e.data); n += e.data.length;
+    if (n < rate / 10) return;
+    const all = new Float32Array(n); let o = 0; for (const a of acc) { all.set(a, o); o += a.length; }
+    acc = []; n = 0;
+    const pcm = down16k(all, rate);
+    liveSend({ realtimeInput: { audio: { data: b64(new Uint8Array(pcm.buffer)), mimeType: "audio/pcm;rate=16000" } } });
+  };
+}
+function liveLevel() {
+  LIVE.analyser.getFloatTimeDomainData(LIVE.lvl);
+  let s = 0; for (const x of LIVE.lvl) s += x * x;
+  return Math.min(1, Math.sqrt(s / LIVE.lvl.length) * 5);
+}
+function livePlay(data, mime) {
+  const rate = +((/rate=(\d+)/.exec(mime || "") || [])[1] || 24000);
+  const u = unb64(data), n = u.length >> 1, dv = new DataView(u.buffer), f = new Float32Array(n);
+  for (let i = 0; i < n; i++) f[i] = dv.getInt16(i * 2, true) / 32768;
+  if (!n) return;
+  const buf = LIVE.outCtx.createBuffer(1, n, rate); buf.copyToChannel(f, 0);
+  const s = LIVE.outCtx.createBufferSource(); s.buffer = buf; s.connect(LIVE.gain);
+  const t = Math.max(LIVE.outCtx.currentTime + .03, LIVE.nextT); s.start(t); LIVE.nextT = t + buf.duration;
+  LIVE.srcs.push(s); s.onended = () => { LIVE.srcs = LIVE.srcs.filter((x) => x !== s); };
+  for (const id of ["orb", "orb2"]) $(id).dataset.state = "speaking";  // 声が出たら、すぐ「話している」に
+}
+function liveHush() { for (const s of LIVE.srcs) { try { s.stop(); } catch (e) {} } LIVE.srcs = []; LIVE.nextT = 0; }
+async function liveConnect() {
+  const d = await livePost("/api/live/token", { handle: LIVE.handle });
+  if (!d.ok || !d.url) throw new Error(d.error || "合鍵をもらえませんでした");
+  LIVE.fps = d.fps || 1; LIVE.idleSec = d.idle_sec || 180; LIVE.maxSec = d.max_sec || 1800;
+  LIVE.ready = false; LIVE.goAway = false;
+  const ws = new WebSocket(d.url); LIVE.ws = ws;
+  ws.onopen = () => ws.send(JSON.stringify(d.setup));
+  ws.onmessage = async (e) => {
+    let m; try { m = JSON.parse(typeof e.data === "string" ? e.data : await e.data.text()); } catch (err) { return; }
+    if (LIVE.ws === ws) liveOn(m);
+  };
+  ws.onclose = (e) => {
+    if (LIVE.ws !== ws || !LIVE.on) return;
+    if (LIVE.goAway && LIVE.handle) {  // 約10分ごとのつなぎ直し：続きから
+      liveStatus("つなぎ直しています…");
+      liveConnect().catch((err) => { LIVE.error = String(err.message || err); liveStop("error"); });
+      return;
+    }
+    LIVE.error = LIVE.error || (e.reason ? `切れました（${e.reason}）` : "切れました");
+    liveStop("error");
+  };
+}
+function liveOn(m) {
+  if (m.setupComplete) { LIVE.ready = true; LIVE.last = Date.now(); liveStatus("「終わり」か Esc で終わります"); }
+  const sc = m.serverContent;
+  if (sc) {
+    if (sc.interrupted) liveHush();  // 話の途中で持ち主が話したら、すぐ黙る
+    for (const p of (sc.modelTurn && sc.modelTurn.parts) || [])
+      if (p.inlineData && /^audio/.test(p.inlineData.mimeType || "")) livePlay(p.inlineData.data, p.inlineData.mimeType);
+    if (sc.inputTranscription && sc.inputTranscription.text) {
+      if (LIVE.a) { LIVE.turns.push({ q: LIVE.q, a: LIVE.a }); LIVE.q = ""; LIVE.a = ""; }
+      LIVE.q += sc.inputTranscription.text; LIVE.last = Date.now();
+    }
+    if (sc.outputTranscription && sc.outputTranscription.text) { LIVE.a += sc.outputTranscription.text; LIVE.last = Date.now(); }
+    liveShow();
+    if (sc.turnComplete && (LIVE.q || LIVE.a)) { LIVE.turns.push({ q: LIVE.q, a: LIVE.a }); LIVE.q = ""; LIVE.a = ""; }
+  }
+  if (m.toolCall) liveTools(m.toolCall.functionCalls || []);
+  if (m.goAway) LIVE.goAway = true;
+  const u = m.sessionResumptionUpdate;
+  if (u && u.resumable && u.newHandle) LIVE.handle = u.newHandle;
+}
+async function liveTools(calls) {
+  const out = [];
+  for (const c of calls) {
+    let response;
+    if (c.name === "save_memo") {
+      const d = await livePost("/api/live/memo", { text: (c.args || {}).text || "" });
+      response = d.ok ? { result: d.result || "残しました" } : { error: d.error || "残せませんでした" };
+      if (d.ok) liveStatus("メモを残しました");
+    } else if (c.name === "end_session") {
+      response = { result: "終わります" };
+      LIVE.endAt = Date.now();  // 最後のひとことを話し終えてから閉じる
+    } else response = { error: "その道具はありません" };
+    out.push({ id: c.id, name: c.name, response });
+  }
+  liveSend({ toolResponse: { functionResponses: out } });
+}
+function liveFrame() {
+  const v = $("livecam");
+  if (!LIVE.ready || !v.videoWidth) return;
+  const c = LIVE.canvas || (LIVE.canvas = document.createElement("canvas"));
+  c.width = 768; c.height = Math.round(768 * v.videoHeight / v.videoWidth);
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  liveSend({ realtimeInput: { video: { data: c.toDataURL("image/jpeg", .7).split(",")[1], mimeType: "image/jpeg" } } });
+}
+function liveWatch() {
+  if (!LIVE.on) return;
+  const now = Date.now(), busy = liveBusy();
+  if (busy) LIVE.last = now;
+  if (LIVE.endAt && !busy && now - LIVE.endAt > 2500) return liveStop("user");
+  if (now - LIVE.last > LIVE.idleSec * 1000) return liveStop("idle");
+  if (now - LIVE.t0 > LIVE.maxSec * 1000) return liveStop("max");
+  for (const id of ["orb", "orb2"]) $(id).dataset.state = busy ? "speaking" : "listening";
+  const sec = Math.floor((now - LIVE.t0) / 1000);
+  $("livetime").textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+}
+async function liveStart(id) {
+  if (LIVE.on) return;
+  Object.assign(LIVE, { on: true, id, turns: [], q: "", a: "", handle: "", error: "", t0: Date.now(), last: Date.now(), endAt: 0, goAway: false });
+  document.body.classList.add("live-on");
+  liveShow(); liveStatus("カメラとマイクを準備しています…");
+  try {
+    if (!navigator.mediaDevices || !window.WebSocket) throw new Error("このブラウザではカメラが使えません");
+    LIVE.media = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      video: { width: { ideal: 1280 }, height: { ideal: 720 } } });
+    if (!LIVE.on) { LIVE.media.getTracks().forEach((t) => t.stop()); return; }
+    const v = $("livecam"); v.srcObject = LIVE.media; await v.play().catch(() => {});
+    await liveAudio();
+    liveStatus("Gemini につないでいます…");
+    await liveConnect();
+    LIVE.timers.push(setInterval(liveFrame, 1000 / Math.max(.2, LIVE.fps)), setInterval(liveWatch, 1000));
+  } catch (e) {
+    LIVE.error = String((e && e.message) || e);
+    liveStop("error");
+  }
+}
+function liveStop(reason) {
+  if (!LIVE.on) return;
+  LIVE.on = false; LIVE.ready = false;
+  if (LIVE.q || LIVE.a) LIVE.turns.push({ q: LIVE.q, a: LIVE.a });
+  LIVE.timers.forEach(clearInterval); LIVE.timers = [];
+  const ws = LIVE.ws; LIVE.ws = null; try { if (ws) ws.close(); } catch (e) {}
+  liveHush();
+  if (LIVE.media) LIVE.media.getTracks().forEach((t) => t.stop());
+  LIVE.media = null; $("livecam").srcObject = null;
+  for (const k of ["inCtx", "outCtx"]) { try { if (LIVE[k]) LIVE[k].close(); } catch (e) {} LIVE[k] = null; }
+  LIVE.analyser = null;
+  document.body.classList.remove("live-on");
+  livePost("/api/live/end", { id: LIVE.id, reason, error: LIVE.error, seconds: Math.round((Date.now() - LIVE.t0) / 1000), turns: LIVE.turns });
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && LIVE.on) liveStop("key"); });
+window.__live = LIVE;
 
 let events = null;
 function connect() {

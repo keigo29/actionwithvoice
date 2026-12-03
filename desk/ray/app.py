@@ -10,7 +10,7 @@ from pathlib import Path
 
 import re
 
-from . import actions, canned, cmdlog, guard, n8n, routine, scenes, shots, speech, stt, visuals
+from . import actions, canned, cmdlog, guard, live, n8n, routine, scenes, shots, speech, stt, visuals
 from .audio import MIN_SEC, duration, save_wav
 from .brain import RESET_RE, Result, classify_reply, is_confirm
 
@@ -76,12 +76,15 @@ class Assistant:
         self.routine = None                  # Ray から声をかける係（routine.Routine）。「今日は静かに」に使う
         self.restart = None                  # Ray を起動し直す関数。None なら使わない（サーバーの Ray など）
         self.expect: tuple[str, float] | None = None  # Ray から聞いたことへの答えを待っている（mood / sleep, 締め切り）
+        self.live = None  # カメラモードの係（live.LiveDesk）。画面があるときだけ
         self.announce_lock = threading.Lock()  # 知らせと声かけが重ならないように
         cmdlog.SYNC.busy = lambda: self.busy.is_set() or self.hub.state.get("state") not in ("idle", "confirm")
 
     # --- 割り込み（キーを押した・呼ばれた） ---
     def interrupt(self) -> None:
         """話している途中・考えている途中でも、すぐ止めて次を聞く"""
+        if self.live and self.live.active:
+            self.live.stop("key")  # カメラモードの途中なら、終えてからいつもの Ray で聞く
         self.gen += 1
         self.cut.set()
         self.speaker.stop()
@@ -254,6 +257,9 @@ class Assistant:
             self.speaker.wait(timeout=10)  # 話し終えてから起動し直す
             self.restart()
             return "再起動します"
+        if self.live and not self.awaiting_confirm and live.START_RE.match(question):
+            self.log(self.cfg, question, "（カメラモードを始めました）", extra={"brain": "gemini-live"})
+            return self.live.start(question)  # 振り分けを通さず、画面が Gemini Live につなぐ
         if self.expect and not self.awaiting_confirm:
             phrase = self._answer_expected(question)
             if phrase:

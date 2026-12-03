@@ -336,6 +336,10 @@ def run(cfg: dict, use_ui: bool) -> None:
             typed = TypedRay(assistant)
             local = {"ask": typed.ask, "stop": typed.stop, "log": talk.since,
                      **screen_controls(speaker, brain)}
+            if cfg["live"].get("enabled", True):  # 「カメラで見て」：画面が Gemini Live につなぐ
+                from .live import LiveDesk
+                assistant.live = LiveDesk(cfg, hub, speaker)
+                local["live"] = assistant.live.handle
         serve(hub, cfg["ui"]["port"], on_notify=assistant.notify if notify else None, notify_cfg=cfg["notify"],
               local=local)
     if notify:
