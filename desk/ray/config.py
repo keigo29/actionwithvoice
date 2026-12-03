@@ -94,7 +94,8 @@ DEFAULTS: dict = {
     "live": {
         "enabled": True,
         "model": "gemini-3.1-flash-live-preview",  # Gemini API の Live のモデル（試作版は入れ替わるので、ここで変える）
-        "voice": "",             # 声の名前（空なら Gemini の既定）
+        "speaker": "",           # 話す声：voicevox（ふだんの Ray の声）／gemini。空なら [tts] engine に合わせる
+        "voice": "",             # Gemini の声の名前（speaker が gemini のとき。空なら Gemini の既定）
         "language": "",          # 例 "ja-JP"。空なら言葉は Gemini に任せる（話す言葉は指示文で日本語にしている）
         "media_resolution": "MEDIA_RESOLUTION_LOW",  # 映像の細かさ。低いほど長く続けられる
         "fps": 1,                # 1秒に送る映像の枚数

@@ -64,6 +64,10 @@ class VoiceMaker:
                 print(f"VOICEVOX を起動できませんでした：{e}")
         return False
 
+    def ready(self) -> bool:
+        """VOICEVOX が動いているか（止まっていれば起動を頼む）"""
+        return self._wake()
+
     def make(self, text: str) -> str:
         name = secrets.token_hex(12)
         with self.lock:

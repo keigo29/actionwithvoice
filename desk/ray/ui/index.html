@@ -1763,17 +1763,22 @@ if (window.RAY_TYPING && !REMOTE) { setupTyping(); pollTalk(); }
 // 鍵は Mac の Ray が作る1回だけの合鍵（/api/live/token）。マイクは「こだま消し」つきで、Gemini の声を拾わない
 const LIVE = { on: false, id: 0, ws: null, media: null, inCtx: null, outCtx: null, gain: null, analyser: null, nextT: 0, srcs: [],
   handle: "", goAway: false, ready: false, timers: [], turns: [], q: "", a: "", t0: 0, last: 0, endAt: 0,
-  idleSec: 180, maxSec: 1800, fps: 1, error: "", canvas: null, lvl: null };
-const liveBusy = () => !!(LIVE.outCtx && LIVE.nextT > LIVE.outCtx.currentTime + .05);
+  idleSec: 180, maxSec: 1800, fps: 1, error: "", canvas: null, lvl: null,
+  vv: false, sayBuf: "", sayQ: [], sayGen: 0, saying: false };  // vv：Gemini の返事の文字を、Mac の VOICEVOX で読む
+const liveBusy = () => !!(LIVE.outCtx && (LIVE.nextT > LIVE.outCtx.currentTime + .05 || (LIVE.vv && (LIVE.saying || LIVE.sayQ.length))));  // VOICEVOX の声を作っている間も「話している」
 function b64(bytes) { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
 function unb64(str) { const s = atob(str), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
 function liveSend(msg) { if (LIVE.ws && LIVE.ws.readyState === 1 && LIVE.ready) LIVE.ws.send(JSON.stringify(msg)); }
+// 聞き取った言葉は単語ごとに空白が入るので詰める（「マジ か ?」→「マジか?」）
+function liveTidy(t) { return t.replace(/([^\x00-\x7f])\s+(?=[^\x00-\x7f])/g, "$1").replace(/\s+(?=[、。,.!?！？])/g, "").trim(); }
+// 「カメラモード終了」「終わり」：Gemini が end_session を呼ばないことがあるので、画面の側でも閉じる（最後のひとことは話させる）
+const LIVE_END = /カメラ(?:モード)?を?(?:終了|終わ|おわ|止め|とめ|切っ|切って|オフ|閉じ)|^(?:(?:オッケー|OK|はい|うん)[、,\s]?)?(?:ありがとう(?:ございます|ございました)?[、,。!！]?)?(?:終了|終わり|おわり|おしまい)(?:です|にして|して|で)?[。.!！]?$/i;
 function liveStatus(t) { $("livestat").textContent = t; }
 function liveShow() {
   $("label").textContent = "カメラモード"; $("label2").textContent = "カメラモード";
-  $("text").textContent = LIVE.a; $("say").textContent = LIVE.a;
+  $("text").textContent = liveTidy(LIVE.a); $("say").textContent = liveTidy(LIVE.a);
   const qEl = $("q"); qEl.textContent = "";
-  if (LIVE.q) { qEl.insertAdjacentHTML("beforeend", MIC_ICON); qEl.appendChild(document.createTextNode(" " + LIVE.q)); }
+  if (LIVE.q) { qEl.insertAdjacentHTML("beforeend", MIC_ICON); qEl.appendChild(document.createTextNode(" " + liveTidy(LIVE.q))); }
 }
 function livePost(path, body) {
   return fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Ray": "1" }, body: JSON.stringify(body || {}) })
@@ -1839,10 +1844,47 @@ function livePlay(data, mime) {
   LIVE.srcs.push(s); s.onended = () => { LIVE.srcs = LIVE.srcs.filter((x) => x !== s); };
   for (const id of ["orb", "orb2"]) $(id).dataset.state = "speaking";  // 声が出たら、すぐ「話している」に
 }
-function liveHush() { for (const s of LIVE.srcs) { try { s.stop(); } catch (e) {} } LIVE.srcs = []; LIVE.nextT = 0; }
+function liveHush() {
+  for (const s of LIVE.srcs) { try { s.stop(); } catch (e) {} } LIVE.srcs = []; LIVE.nextT = 0;
+  LIVE.sayGen++; LIVE.sayQ = []; LIVE.sayBuf = ""; LIVE.saying = false;
+  if (window.speechSynthesis) speechSynthesis.cancel();
+}
+/* VOICEVOX で読む：文の区切りごとに Mac で声にして、届いた順に鳴らす（鳴らすのはこの画面。こだま消しが効く） */
+function liveCut(final) {
+  const parts = LIVE.sayBuf.split(/(?<=[。．！？!?\n])/);
+  LIVE.sayBuf = final ? "" : (/[。．！？!?\n]$/.test(parts[parts.length - 1]) ? "" : parts.pop());
+  for (const p of parts) { const t = p.trim(); if (t) liveSay(t); }
+}
+function liveSay(text) {
+  const p = fetch("/api/live/say", { method: "POST", headers: { "Content-Type": "application/json", "X-Ray": "1" }, body: JSON.stringify({ text }) })
+    .then((r) => (r.ok ? r.arrayBuffer() : null))
+    .then((b) => (b && LIVE.outCtx ? LIVE.outCtx.decodeAudioData(b) : null))
+    .catch(() => null);
+  LIVE.sayQ.push({ p, text });
+  if (!LIVE.saying) liveSayPump();
+}
+async function liveSayPump() {
+  const gen = LIVE.sayGen;
+  LIVE.saying = true;
+  while (LIVE.sayQ.length && gen === LIVE.sayGen && LIVE.on) {
+    const it = LIVE.sayQ.shift(), buf = await it.p;
+    if (gen !== LIVE.sayGen || !LIVE.outCtx) return;
+    if (!buf) {  // 声にできなかった文：ブラウザの声で読む（前の文が鳴り終わってから）
+      while (liveBusy() && gen === LIVE.sayGen) await new Promise((r) => setTimeout(r, 100));
+      if (gen === LIVE.sayGen && typeof phoneVoice === "function") await new Promise((r) => phoneVoice(it.text, r));
+      continue;
+    }
+    const s = LIVE.outCtx.createBufferSource(); s.buffer = buf; s.connect(LIVE.gain);
+    const t = Math.max(LIVE.outCtx.currentTime + .03, LIVE.nextT); s.start(t); LIVE.nextT = t + buf.duration;
+    LIVE.srcs.push(s); s.onended = () => { LIVE.srcs = LIVE.srcs.filter((x) => x !== s); };
+    for (const id of ["orb", "orb2"]) $(id).dataset.state = "speaking";
+  }
+  if (gen === LIVE.sayGen) LIVE.saying = false;
+}
 async function liveConnect() {
   const d = await livePost("/api/live/token", { handle: LIVE.handle });
   if (!d.ok || !d.url) throw new Error(d.error || "合鍵をもらえませんでした");
+  LIVE.vv = d.voice === "voicevox";
   LIVE.fps = d.fps || 1; LIVE.idleSec = d.idle_sec || 180; LIVE.maxSec = d.max_sec || 1800;
   LIVE.ready = false; LIVE.goAway = false;
   const ws = new WebSocket(d.url); LIVE.ws = ws;
@@ -1868,12 +1910,18 @@ function liveOn(m) {
   if (sc) {
     if (sc.interrupted) liveHush();  // 話の途中で持ち主が話したら、すぐ黙る
     for (const p of (sc.modelTurn && sc.modelTurn.parts) || [])
-      if (p.inlineData && /^audio/.test(p.inlineData.mimeType || "")) livePlay(p.inlineData.data, p.inlineData.mimeType);
+      if (!LIVE.vv && p.inlineData && /^audio/.test(p.inlineData.mimeType || "")) livePlay(p.inlineData.data, p.inlineData.mimeType);
     if (sc.inputTranscription && sc.inputTranscription.text) {
+      if (LIVE.vv && (LIVE.sayQ.length || liveBusy())) liveHush();  // VOICEVOX の声の途中で話しかけられた：黙って聞く
       if (LIVE.a) { LIVE.turns.push({ q: LIVE.q, a: LIVE.a }); LIVE.q = ""; LIVE.a = ""; }
       LIVE.q += sc.inputTranscription.text; LIVE.last = Date.now();
+      if (!LIVE.endAt && LIVE_END.test(liveTidy(LIVE.q))) { LIVE.endAt = Date.now(); liveStatus("終わります…"); }
     }
-    if (sc.outputTranscription && sc.outputTranscription.text) { LIVE.a += sc.outputTranscription.text; LIVE.last = Date.now(); }
+    if (sc.outputTranscription && sc.outputTranscription.text) {
+      LIVE.a += sc.outputTranscription.text; LIVE.last = Date.now();
+      if (LIVE.vv) { LIVE.sayBuf += sc.outputTranscription.text; liveCut(false); }
+    }
+    if (LIVE.vv && (sc.generationComplete || sc.turnComplete) && LIVE.sayBuf) liveCut(true);
     liveShow();
     if (sc.turnComplete && (LIVE.q || LIVE.a)) { LIVE.turns.push({ q: LIVE.q, a: LIVE.a }); LIVE.q = ""; LIVE.a = ""; }
   }

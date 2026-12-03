@@ -338,8 +338,14 @@ def run(cfg: dict, use_ui: bool) -> None:
                      **screen_controls(speaker, brain)}
             if cfg["live"].get("enabled", True):  # 「カメラで見て」：画面が Gemini Live につなぐ
                 from .live import LiveDesk
-                assistant.live = LiveDesk(cfg, hub, speaker)
+                from .live import speaker_of
+                voice = None
+                if speaker_of(cfg) == "voicevox":  # Gemini の返事を、ふだんの Ray の声（VOICEVOX）で読む
+                    from .server import VoiceMaker
+                    voice = VoiceMaker(cfg)
+                assistant.live = LiveDesk(cfg, hub, speaker, voice=voice)
                 local["live"] = assistant.live.handle
+                local["live_say"] = assistant.live.say
         serve(hub, cfg["ui"]["port"], on_notify=assistant.notify if notify else None, notify_cfg=cfg["notify"],
               local=local)
     if notify:

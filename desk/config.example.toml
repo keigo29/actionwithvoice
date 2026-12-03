@@ -83,6 +83,8 @@ browser = "Safari"           # 画面を開くブラウザ（"Safari"・"Google 
 [live]
 enabled = true               # 「カメラで見て」で、手元の映像と声を Gemini Live に見てもらう（その間は映像と声が Google に届く）
 model = "gemini-3.1-flash-live-preview"   # Live のモデル。試作版は入れ替わるので、動かなくなったらここを変える
+speaker = ""                 # 話す声：voicevox（ふだんの Ray の声）／gemini（Gemini Live の声）。空なら [tts] engine に合わせる
+voice = ""                   # speaker = "gemini" のときの声の名前（Kore・Puck など）。空なら Gemini の既定
 idle_sec = 180               # この秒数だれも話さなければ終わる
 max_minutes = 30             # 1回の長さの上限
 
