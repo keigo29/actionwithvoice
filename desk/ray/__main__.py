@@ -268,16 +268,21 @@ def run(cfg: dict, use_ui: bool) -> None:
             UsageWatcher(hub, gemini=getattr(brain, "gemini", None), search=getattr(brain, "search", None)).start()
     if show or notify:
         local = None
+        vision = None
         if show:  # 画面の入力欄から、書いて頼めるようにする
             from .server import TypedRay
             typed = TypedRay(assistant)
             local = {"ask": typed.ask, "stop": typed.stop}
             if cfg["live"].get("enabled", True):  # 「カメラで見て」：画面が Gemini Live につなぐ
                 from .live import LiveDesk
-                assistant.live = LiveDesk(cfg, hub, speaker)
+                if cfg["live"].get("vision", True):  # 物と手を見つける枠（MediaPipe を1回だけ取ってくる）
+                    from .vision import Vision
+                    vision = Vision()
+                    vision.start()
+                assistant.live = LiveDesk(cfg, hub, speaker, vision=vision)
                 local["live"] = assistant.live.handle
         serve(hub, cfg["ui"]["port"], on_notify=assistant.notify if notify else None, notify_cfg=cfg["notify"],
-              local=local)
+              local=local, vision=vision if show else None)
     if notify:
         print(f"n8n からの知らせを受けます：POST http://127.0.0.1:{cfg['ui']['port']}/notify")
         listen = cfg["notify"].get("listen", "")
