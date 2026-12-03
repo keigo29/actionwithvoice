@@ -225,6 +225,14 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             return self.rfile.read(n) if n > 0 else b""
 
         def _command(self, path: str, to: dict, body: bytes) -> None:
+            if path == "/api/gesture":  # 手で操作するモードの入り切り（画面の G キー・手が見えなくなったとき）
+                try:
+                    d = json.loads(body.decode("utf-8") or "{}")
+                except (UnicodeDecodeError, ValueError):
+                    d = {}
+                on = bool(d.get("on")) if isinstance(d, dict) else False
+                self._json(200, {"ok": True, "answer": to["gesture"](on)})
+                return
             if path.startswith("/api/live/"):  # カメラモード（机の Ray の画面から）
                 try:
                     d = json.loads(body.decode("utf-8") or "{}")
@@ -297,6 +305,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
         def do_POST(self):
             path = self.path.split("?", 1)[0]
             live_paths = ("/api/live/token", "/api/live/memo", "/api/live/end", "/api/live/say") if local and local.get("live") else ()
+            live_paths += ("/api/gesture",) if local and local.get("gesture") else ()
             if local and not remote and path in ("/api/ask", "/api/stop", "/api/image", "/api/restart", "/api/quit") + live_paths:
                 self._local_post(path)
                 return

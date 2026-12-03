@@ -367,6 +367,24 @@
   #liveview .lvbar #livestat { opacity: .8; }
   #liveview .lvbar #livetime { margin-left: auto; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
   @keyframes lvblink { 50% { opacity: .35; } }
+
+  /* ================= 手で操作するモード（ジェスチャー）。カメラは Mac の中だけ（外に送らない） =================
+     Design/共通ルール.md：文字は 16px、余白は 8 の倍数、カードの丸みは 16px、ボタン・帯の丸みは 12px、アイコンは Lucide 24px */
+  #gesture { display: none; }
+  body.gesture-on #gesture { display: block; position: fixed; left: 16px; bottom: 16px; width: 200px; z-index: 6;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 8px; }
+  body.typing.gesture-on #gesture { bottom: 80px; }
+  body.live-on #gesture { display: none; }  /* カメラモードの間は休む */
+  #gesture video { width: 100%; display: block; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: #000; transform: scaleX(-1); }
+  #gesture .gsbar { display: flex; align-items: center; gap: 8px; margin-top: 8px; font: 700 16px/24px var(--font); color: var(--fg); }
+  #gesture .gsbar svg { flex: none; color: var(--hi); }
+  #gesture .gsnote { font-size: 16px; line-height: 24px; color: var(--muted); }
+  #gesture.seen .gsbar svg { color: var(--good); }  /* 手が見えている */
+  #gtoast { position: fixed; left: 50%; bottom: 96px; transform: translate(-50%, 16px); z-index: 30; opacity: 0; pointer-events: none;
+    display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line);
+    color: var(--fg); font: 700 16px/24px var(--font); transition: opacity .2s ease, transform .2s ease; }
+  #gtoast.on { opacity: 1; transform: translate(-50%, 0); }
+  #gtoast svg { color: var(--hi); }
   @media (prefers-reduced-motion: reduce) { .hud *, #stage { animation: none !important; } #stage, header.bar .say, header.bar .meta { transition: none; } }
   /* ================= iPhone から使う画面（サーバーの Ray。window.RAY_REMOTE） ================= */
   #remote { display: none; }
@@ -547,6 +565,10 @@
         <span class="lvnote">映像と声が Google に届いています</span><span id="livestat"></span><span id="livetime">00:00</span></div></div>
   </div>
 <div id="usage"></div>
+<div id="gesture" aria-live="polite"><video id="gcam" muted playsinline autoplay></video>
+  <div class="gsbar"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg><span>手で操作中</span></div>
+  <div class="gsnote">カメラは Mac の中だけ</div></div>
+<div id="gtoast" role="status"></div>
 <div id="annot"></div>
 <div id="talk" role="log" aria-label="会話ログ" tabindex="0"></div>
 <form id="remote" autocomplete="off">
@@ -1242,6 +1264,7 @@ let lastServerTheme = "";
 let lastApplied = {};
 function apply(s) {
   liveFollow(s);
+  gestureFollow(s);
   // 設定の見た目は、変わったときだけ当てる（T キーで選んだ見た目を、毎回の状態で戻さないため）
   if (!urlTheme && s.theme && s.theme !== lastServerTheme) { lastServerTheme = s.theme; setTheme(s.theme); }
   for (const id of ["orb", "orb2"]) $(id).dataset.state = s.state;
@@ -2167,6 +2190,108 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && LIVE.on)
 window.__live = LIVE;
 
 let events = null;
+/* ---------- 手で操作するモード（ジェスチャー） ----------
+   「手で操作して」で Ray が gesture.on を送ってくる。カメラは Mac の中だけで使い、手の形を見分けて Ray を動かす
+   👍 はい／👎 いいえ（確認待ちのとき）・✋ 話を止める（話している・考えているとき）・左右に払う 次／前（絵を出しているとき）
+   形は 0.4 秒続いたら決める。1回動かしたら 1.5 秒は次を受けない（うっかりを防ぐ） */
+const G = { on: false, id: 0, media: null, rec: null, loading: false, last: 0, ms: 30, name: "", since: 0, fired: 0, path: [], seen: 0, idleMin: 10 };
+const G_ICON = {
+  up: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>', down: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>', hand: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>', next: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>', back: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>' };
+function gToast(icon, text) {
+  const t = $("gtoast");
+  t.innerHTML = (G_ICON[icon] || "") + `<span>${esc(text)}</span>`;
+  t.classList.add("on");
+  clearTimeout(gToast.timer); gToast.timer = setTimeout(() => t.classList.remove("on"), 1200);
+}
+function gestureFollow(s) {
+  const g = s.gesture;
+  if (!g || REMOTE) return;
+  if (g.on && !G.on && g.id !== G.id && !document.hidden) gestureStart(g.id, g.idle_min);
+  else if (!g.on && G.on) gestureStop(false);
+}
+async function gestureLoad() {
+  if (G.rec || G.loading) return;
+  G.loading = true;
+  try {
+    const m = await import("/vision/vision_bundle.mjs");
+    const fs = await m.FilesetResolver.forVisionTasks("/vision");
+    const opts = (delegate) => ({ baseOptions: { modelAssetPath: "/vision/gesture_recognizer.task", delegate }, runningMode: "VIDEO", numHands: 1 });
+    try { G.rec = await m.GestureRecognizer.createFromOptions(fs, opts("GPU")); }
+    catch (e) { G.rec = await m.GestureRecognizer.createFromOptions(fs, opts("CPU")); }
+  } finally { G.loading = false; }
+}
+async function gestureStart(id, idleMin) {
+  Object.assign(G, { on: true, id, idleMin: idleMin || 10, seen: performance.now(), name: "", since: 0, path: [] });
+  document.body.classList.add("gesture-on");
+  try {
+    G.media = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 360 } }, audio: false });
+    if (!G.on) { G.media.getTracks().forEach((t) => t.stop()); return; }
+    const v = $("gcam"); v.srcObject = G.media; await v.play().catch(() => {});
+    await gestureLoad();
+  } catch (e) {
+    console.warn("手で操作するモードを始められません：", e);
+    gToast("hand", "カメラか手を見分ける準備が使えません");
+    gestureStop(true);
+  }
+}
+function gestureStop(tell) {
+  if (!G.on) return;
+  G.on = false;
+  if (G.media) G.media.getTracks().forEach((t) => t.stop());
+  G.media = null; $("gcam").srcObject = null;
+  document.body.classList.remove("gesture-on");
+  if (tell) livePost("/api/gesture", { on: false });  // 手が見えないまま時間がたった・始められなかった：Ray にも知らせる
+}
+function gSend(icon, text, ask) {
+  gToast(icon, text);
+  if (ask === "stop") livePost("/api/stop", {});
+  else livePost("/api/ask", { text: ask });
+}
+function gestureFeed(res, now, state, stageOn) {
+  // 見分けた結果から、Ray を動かすかを決める（試験から直接呼べるように、状態は引数で受ける）
+  const hand = (res.landmarks || [])[0], top = ((res.gestures || [])[0] || [])[0];
+  $("gesture").classList.toggle("seen", !!hand);
+  if (!hand) { G.name = ""; G.path = []; return null; }
+  G.seen = now;
+  const cool = now - G.fired < 1500;
+  // 左右に払う：手の中ほど（9番）が 0.6 秒の間に横へ 0.25 以上動いた（カメラから見た向き。持ち主から見ると左右が逆）
+  G.path.push({ t: now, x: hand[9].x }); G.path = G.path.filter((p) => now - p.t < 600);
+  if (stageOn && !cool && G.path.length > 3) {
+    const dx = G.path[G.path.length - 1].x - G.path[0].x;
+    if (Math.abs(dx) > .25) {
+      G.fired = now; G.path = [];
+      return dx > 0 ? (gSend("next", "次へ", "次"), "next") : (gSend("back", "前へ", "戻って"), "back");
+    }
+  }
+  const name = top && top.score > .6 ? top.categoryName : "";
+  if (name !== G.name) { G.name = name; G.since = now; return null; }
+  if (!name || cool || now - G.since < 400) return null;
+  if (name === "Thumb_Up" && state === "confirm") { G.fired = now; gSend("up", "はい", "はい"); return "yes"; }
+  if (name === "Thumb_Down" && state === "confirm") { G.fired = now; gSend("down", "いいえ", "いいえ"); return "no"; }
+  if (name === "Open_Palm" && (state === "speaking" || state === "thinking")) { G.fired = now; gSend("hand", "止めます", "stop"); return "stop"; }
+  return null;
+}
+function gestureFrame(now) {
+  requestAnimationFrame(gestureFrame);
+  if (!G.on || !G.rec || LIVE.on) return;
+  const v = $("gcam");
+  if (!v.videoWidth || now - G.last < Math.max(66, G.ms * 4)) return;  // 1秒に約15回。遅いときは回数を減らす
+  G.last = now;
+  try {
+    const t0 = performance.now();
+    const res = G.rec.recognizeForVideo(v, now);
+    G.ms = G.ms * .7 + (performance.now() - t0) * .3;
+    gestureFeed(res, now, (lastApplied || {}).state, document.body.classList.contains("stage-on"));
+  } catch (e) {}
+  if (now - G.seen > G.idleMin * 60000) { gToast("hand", "手が見えないので、手での操作をやめました"); gestureStop(true); }
+}
+requestAnimationFrame(gestureFrame);
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "g" || e.key === "G") && !e.metaKey && !e.ctrlKey && !(e.target.closest && e.target.closest("input, textarea")))
+    livePost("/api/gesture", { on: !G.on });  // G キーで入り切り
+});
+window.__gesture = { G, gestureFeed };
+
 function connect() {
   if (!window.EventSource || location.protocol === "file:") return;
   const es = events = new EventSource("/events");

@@ -105,6 +105,9 @@ DEFAULTS: dict = {
         "vision_model": "lite2",  # 物の見分け役：lite2（似た物を見分けやすい）／lite0（軽い）
         "vision": True,          # 画面の中で物と手を見つけて枠を出す（MediaPipe。最初に約30MB取ってくる。映像は外に送らない）
     },
+    # 手で操作するモード：「手で操作して」で、カメラで手の形を見て Ray を動かす（👍 はい・👎 いいえ・✋ 止める・左右に払って次／前）
+    # カメラは Mac の中だけで使う（映像は外に送らない）。手が見えないまま idle_minutes 分たつと止まる
+    "gesture": {"enabled": True, "idle_minutes": 10},
     "wake": {
         "enabled": False,
         # openWakeWord のモデル（.onnx / .tflite）。「レイ」は自分で学習させたものを指定

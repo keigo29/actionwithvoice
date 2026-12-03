@@ -91,6 +91,10 @@ mirror = true                # 映像を鏡のように左右反転して見せ�
 vision = true                # 画面の中で物と手を見つけて枠を出す
 vision_model = "lite2"       # 物の見分け役：lite2（スマホとリモコンのような似た物を見分けやすい）／lite0（軽い）（MediaPipe。最初に約30MB取ってくる。映像は外に送らない）
 
+[gesture]
+enabled = true               # 「手で操作して」で、👍 はい・👎 いいえ・✋ 止める・左右に払って次／前（カメラは Mac の中だけ）
+idle_minutes = 10            # 手が見えないまま、この分たつと止まる
+
 [weather]
 place = "横浜"               # 画面に出す天気の場所
 latitude = 35.44

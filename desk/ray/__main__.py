@@ -351,6 +351,12 @@ def run(cfg: dict, use_ui: bool) -> None:
                 assistant.live = LiveDesk(cfg, hub, speaker, voice=voice, vision=vision)
                 local["live"] = assistant.live.handle
                 local["live_say"] = assistant.live.say
+            if vision is None and cfg["gesture"].get("enabled", True):  # 手で操作するモードだけ使うとき
+                from .vision import Vision
+                vision = Vision(model=cfg["live"].get("vision_model", "lite2"))
+                vision.start()
+            assistant.vision = vision
+            local["gesture"] = lambda on: assistant.set_gesture(on, quiet=True)
         serve(hub, cfg["ui"]["port"], on_notify=assistant.notify if notify else None, notify_cfg=cfg["notify"],
               local=local, vision=vision if show else None)
     if notify:

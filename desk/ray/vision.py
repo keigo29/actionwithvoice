@@ -33,13 +33,15 @@ FROM_URL = {
     "efficientdet_lite0.tflite": f"{MODELS}/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite",
     "efficientdet_lite2.tflite": f"{MODELS}/object_detector/efficientdet_lite2/float16/1/efficientdet_lite2.tflite",
     "hand_landmarker.task": f"{MODELS}/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+    # 手の形（👍・👎・✋ など）を見分ける。手で操作するモード（ジェスチャー）に使う
+    "gesture_recognizer.task": f"{MODELS}/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
 }
 FILES = {**{k: "npm" for k in FROM_NPM}, **{k: "url" for k in FROM_URL}}
 
 
 def needed(model: str = "lite2") -> list[str]:
     """選んだ見分け役で要るもの（本体・wasm・物のモデル・手のモデル）"""
-    return [*FROM_NPM, OBJECT_MODELS.get(model, OBJECT_MODELS["lite2"]), "hand_landmarker.task"]
+    return [*FROM_NPM, OBJECT_MODELS.get(model, OBJECT_MODELS["lite2"]), "hand_landmarker.task", "gesture_recognizer.task"]
 TYPES = {".mjs": "text/javascript; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".wasm": "application/wasm",
          ".tflite": "application/octet-stream", ".task": "application/octet-stream"}
 
