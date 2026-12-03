@@ -333,18 +333,19 @@
   #annot svg, #annot .read { transition: opacity .6s ease; }
   @media (max-width: 860px) { [data-theme="blueprint"] #annot { display: none; } }
 
-  /* ================= カメラモード（Gemini Live）。映像と声が Google に届いている間は、枠の色と右下の映像で分かるようにする ================= */
+  /* ================= カメラモード（Gemini Live）。映像と声が Google に届いている間は、枠の色・アイコン・文字で分かるようにする =================
+     Design/共通ルール.md：文字は 16px、余白は 8 の倍数、カードの丸みは 16px、アイコンは Lucide（video）24px */
   #live { display: none; }
-  body.live-on #live { display: block; position: fixed; right: 20px; bottom: 18px; width: min(300px, 44vw); z-index: 6;
-    background: var(--panel); border: 1px solid var(--line); padding: 8px; }
-  body.live-on #usage { display: none; }
-  body.typing.live-on #live { bottom: 78px; }  /* 入力欄（と止めるボタン）にかからないように */
+  body.live-on #live { display: block; position: fixed; right: 16px; bottom: 16px; width: min(304px, 44vw); z-index: 6;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 8px; overflow: hidden; }
+  body.live-on #usage, body.live-on #annot .read .bars { display: none; }  /* 右下の映像と重ねない */
+  body.typing.live-on #live { bottom: 80px; }  /* 入力欄（と止めるボタン）にかからないように */
   body.live-on::after { content: ""; position: fixed; inset: 0; border: 3px solid var(--hi); pointer-events: none; z-index: 20; }
-  #live video { width: 100%; display: block; aspect-ratio: 16 / 9; object-fit: cover; background: #000; transform: scaleX(-1); }
-  #live .lvbar { display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px;
-    font: 700 11px/1.4 var(--font-mono); letter-spacing: .16em; color: var(--fg); }
-  #live .lvbar b { color: var(--hi); animation: lvblink 1.6s steps(1) infinite; }
-  #live .lvnote, #live .lvstat { font-size: 11px; color: var(--muted); margin-top: 3px; letter-spacing: .04em; }
+  #live video { width: 100%; display: block; aspect-ratio: 16 / 9; object-fit: cover; background: #000; border-radius: 8px; transform: scaleX(-1); }
+  #live .lvbar { display: flex; align-items: center; gap: 8px; margin-top: 8px; font: 700 16px/24px var(--font); color: var(--fg); }
+  #live .lvbar svg { color: var(--hi); flex: none; animation: lvblink 1.6s steps(1) infinite; }
+  #live .lvbar span:last-child { margin-left: auto; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  #live .lvnote, #live .lvstat { font-size: 16px; line-height: 24px; color: var(--muted); margin-top: 8px; }
   #live .lvstat { color: var(--fg); }
   @keyframes lvblink { 50% { opacity: .35; } }
   @media (prefers-reduced-motion: reduce) { .hud *, #stage { animation: none !important; } #stage, header.bar .say, header.bar .meta { transition: none; } }
@@ -401,8 +402,9 @@
 <div id="usage"></div>
 <div id="annot"></div>
 <div id="live" aria-live="polite"><video id="livecam" muted playsinline autoplay></video>
-  <div class="lvbar"><b>● CAMERA · GEMINI LIVE</b><span id="livetime">00:00</span></div>
-  <div class="lvnote">映像と声が Gemini（Google）に届いています。Esc か「終わり」で終わります</div>
+  <div class="lvbar"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>
+    <span>カメラモード</span><span id="livetime">00:00</span></div>
+  <div class="lvnote">映像と声が Google に届いています</div>
   <div class="lvstat" id="livestat"></div></div>
 <form id="remote" autocomplete="off">
   <button type="button" class="mic" id="mic" title="話す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
@@ -1272,7 +1274,7 @@ async function liveConnect() {
   };
 }
 function liveOn(m) {
-  if (m.setupComplete) { LIVE.ready = true; LIVE.last = Date.now(); liveStatus("見ています（終わるときは「終わり」）"); }
+  if (m.setupComplete) { LIVE.ready = true; LIVE.last = Date.now(); liveStatus("「終わり」か Esc で終わります"); }
   const sc = m.serverContent;
   if (sc) {
     if (sc.interrupted) liveHush();  // 話の途中で持ち主が話したら、すぐ黙る
