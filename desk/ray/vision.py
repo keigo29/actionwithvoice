@@ -1,6 +1,7 @@
 """カメラモードの「見つける枠」に使う MediaPipe（画面の中で動く物体・手の検出）を、Mac に1回だけ取ってくる
 
-- 物を見つける（EfficientDet-Lite0。コップ・ハサミ・スマホなど約80種類）と、手を見つける（Hand Landmarker）
+- 物を見つける（EfficientDet。コップ・ハサミ・スマホなど約80種類）と、手を見つける（Hand Landmarker）
+  物の見分け役は [live] vision_model で選ぶ：lite2（既定。少し重いが、スマホとリモコンのような似た物を見分けやすい）／lite0（軽い）
 - 動くのは画面（ブラウザ）の中だけ。カメラの映像はどこにも送らない
 - 置き場所は ~/.cache/ray/vision。Ray の画面は /vision/<名前> で読む（決まった名前だけ）
 - 取ってくるのは最初の1回だけ（約30MB）。取れなかったときは、枠なしでカメラモードを続ける
@@ -25,18 +26,26 @@ FROM_NPM = {
     "vision_wasm_internal.js": "package/wasm/vision_wasm_internal.js",
     "vision_wasm_internal.wasm": "package/wasm/vision_wasm_internal.wasm",
 }
+# 物の見分け役（[live] vision_model）→ 置く名前
+OBJECT_MODELS = {"lite0": "efficientdet_lite0.tflite", "lite2": "efficientdet_lite2.tflite"}
 # 置く名前 → モデルの URL
 FROM_URL = {
     "efficientdet_lite0.tflite": f"{MODELS}/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite",
+    "efficientdet_lite2.tflite": f"{MODELS}/object_detector/efficientdet_lite2/float16/1/efficientdet_lite2.tflite",
     "hand_landmarker.task": f"{MODELS}/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
 }
 FILES = {**{k: "npm" for k in FROM_NPM}, **{k: "url" for k in FROM_URL}}
+
+
+def needed(model: str = "lite2") -> list[str]:
+    """選んだ見分け役で要るもの（本体・wasm・物のモデル・手のモデル）"""
+    return [*FROM_NPM, OBJECT_MODELS.get(model, OBJECT_MODELS["lite2"]), "hand_landmarker.task"]
 TYPES = {".mjs": "text/javascript; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".wasm": "application/wasm",
          ".tflite": "application/octet-stream", ".task": "application/octet-stream"}
 
 
-def ready(d: Path = DIR) -> bool:
-    return all((d / name).is_file() and (d / name).stat().st_size > 0 for name in FILES)
+def ready(d: Path = DIR, model: str = "lite2") -> bool:
+    return all((d / name).is_file() and (d / name).stat().st_size > 0 for name in needed(model))
 
 
 def _write(d: Path, name: str, data: bytes) -> None:
@@ -45,8 +54,8 @@ def _write(d: Path, name: str, data: bytes) -> None:
     tmp.replace(d / name)  # 途中で止まっても、壊れたファイルを残さない
 
 
-def ensure(d: Path = DIR, urlopen=urllib.request.urlopen, timeout: float = 120) -> bool:
-    """足りないものだけ取ってくる。全部そろえば True"""
+def ensure(d: Path = DIR, urlopen=urllib.request.urlopen, timeout: float = 120, model: str = "lite2") -> bool:
+    """足りないものだけ取ってくる（選んだ見分け役の分だけ）。全部そろえば True"""
     d.mkdir(parents=True, exist_ok=True)
     if not all((d / n).is_file() for n in FROM_NPM):
         with urlopen(NPM, timeout=timeout) as r:
@@ -57,20 +66,22 @@ def ensure(d: Path = DIR, urlopen=urllib.request.urlopen, timeout: float = 120) 
                 if f is None:
                     raise ValueError(f"{member} がパッケージにありません")
                 _write(d, name, f.read())
-    for name, url in FROM_URL.items():
-        if not (d / name).is_file():
-            with urlopen(url, timeout=timeout) as r:
+    for name in needed(model):
+        if name in FROM_URL and not (d / name).is_file():
+            with urlopen(FROM_URL[name], timeout=timeout) as r:
                 _write(d, name, r.read())
-    return ready(d)
+    return ready(d, model)
 
 
 class Vision:
     """裏で1回だけ取ってくる係。画面は status を見て、そろっていれば枠を出す"""
 
-    def __init__(self, d: Path = DIR, urlopen=urllib.request.urlopen):
+    def __init__(self, d: Path = DIR, urlopen=urllib.request.urlopen, model: str = "lite2"):
         self.dir = d
         self.urlopen = urlopen
-        self.status = "ready" if ready(d) else "missing"
+        self.model = model if model in OBJECT_MODELS else "lite2"
+        self.object_model = OBJECT_MODELS[self.model]  # 画面が読む物のモデルの名前
+        self.status = "ready" if ready(d, self.model) else "missing"
         self.lock = threading.Lock()
 
     def start(self) -> None:
@@ -82,7 +93,7 @@ class Vision:
 
     def _work(self) -> None:
         try:
-            ok = ensure(self.dir, urlopen=self.urlopen)
+            ok = ensure(self.dir, urlopen=self.urlopen, model=self.model)
             self.status = "ready" if ok else "failed"
             if ok:
                 print("カメラモードの「見つける枠」の準備ができました（MediaPipe）")
