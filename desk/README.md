@@ -29,6 +29,7 @@ Cmd の `Notes/音声連携.md` の「多段ルーティング（2026-12-04 決�
 | 調べもの・ニュース・値段・店・「近くの〜」 | 検索 API（Tavily）→ 要約は Gemini → Claude | 調べたページの一覧 |
 | 比べる・まとめて調べる（深い検索） | Gemini（グーグル検索つき）→ Claude | 調べたページの一覧 |
 | 体調・体重・気分・習慣・筋トレ | Codex（Ray が記録を読んで渡す）→ Claude。無料枠には渡さない | Codex・Claude が選ぶ |
+| やること・メモ・ノートの作業（お金・予定・体調・仕事を含まないもの） | **Aider＋Groq** → Codex（Cmd で作業）→ Claude | Codex・Claude が選ぶ |
 | お金・仕事・予定・メモ・ファイルの作業・天気・朝のまとめ | Codex（Cmd で作業）→ Claude | Codex・Claude が選ぶ |
 | 添付画像・Claude との話の続き・「先ほどの話」 | Claude | Claude が選ぶ |
 
@@ -360,6 +361,26 @@ SF らしさは、次の要素を組み合わせて出しています（映画�
 3. `config.toml` の `[wake]` を `enabled = true`、`model = "~/models/ray.onnx"` にする
 
 呼ばれたら円が緑になり、黙るまで（1.2秒）聞き取ります。誤反応が多ければ `threshold` を上げてください。ウェイクワードを使っている間はマイクが開きっぱなしになりますが、音は Mac の外には出ません。
+
+## Aider＋Groq（作業の主役・任意）
+
+機微でない Cmd の作業（「インボックスに牛乳を買うを追加して」「AIに頼みたいことに〜を足して」など）は、Aider と Groq の無料枠（`gpt-oss-120b`）が最初に受けます（`ray/aider.py`）。だめなら Codex、それもだめなら Claude です。
+
+1. `pipx install aider-chat`（または `pip install aider-chat`）
+2. Groq で鍵を作り、環境変数 `GROQ_API_KEY` に入れる（軽い質問の無料枠と同じ鍵）
+3. `config.toml` に `[aider]` `enabled = true`
+4. `python -m ray --check` で、Aider・鍵・Cmd の `.aider.conf.yml` があるかを確かめる
+
+- Groq の無料枠は1分のトークンが少ない（1分8,000）ので、Ray が話から決めた「先に見るファイル」（Inbox・プロジェクト・ノートなど）だけを Aider に渡します。リポジトリの地図は作らせません（`--map-tokens 0`）
+- 先に見るファイルが決まらない頼みは、Aider では受けずに Codex に回します
+- **お金・予定・体調・仕事の話と、デイリー・`Data/`・`Finance/` のファイルは渡しません**（Groq が学習に使わないと確かめるまで）。Claude と Cmd の Codex が答えたやり取りも渡しません
+- 決まりは Cmd の `.aider.conf.yml`（`CLAUDE.md` と `AGENTS.md` を読む）で読みます
+- Aider には git を使わせません（`--no-auto-commits`）。書き換えたファイルは、Codex と同じく Ray が形を確かめてからコミットします。崩れていたら元に戻して Codex へ
+- 返事は、Aider の出力の最後の「レイ：」の行から取ります。無ければ失敗として Codex へ
+- Groq が上限を返したら、60分（`rest_min`）は Aider を起こしません
+- Aider は API のエラーのとき自分で1分ほどやり直します。待たせすぎないよう、60秒（`timeout`）で止めて Codex に回します
+- 確かめたこと：Aider 0.86.2 で、Ray が渡すオプションが全部使えること、Cmd の `.aider.conf.yml` を読めること、作業のあとに Aider 自身のファイルが Cmd に残らないこと
+- 会話の記録には `brain: aider` と、渡したファイル（`usage.files`）、書いたファイル（`usage.wrote`）が残ります
 
 ## Codex（Claude より先に受ける・任意）
 

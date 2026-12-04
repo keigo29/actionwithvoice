@@ -62,6 +62,13 @@ def check(cfg: dict) -> bool:
             line((Path(cfg["cmd_dir"]) / "AGENTS.md").exists(), "Cmd の AGENTS.md（Codex が Cmd の決まりを読む）",
                  "Cmd を git pull する")
             print("ℹ️  Codex が Cmd で作業します。ChatGPT の設定の「すべての人のためにモデルを改善する」をオフにしてください")
+    if cfg["aider"]["enabled"]:
+        a = cfg["aider"]
+        line(bool(shutil.which(a["bin"])), "Aider（aider）", "pipx install aider-chat")
+        key = a.get("key_env", "GROQ_API_KEY")
+        line(not key or bool(os.environ.get(key)), f"Aider の鍵（環境変数 {key}）", "Groq で鍵を作って入れる")
+        line((Path(cfg["cmd_dir"]) / ".aider.conf.yml").exists(), "Cmd の .aider.conf.yml（Aider が CLAUDE.md を読む）",
+             "Cmd を git pull する")
     if os.environ.get("ANTHROPIC_API_KEY"):
         print("⚠️  ANTHROPIC_API_KEY が設定されています。Rayは子プロセスに渡さないので Pro の枠で動きます")
     if cfg["local"]["enabled"]:

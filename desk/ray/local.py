@@ -30,6 +30,7 @@ from typing import Callable
 from . import recall, visuals
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
+from .aider import AiderBrain
 from .codex import CodexBrain, is_limit
 from .freetier import FreeTierBrain
 from .rewrite import Rewriter, tidy
@@ -77,6 +78,23 @@ PRIVATE_RE = re.compile(
     r"|デイリー|日記|メモ|ノート|インボックス|inbox",
     re.I,
 )
+# 機微な内容（お金・予定・体調・仕事）：学習や記録の扱いを確かめていない段（Aider＋Groq など）には渡さない
+# PRIVATE_RE より狭い（やること・メモ・インボックスへの書き込みは、機微でない作業として Aider に任せる）
+SENSITIVE_RE = re.compile(
+    r"予定|カレンダー|家計|お金|残高|明細|給料|口座|カード|支払|資産|投資|貯金"
+    r"|仕事|会社|職場|クライアント|顧客|機密"
+    r"|体重|体調|気分|睡眠|寝た|起きた|筋トレ|習慣|病院|薬",
+    re.I,
+)
+# 機微な内容を含みうるファイル（デイリーには予定や気分、Data/ と Finance/ にはお金の記録）
+SENSITIVE_PATH_RE = re.compile(r"^(?:\d{4}/|Data/|Finance/)")
+
+
+def is_sensitive(text: str, refs: list[str] | None = None) -> bool:
+    return bool(SENSITIVE_RE.search(text) or health_kinds(text)
+                or any(SENSITIVE_PATH_RE.match(r) for r in (refs or [])))
+
+
 # 作業（ファイル・コード・画面つきの返事）：道具を持っている Claude の仕事
 WORK_RE = re.compile(
     r"追加|書いて|書き込|記載|記録して|つけて|消して|削除|直して|編集|変えて|保存|コミット|プッシュ|push|git|ギット"
@@ -852,7 +870,7 @@ class HybridBrain:
 
     def __init__(self, cfg: dict, claude, local: LocalBrain | None = None, gemini: GeminiBrain | None = None,
                  rewriter: Rewriter | None = None, search: SearchBrain | None = None, codex=None,
-                 free: FreeTierBrain | None = None, clock=time.monotonic):
+                 free: FreeTierBrain | None = None, aider: AiderBrain | None = None, clock=time.monotonic):
         self.cfg = cfg
         self.claude = claude
         # コードの係と、Claude が上限のときの受け皿（codex.py）
@@ -863,6 +881,9 @@ class HybridBrain:
         self.clock = clock
         self.claude_limited_at: float | None = None  # Claude が上限を返した時刻。しばらくは Claude を起こさない
         self.codex_limited_at: float | None = None   # Codex が上限を返した時刻。しばらくは Codex を起こさない
+        # 作業の主役（aider.py）：機微でない Cmd の作業は Aider＋Groq → Codex → Claude
+        self.aider = aider or AiderBrain(cfg)
+        self.aider_limited_at: float | None = None
         self.use_local = cfg["local"]["enabled"]
         self.local = local or LocalBrain(cfg)
         self.gemini = gemini or GeminiBrain(cfg)
@@ -1023,6 +1044,15 @@ class HybridBrain:
             if self.cut.is_set():
                 return Result(answer="", session_id=self.conv, is_error=True, by="local")
 
+        # 機微でない Cmd の作業は、まず Aider＋Groq（先に見るファイルが決まるときだけ。送る量を小さくするため）
+        if not confirmed and not reply and self._aider_ready():
+            refs = ref_paths(tidy(text), self.cfg["cmd_dir"], self.rewriter.now())
+            if refs and not is_sensitive(text, refs):
+                res = self._ask_aider(text, on_text, refs, outside_ok)
+                if res:
+                    return res
+                if self.cut.is_set():
+                    return Result(answer="", session_id=self.conv, is_error=True, by="aider")
         # Claude の前に Codex（Cmd で作業）。作業も、お金・予定・メモ・体調の話も、まず Codex（2026-12-04 決定）
         # Claude との話の続き・「先ほどの話」・添付画像・確認への返事は Claude のまま
         if not tried_cmd and not confirmed and not reply and self._codex_cmd_ready():
@@ -1105,6 +1135,35 @@ class HybridBrain:
         rest = self.cfg.get("codex", {}).get("limit_rest_min", 30) * 60
         return self.clock() - self.claude_limited_at < rest
 
+    def _aider_ready(self) -> bool:
+        if not self.aider.ready():
+            return False
+        rest = self.cfg.get("aider", {}).get("rest_min", 60) * 60
+        return self.aider_limited_at is None or self.clock() - self.aider_limited_at >= rest
+
+    def _ask_aider(self, text: str, on_text: Callable[[str], None], refs: list[str],
+                   history: list[tuple[str, str]]) -> Result | None:
+        """Aider＋Groq に Cmd の作業をさせる。だめなら None（Codex・Claude へ）
+        渡すやり取りは、Claude と Cmd の Codex が答えたもの（持ち主のデータを含みうる）を除いた分だけ"""
+        if self.cut.is_set():
+            return None
+        n = self.cfg.get("aider", {}).get("history", 4)
+        res = self.aider.ask(text, on_text, files=refs, history=history[-n:] if n else [],
+                             today=self.rewriter.now().strftime("%Y-%m-%d"))
+        if getattr(self.aider, "limited", False):
+            self.aider_limited_at = self.clock()
+            print("Aider（Groq）が上限を返しました（しばらく Aider は起こさず、Codex に回します）")
+        if res.is_error or not res.answer:
+            return None
+        self.aider_limited_at = None
+        print("（Aider で答えました）")
+        if isinstance(res.usage, dict):
+            res.usage["why"] = "cmd"
+        self.history.append((text, res.answer, "aider"))
+        self.unseen.append((text, res.answer))
+        res.session_id, res.by = self.conv, "aider"
+        return res
+
     def _codex_resting(self) -> bool:
         if self.codex_limited_at is None:
             return False
@@ -1162,6 +1221,7 @@ class HybridBrain:
         self.local.cancel()
         self.gemini.cancel()
         self.free.cancel()
+        self.aider.cancel()
         self.rewriter.cancel()
         self.search.cancel()
         self.claude.cancel()

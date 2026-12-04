@@ -157,6 +157,34 @@ def undo(root: Path, rel: str, run=subprocess.run) -> None:
             pass
 
 
+def throw_away(root: Path, before: set[str], run=subprocess.run) -> None:
+    """作業の前に無かった変更を、全部元に戻す（失敗・上限のとき）"""
+    for rel in sorted(changed(root, run=run) - before):
+        undo(root, rel, run=run)
+
+
+IGNORED = (".aider",)  # Aider が作る自分用のファイル（.aider.tags.cache など）はコミットしない
+
+
+def keep_changes(cfg: dict, root: Path, before: set[str], label: str, run=subprocess.run,
+                 save=None) -> tuple[bool, str, list[str]]:
+    """作業のあとに増えた変更の形を確かめ、よければそのファイルだけをコミットする。崩れていたら全部元に戻す
+    返すのは（よかったか、だめだった理由、コミットしたファイル）"""
+    new = sorted(r for r in changed(root, run=run) - before if not r.startswith(IGNORED))
+    for rel in new:
+        if rel.endswith(".md"):
+            bad = bad_lines(added_lines(root, rel, run=run))
+            if bad:
+                for r in new:
+                    undo(root, r, run=run)
+                return False, f"{rel}：{bad[0][:60]}", []
+    if save is None:
+        from .actions import save
+    for rel in new:
+        save(cfg, root / rel, f"Ray（{label}）：{Path(rel).name}")
+    return True, "", new
+
+
 class CodexBrain:
     def __init__(self, cfg: dict, popen=subprocess.Popen, run=subprocess.run, save=None, pull=None):
         self.cfg = cfg
@@ -229,26 +257,11 @@ class CodexBrain:
         return Result(answer=answer, spoken=[answer], by="codex", usage=usage)
 
     def _throw_away(self, root: Path, before: set[str]) -> None:
-        for rel in sorted(changed(root, run=self.run) - before):
-            undo(root, rel, run=self.run)
+        throw_away(root, before, run=self.run)
 
     def _keep(self, root: Path, before: set[str]) -> tuple[bool, str]:
-        """Codex が書いたファイルの形を確かめ、よければそのファイルだけをコミットする。崩れていたら全部元に戻す"""
-        new = sorted(changed(root, run=self.run) - before)
-        for rel in new:
-            if rel.endswith(".md"):
-                bad = bad_lines(added_lines(root, rel, run=self.run))
-                if bad:
-                    for r in new:
-                        undo(root, r, run=self.run)
-                    return False, f"{rel}：{bad[0][:60]}"
-        if self.save is None:
-            from .actions import save
-            self.save = save
-        for rel in new:
-            self.save(self.cfg, root / rel, f"Ray（Codex）：{Path(rel).name}")
-        self.wrote = new
-        return True, ""
+        ok, why, self.wrote = keep_changes(self.cfg, root, before, "Codex", run=self.run, save=self.save)
+        return ok, why
 
     def cancel(self) -> None:
         with self.lock:
