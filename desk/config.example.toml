@@ -168,6 +168,12 @@ enabled = false
 token = ""
 # listen = "100.x.y.z"   # サーバーの n8n から Tailscale を通して受けるとき、Mac の Tailscale の IP（n8n-server/README.md）
 
+# 作業の主役：Aider＋Groq（pipx install aider-chat。鍵は環境変数 GROQ_API_KEY）
+# 機微でない Cmd の作業を Codex より先に受ける。お金・予定・体調・仕事の話とデイリーは渡さない
+[aider]
+enabled = false
+model = "groq/openai/gpt-oss-120b"
+
 # Codex CLI（brew install --cask codex して codex login）。Claude より先に受ける（Claude は最終手段）
 # コードの話は Ray のリポジトリで、Cmd の作業・お金・予定・メモ・体調の話は Cmd のクローンで作業する
 # 先に ChatGPT の設定で「すべての人のためにモデルを改善する」をオフにする

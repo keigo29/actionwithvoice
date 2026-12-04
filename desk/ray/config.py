@@ -53,6 +53,12 @@ DEFAULTS: dict = {
     "codex": {"enabled": False, "bin": "codex", "model": "", "effort": "", "sandbox": "workspace-write",
               "user_config": False, "timeout": 180, "history": 4, "on_claude_limit": True, "limit_rest_min": 30,
               "cmd": True, "private": True, "rest_min": 60},
+    # 作業の主役（aider.py）：機微でない Cmd の作業は Aider＋Groq → Codex → Claude（pipx install aider-chat）
+    # 渡すのは、話から決めた「先に見るファイル」だけ（Groq の無料枠は1分8,000トークンと少ないため）。鍵は環境変数 GROQ_API_KEY
+    # お金・予定・体調・仕事の話と、デイリー・Data/・Finance/ は渡さない。rest_min：上限を返したら、この分は起こさない
+    # timeout：Aider は API のエラーのとき自分で1分ほどやり直すので、声の返事を待たせすぎないよう60秒で止める
+    "aider": {"enabled": False, "bin": "aider", "model": "groq/openai/gpt-oss-120b", "key_env": "GROQ_API_KEY",
+              "edit_format": "diff", "timeout": 60, "history": 4, "rest_min": 60, "extra_args": []},
     # 一次受けのローカル LLM（Ollama）。2026-12-04 から使わない方針（ローカルはプログラムだけ）。true で前の動きに戻せる
     "local": {
         "enabled": False,
