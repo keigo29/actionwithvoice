@@ -1,0 +1,157 @@
+"""無料枠の多段（Gemini → Groq などの無料枠 → Claude）"""
+
+import io
+import json
+import tempfile
+import unittest
+import urllib.error
+from datetime import datetime
+from pathlib import Path
+
+from ray import config, freetier, local
+from tests.test_local import FakeClaude, FakeGeminiHttp, gemini
+
+NOON = datetime(2026, 12, 4, 12, 0, tzinfo=local.JST)
+KEYS = {"GROQ_API_KEY": "g", "CEREBRAS_API_KEY": "c", "GITHUB_MODELS_TOKEN": "h"}
+
+
+def cfg():
+    c = config.load("/nonexistent.toml")
+    c["cmd_dir"] = "/tmp"
+    return c
+
+
+def oai(*pieces):
+    """OpenAI 互換の流れ（SSE）"""
+    lines = [b"data: " + json.dumps({"choices": [{"delta": {"content": p}}]}).encode() for p in pieces]
+    lines.append(b"data: " + json.dumps({"choices": [], "usage": {"prompt_tokens": 50, "completion_tokens": 9}}).encode())
+    lines.append(b"data: [DONE]")
+    return io.BytesIO(b"\n".join(lines) + b"\n")
+
+
+class FakeHttp:
+    """段の URL ごとの答え。int ならその番号の HTTP エラー、list なら流す文"""
+
+    def __init__(self, answers: dict):
+        self.answers = {k: list(v) for k, v in answers.items()}
+        self.calls = []
+
+    def __call__(self, req, timeout=None):
+        name = next(k for k in self.answers if k in req.full_url)
+        self.calls.append((name, json.loads(req.data), dict(req.header_items())))
+        a = self.answers[name].pop(0)
+        if isinstance(a, int):
+            raise urllib.error.HTTPError(req.full_url, a, "err", {}, None)
+        return oai(*a)
+
+
+def free(http, c=None, env=KEYS, store=None, now=lambda: NOON):
+    return freetier.FreeTierBrain(c or cfg(), urlopen=http, env=env, store=store, now=now)
+
+
+class FreeTierTest(unittest.TestCase):
+    def test_first_ready_tier_answers(self):
+        http = FakeHttp({"groq": [["こんにちは。", "元気です。"]]})
+        f = free(http)
+        said = []
+        self.assertEqual(f.ask([], "やあ", said.append), "こんにちは。 元気です。")
+        self.assertEqual(said, ["こんにちは。", "元気です。"])
+        self.assertEqual(f.last_by, "groq")
+        self.assertEqual(f.last_usage["input"], 50)
+        name, body, headers = http.calls[0]
+        self.assertEqual(body["model"], "llama-3.3-70b-versatile")
+        self.assertTrue(body["stream"])
+        self.assertEqual(headers["Authorization"], "Bearer g")
+
+    def test_limit_moves_to_next_and_is_remembered(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = Path(d) / "free-count.json"
+            http = FakeHttp({"groq": [429], "cerebras": [["セレブラスです。"], ["また。"]]})
+            f = free(http, store=store)
+            self.assertEqual(f.ask([], "やあ", lambda t: None), "セレブラスです。")
+            self.assertEqual(f.last_by, "cerebras")
+            self.assertEqual(f.tried, [{"name": "groq", "result": "limit"}, {"name": "cerebras", "result": "ok"}])
+            # 起動し直しても、その日は上限の段を試さない
+            f2 = free(http, store=store)
+            f2.ask([], "もう一回", lambda t: None)
+            self.assertEqual([n for n, _, _ in http.calls], ["groq", "cerebras", "cerebras"])
+            # 次の日（日本時間9時を過ぎたら）は戻る
+            f3 = free(FakeHttp({"groq": [["戻りました。"]]}), store=store,
+                      now=lambda: datetime(2026, 12, 5, 9, 30, tzinfo=local.JST))
+            self.assertEqual(f3.ask([], "やあ", lambda t: None), "戻りました。")
+
+    def test_skips_tiers_without_key_or_model(self):
+        # openrouter は既定でモデルが空、github は鍵が無い
+        f = free(FakeHttp({}), env={"OPENROUTER_API_KEY": "o"})
+        self.assertEqual([t["name"] for t in f.available()], [])
+        f = free(FakeHttp({}), env={"GITHUB_MODELS_TOKEN": "h"})
+        self.assertEqual([t["name"] for t in f.available()], ["github"])
+
+    def test_daily_limit(self):
+        c = cfg()
+        c["free"]["tiers"][0]["daily_limit"] = 1
+        http = FakeHttp({"groq": [["1回目。"]], "cerebras": [["2回目。"]]})
+        f = free(http, c=c)
+        f.ask([], "a", lambda t: None)
+        f.ask([], "b", lambda t: None)
+        self.assertEqual(f.last_by, "cerebras")
+
+    def test_handoff_and_max_tiers(self):
+        http = FakeHttp({"groq": [["@クロード"]], "cerebras": [["@クロード"]], "github": [["ギットハブです。"]]})
+        f = free(http)
+        self.assertIsNone(f.ask([], "a", lambda t: None, max_tiers=2))
+        self.assertEqual([n for n, _, _ in http.calls], ["groq", "cerebras"])
+
+
+def hybrid(gem_http, free_http, c=None, env=KEYS):
+    c = c or cfg()
+    claude = FakeClaude()
+    g = gemini(gem_http, now=lambda: NOON)
+    g.cfg = c
+    f = free(free_http, c=c, env=env)
+    return local.HybridBrain(c, claude, gemini=g, free=f), claude
+
+
+class RouteTest(unittest.TestCase):
+    def test_local_llm_is_off_by_default(self):
+        self.assertFalse(cfg()["local"]["enabled"])
+
+    def test_gemini_limit_falls_to_free_tier(self):
+        h, claude = hybrid(FakeGeminiHttp([429]), FakeHttp({"groq": [["パリです。"]]}))
+        res = h.ask("フランスの首都は？", lambda t: None)
+        self.assertEqual((res.answer, res.by), ("パリです。", "groq"))
+        self.assertEqual(claude.calls, [])
+        # 答えた段の名前は、次の話でも外に渡してよいやり取りとして残る
+        self.assertEqual(h.history[-1][2], "groq")
+
+    def test_gemini_handoff_goes_straight_to_claude(self):
+        http = FakeHttp({"groq": [["ここには来ません。"]]})
+        h, claude = hybrid(FakeGeminiHttp([["@クロード"]]), http)
+        res = h.ask("フランスの首都は？", lambda t: None)
+        self.assertEqual(res.by, "claude")
+        self.assertEqual(http.calls, [])
+
+    def test_voice_answers_try_at_most_three_tiers(self):
+        http = FakeHttp({"groq": [500], "cerebras": [500], "github": [["来ません。"]]})
+        h, claude = hybrid(FakeGeminiHttp([503]), http)
+        res = h.ask("フランスの首都は？", lambda t: None)
+        self.assertEqual(res.by, "claude")
+        self.assertEqual([n for n, _, _ in http.calls], ["groq", "cerebras"])
+
+    def test_health_goes_to_claude_not_free_tiers(self):
+        gem, http = FakeGeminiHttp([["来ません。"]]), FakeHttp({"groq": [["来ません。"]]})
+        h, claude = hybrid(gem, http)
+        res = h.ask("最近の体重どう？", lambda t: None)
+        self.assertEqual(res.by, "claude")
+        self.assertEqual((gem.bodies, http.calls), ([], []))
+
+    def test_private_talk_never_reaches_free_tiers(self):
+        http = FakeHttp({"groq": [["来ません。"]]})
+        h, claude = hybrid(FakeGeminiHttp([["来ません。"]]), http)
+        for q in ["今日の予定は？", "口座の残高", "仕事の資料"]:
+            self.assertEqual(h.ask(q, lambda t: None).by, "claude", q)
+        self.assertEqual(http.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,6 +13,9 @@ from ray import brain, config, local
 def cfg():
     c = config.load("/nonexistent.toml")
     c["cmd_dir"] = "/tmp"
+    # 前の動き（ローカル LLM あり）を確かめる。2026-12-04 から既定では切ってある
+    c["local"]["enabled"] = True
+    c["free"].update(enabled=False, health_outside=True)
     return c
 
 

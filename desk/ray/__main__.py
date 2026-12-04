@@ -36,10 +36,12 @@ from .ui import StateHub, serve
 def make_brain(cfg: dict):
     """ローカル LLM か Gemini を使う設定なら、ローカル → Gemini 無料枠 → Claude の振り分けをつける"""
     claude = Brain(cfg)
-    if not (cfg["local"]["enabled"] or cfg["gemini"]["enabled"]):
+    if not (cfg["local"]["enabled"] or cfg["gemini"]["enabled"] or cfg["free"]["enabled"]):
         return claude
     from .local import GeminiBrain
-    brain = HybridBrain(cfg, claude, gemini=GeminiBrain(cfg, store=GEMINI_COUNT_FILE))
+    from .freetier import FreeTierBrain
+    brain = HybridBrain(cfg, claude, gemini=GeminiBrain(cfg, store=GEMINI_COUNT_FILE),
+                        free=FreeTierBrain(cfg, store=FREE_COUNT_FILE))
     brain.warm()  # 裏で読み込んでおく（読み終わるまでは Claude が答える）
     atexit.register(brain.close)  # Ray を止めたら、メモリから外す
     return brain
@@ -74,6 +76,16 @@ def check(cfg: dict) -> bool:
         else:
             print("⚠️  Gemini の鍵がありません（Gemini の段は飛ばして Claude が答えます）"
                   " … AI Studio で課金なしのプロジェクトの鍵を作り、環境変数 GEMINI_API_KEY に入れる")
+    if cfg["free"]["enabled"]:
+        from .freetier import FreeTierBrain
+
+        fb = FreeTierBrain(cfg)
+        for t in fb.tiers():
+            if fb.key(t) and t.get("model"):
+                print(f"✅ 無料枠 {t['name']}（{t['model']}）")
+            else:
+                need = "モデル名（[[free.tiers]] の model）" if fb.key(t) else f"鍵（環境変数 {t.get('key_env') or 'api_key'}）"
+                print(f"⚠️  無料枠 {t['name']} は飛ばします … {need}が無い")
     if cfg["search"]["enabled"]:
         from .search import SearchBrain
 
@@ -217,6 +229,7 @@ class _Tee:
 
 LOG_FILE = Path(__file__).resolve().parent.parent / "ray.log"
 GEMINI_COUNT_FILE = Path(__file__).resolve().parent.parent / "gemini-count.json"
+FREE_COUNT_FILE = Path(__file__).resolve().parent.parent / "free-count.json"  # 無料枠の多段の、段ごとの回数
 
 
 def start_log(path: Path = LOG_FILE, talk=None):
