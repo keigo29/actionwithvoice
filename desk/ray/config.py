@@ -87,14 +87,21 @@ DEFAULTS: dict = {
         "timeout": 10,
         "history": 6,
         "tiers": [
+            # Groq：gpt-oss-120b は無料で1日1,000回（llama-3.3-70b は終了予定の一覧に入ったので使わない）。考える量は少なめ（速さ優先）
             {"name": "groq", "url": "https://api.groq.com/openai/v1/chat/completions",
-             "model": "llama-3.3-70b-versatile", "key_env": "GROQ_API_KEY", "daily_limit": 900, "reset_hour": 9},
-            {"name": "cerebras", "url": "https://api.cerebras.ai/v1/chat/completions",
-             "model": "gpt-oss-120b", "key_env": "CEREBRAS_API_KEY", "daily_limit": 0, "reset_hour": 9},
+             "model": "openai/gpt-oss-120b", "key_env": "GROQ_API_KEY", "daily_limit": 900, "reset_hour": 9,
+             "body": {"reasoning_effort": "low"}},
+            # Mistral：無料の Experiment プラン（電話番号の確認が要る。送った内容は学習に使われうる）。1日の上限は公開なし
+            {"name": "mistral", "url": "https://api.mistral.ai/v1/chat/completions",
+             "model": "mistral-small-latest", "key_env": "MISTRAL_API_KEY", "daily_limit": 0, "reset_hour": 9},
+            # Cloudflare Workers AI：無料で1日1万ニューロン（全モデル合わせて。日本時間9時に戻る）。URL のアカウント ID は環境変数から
+            {"name": "cloudflare",
+             "url": "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions",
+             "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "key_env": "CLOUDFLARE_AI_TOKEN", "daily_limit": 0,
+             "reset_hour": 9},
+            # OpenRouter：名前が「:free」で終わる無料モデル。1日50回（日本時間9時に戻る）。モデル名は自分で選んで入れる
             {"name": "openrouter", "url": "https://openrouter.ai/api/v1/chat/completions",
              "model": "", "key_env": "OPENROUTER_API_KEY", "daily_limit": 45, "reset_hour": 9},
-            {"name": "github", "url": "https://models.github.ai/inference/chat/completions",
-             "model": "openai/gpt-4.1-mini", "key_env": "GITHUB_MODELS_TOKEN", "daily_limit": 140, "reset_hour": 9},
         ],
     },
     # 検索の受け皿（search.py）：検索 API（Tavily）で取り → Gemini 無料枠で要約 → だめなら Claude

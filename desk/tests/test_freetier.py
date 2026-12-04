@@ -12,7 +12,7 @@ from ray import config, freetier, local
 from tests.test_local import FakeClaude, FakeGeminiHttp, gemini
 
 NOON = datetime(2026, 12, 4, 12, 0, tzinfo=local.JST)
-KEYS = {"GROQ_API_KEY": "g", "CEREBRAS_API_KEY": "c", "GITHUB_MODELS_TOKEN": "h"}
+KEYS = {"GROQ_API_KEY": "g", "MISTRAL_API_KEY": "m", "CLOUDFLARE_AI_TOKEN": "c", "CLOUDFLARE_ACCOUNT_ID": "acc"}
 
 
 def cfg():
@@ -35,10 +35,12 @@ class FakeHttp:
     def __init__(self, answers: dict):
         self.answers = {k: list(v) for k, v in answers.items()}
         self.calls = []
+        self.urls = []
 
     def __call__(self, req, timeout=None):
         name = next(k for k in self.answers if k in req.full_url)
         self.calls.append((name, json.loads(req.data), dict(req.header_items())))
+        self.urls.append(req.full_url)
         a = self.answers[name].pop(0)
         if isinstance(a, int):
             raise urllib.error.HTTPError(req.full_url, a, "err", {}, None)
@@ -59,48 +61,64 @@ class FreeTierTest(unittest.TestCase):
         self.assertEqual(f.last_by, "groq")
         self.assertEqual(f.last_usage["input"], 50)
         name, body, headers = http.calls[0]
-        self.assertEqual(body["model"], "llama-3.3-70b-versatile")
+        self.assertEqual(body["model"], "openai/gpt-oss-120b")
+        self.assertEqual(body["reasoning_effort"], "low")
         self.assertTrue(body["stream"])
         self.assertEqual(headers["Authorization"], "Bearer g")
 
     def test_limit_moves_to_next_and_is_remembered(self):
         with tempfile.TemporaryDirectory() as d:
             store = Path(d) / "free-count.json"
-            http = FakeHttp({"groq": [429], "cerebras": [["セレブラスです。"], ["また。"]]})
+            http = FakeHttp({"groq": [429], "mistral": [["ミストラルです。"], ["また。"]]})
             f = free(http, store=store)
-            self.assertEqual(f.ask([], "やあ", lambda t: None), "セレブラスです。")
-            self.assertEqual(f.last_by, "cerebras")
-            self.assertEqual(f.tried, [{"name": "groq", "result": "limit"}, {"name": "cerebras", "result": "ok"}])
+            self.assertEqual(f.ask([], "やあ", lambda t: None), "ミストラルです。")
+            self.assertEqual(f.last_by, "mistral")
+            self.assertEqual(f.tried, [{"name": "groq", "result": "limit"}, {"name": "mistral", "result": "ok"}])
             # 起動し直しても、その日は上限の段を試さない
             f2 = free(http, store=store)
             f2.ask([], "もう一回", lambda t: None)
-            self.assertEqual([n for n, _, _ in http.calls], ["groq", "cerebras", "cerebras"])
+            self.assertEqual([n for n, _, _ in http.calls], ["groq", "mistral", "mistral"])
             # 次の日（日本時間9時を過ぎたら）は戻る
             f3 = free(FakeHttp({"groq": [["戻りました。"]]}), store=store,
                       now=lambda: datetime(2026, 12, 5, 9, 30, tzinfo=local.JST))
             self.assertEqual(f3.ask([], "やあ", lambda t: None), "戻りました。")
 
     def test_skips_tiers_without_key_or_model(self):
-        # openrouter は既定でモデルが空、github は鍵が無い
+        # openrouter は既定でモデルが空
         f = free(FakeHttp({}), env={"OPENROUTER_API_KEY": "o"})
         self.assertEqual([t["name"] for t in f.available()], [])
-        f = free(FakeHttp({}), env={"GITHUB_MODELS_TOKEN": "h"})
-        self.assertEqual([t["name"] for t in f.available()], ["github"])
+        # cloudflare は URL のアカウント ID も要る
+        f = free(FakeHttp({}), env={"CLOUDFLARE_AI_TOKEN": "c"})
+        self.assertEqual([t["name"] for t in f.available()], [])
+        f = free(FakeHttp({}), env={"CLOUDFLARE_AI_TOKEN": "c", "CLOUDFLARE_ACCOUNT_ID": "acc"})
+        self.assertEqual([t["name"] for t in f.available()], ["cloudflare"])
+
+    def test_cloudflare_url_uses_account_id(self):
+        http = FakeHttp({"cloudflare": [["クラウドフレアです。"]]})
+        f = free(http, env={"CLOUDFLARE_AI_TOKEN": "c", "CLOUDFLARE_ACCOUNT_ID": "acc123"})
+        f.ask([], "やあ", lambda t: None)
+        self.assertEqual(f.last_by, "cloudflare")
+        self.assertIn("/accounts/acc123/ai/v1/chat/completions", http.urls[0])
+        self.assertNotIn("reasoning_effort", http.calls[0][1])  # Groq だけの追加は送らない
+
+    def test_dropped_tiers_are_gone(self):
+        names = [t["name"] for t in cfg()["free"]["tiers"]]
+        self.assertEqual(names, ["groq", "mistral", "cloudflare", "openrouter"])
 
     def test_daily_limit(self):
         c = cfg()
         c["free"]["tiers"][0]["daily_limit"] = 1
-        http = FakeHttp({"groq": [["1回目。"]], "cerebras": [["2回目。"]]})
+        http = FakeHttp({"groq": [["1回目。"]], "mistral": [["2回目。"]]})
         f = free(http, c=c)
         f.ask([], "a", lambda t: None)
         f.ask([], "b", lambda t: None)
-        self.assertEqual(f.last_by, "cerebras")
+        self.assertEqual(f.last_by, "mistral")
 
     def test_handoff_and_max_tiers(self):
-        http = FakeHttp({"groq": [["@クロード"]], "cerebras": [["@クロード"]], "github": [["ギットハブです。"]]})
+        http = FakeHttp({"groq": [["@クロード"]], "mistral": [["@クロード"]], "cloudflare": [["クラウドフレアです。"]]})
         f = free(http)
         self.assertIsNone(f.ask([], "a", lambda t: None, max_tiers=2))
-        self.assertEqual([n for n, _, _ in http.calls], ["groq", "cerebras"])
+        self.assertEqual([n for n, _, _ in http.calls], ["groq", "mistral"])
 
 
 def hybrid(gem_http, free_http, c=None, env=KEYS):
@@ -132,11 +150,11 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(http.calls, [])
 
     def test_voice_answers_try_at_most_three_tiers(self):
-        http = FakeHttp({"groq": [500], "cerebras": [500], "github": [["来ません。"]]})
+        http = FakeHttp({"groq": [500], "mistral": [500], "cloudflare": [["来ません。"]]})
         h, claude = hybrid(FakeGeminiHttp([503]), http)
         res = h.ask("フランスの首都は？", lambda t: None)
         self.assertEqual(res.by, "claude")
-        self.assertEqual([n for n, _, _ in http.calls], ["groq", "cerebras"])
+        self.assertEqual([n for n, _, _ in http.calls], ["groq", "mistral"])
 
     def test_health_goes_to_claude_not_free_tiers(self):
         gem, http = FakeGeminiHttp([["来ません。"]]), FakeHttp({"groq": [["来ません。"]]})

@@ -24,7 +24,7 @@ Cmd の `Notes/音声連携.md` の「多段ルーティング（2026-12-04 決�
 
 | 質問 | 順番 | 画面 |
 |---|---|---|
-| あいさつ・一般知識・計算・翻訳・天気 | Gemini → Groq → Cerebras → OpenRouter → GitHub Models → Claude（声の即答は合わせて3段まで） | 天気はカレンダー風 |
+| あいさつ・一般知識・計算・翻訳・天気 | Gemini → Groq → Mistral → Cloudflare Workers AI → OpenRouter → Claude（声の即答は合わせて3段まで） | 天気はカレンダー風 |
 | 「詳しく」 | Gemini → Claude | なし |
 | 調べもの・ニュース・値段・店・「近くの〜」 | 検索 API（Tavily）→ 要約は Gemini → Claude | 調べたページの一覧 |
 | 比べる・まとめて調べる（深い検索） | Gemini（グーグル検索つき）→ Claude | 調べたページの一覧 |
@@ -42,7 +42,13 @@ Cmd の `Notes/音声連携.md` の「多段ルーティング（2026-12-04 決�
 Gemini の無料枠のあとに、OpenAI 互換の無料枠を順に試します（`ray/freetier.py`）。
 
 - 段は `config.toml` の `[[free.tiers]]` で足したり外したりします。無料枠は突然終わるので、コードを直さずに変えられる形にしてあります
-- 既定の段：Groq（`GROQ_API_KEY`）→ Cerebras（`CEREBRAS_API_KEY`）→ OpenRouter の無料モデル（`OPENROUTER_API_KEY`。モデル名は自分で `:free` のものを入れる）→ GitHub Models（`GITHUB_MODELS_TOKEN`）。**鍵かモデル名が無い段は飛ばします**。モデル名は実際に使って確かめてください
+- 既定の段（2026-12-04 時点）：
+  - Groq（`GROQ_API_KEY`）：`openai/gpt-oss-120b`。無料で1日1,000回
+  - Mistral（`MISTRAL_API_KEY`）：`mistral-small-latest`。無料の Experiment プラン（電話番号の確認が要る。送った内容は学習に使われうる）
+  - Cloudflare Workers AI（`CLOUDFLARE_AI_TOKEN` と `CLOUDFLARE_ACCOUNT_ID`）：`@cf/meta/llama-3.3-70b-instruct-fp8-fast`。無料で1日1万ニューロン（全モデル合わせて）。トークンは Workers AI の権限で作る（デプロイ用とは別）
+  - OpenRouter の無料モデル（`OPENROUTER_API_KEY`）：モデル名は自分で `:free` のものを入れる。1日50回
+  - Cerebras（2026-07 に無料枠が終了）と GitHub Models（2026-07-30 に終了）は外しました
+- **鍵かモデル名が無い段は飛ばします**。無料枠は変わりやすいので、モデル名は実際に使って確かめてください
 - 上限のエラー（429）が出た段は、その日（既定は日本時間9時で切り替え）はもう試しません。`daily_limit` の手前でも止めます。回数は `free-count.json` に残し、起動し直しても数え直しません
 - 声の即答は、Gemini を含めて3段まで試します（`[free] voice_max_tiers`）。全部落ちると待ちが積み上がるためです
 - お金・仕事・予定・メモ・体調の話は、どの無料枠にも渡しません。渡すのは、Claude が答えたものを除いたやり取りだけです
@@ -83,7 +89,7 @@ Claude 行きと決まった質問のうち、**長い発話**（60字以上）�
 - ログの JSON の `rewrite` に、変換したか（`applied`）、理由、**変換前後の組**（`before` / `after`）と字数、下ごしらえした文（`tidied`）、使ったテンプレ（`template`）と抜き出した中身（`slots`）、添えたファイル（`refs`）、欠けた固有情報（`missing`）、原文を併記したか（`with_original`）、かかった時間（`ms`）、失敗の理由（`error`）を残します
 
 準備：
-- 無料枠：Groq・Cerebras・OpenRouter・GitHub Models で鍵を作り、環境変数（`GROQ_API_KEY` など）に入れる。使わない段は鍵を入れなければ飛ばします
+- 無料枠：Groq・Mistral・Cloudflare Workers AI・OpenRouter で鍵を作り、環境変数（`GROQ_API_KEY` など）に入れる。使わない段は鍵を入れなければ飛ばします
 - Gemini：Google AI Studio で、**課金を設定していないプロジェクト**の API キーを作り、環境変数 `GEMINI_API_KEY` か `config.toml` の `[gemini] api_key` に入れる。鍵が無ければ Gemini の段は飛ばします
 - 検索：Tavily に登録（カード不要）して API キーを作り、環境変数 `TAVILY_API_KEY` か `config.toml` の `[search] api_key` に入れる
 - `python -m ray --check` で確かめられます
