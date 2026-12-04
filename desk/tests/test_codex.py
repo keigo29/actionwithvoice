@@ -10,12 +10,15 @@ LIMIT_MSG = "5-hour limit reached ∙ resets 3am"
 
 
 class FakeCodex:
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, limited=False):
         self.calls = []
-        self.fail = fail
+        self.fail = fail or limited
+        self.limit_next = limited
+        self.limited = False
 
-    def ask(self, text, on_text, history=None):
-        self.calls.append({"text": text, "history": history})
+    def ask(self, text, on_text, history=None, where="self", data=""):
+        self.calls.append({"text": text, "history": history, "where": where, "data": data})
+        self.limited = self.limit_next
         if self.fail:
             return brain.Result(answer="", is_error=True, by="codex")
         on_text("コーデックスの答えです。")
@@ -43,9 +46,13 @@ class Clock:
         return self.t
 
 
-def make(claude=None, cx=None, enabled=True):
+def make(claude=None, cx=None, enabled=True, cmd=False):
     c = cfg()
     c["codex"]["enabled"] = enabled
+    c["codex"]["cmd"] = cmd  # 前の動き（コードの話と Claude の上限のときだけ Codex）を確かめるときは False
+    if cmd:  # 今の既定（ローカル LLM なし・体調の記録は無料枠に渡さない）で確かめる
+        c["local"]["enabled"] = False
+        c["free"]["health_outside"] = False
     claude = claude or FakeClaude()
     cx = cx or FakeCodex()
     clock = Clock()
@@ -84,7 +91,7 @@ class RouteTest(unittest.TestCase):
 
     def test_reply_to_codex_continues_with_codex(self):
         h, claude, cx, _ = make()
-        cx.ask = lambda text, on_text, history=None: (cx.calls.append(text) or brain.Result(
+        cx.ask = lambda text, on_text, history=None, **kw: (cx.calls.append(text) or brain.Result(
             answer="テストも足しましょうか？", spoken=["テストも足しましょうか？"], by="codex"))
         first = h.ask("関数のバグを直して", lambda t: None)
         self.assertEqual(h.ask("はい", lambda t: None, session_id=first.session_id).by, "codex")
