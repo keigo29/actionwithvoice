@@ -1,4 +1,4 @@
-"""振り分け：ローカル LLM（Ollama の 7B 級）→ Gemini 無料枠 → Claude
+"""振り分け：Gemini 無料枠 → ほかの無料枠（freetier.py）→ Claude（ローカル LLM は 2026-12-04 から既定で使わない）
 
 ノート（Cmd の Notes/音声連携.md「振り分けとフォールバック」「設計の決定事項」）の方針：
 - 一次受けはローカル。あいさつ・一般知識・短い返事は、外に出さずにその場で答える
@@ -31,6 +31,7 @@ from . import recall, visuals
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .codex import CodexBrain, is_limit
+from .freetier import FreeTierBrain
 from .rewrite import Rewriter, tidy
 from .search import SearchBrain
 
@@ -851,7 +852,7 @@ class HybridBrain:
 
     def __init__(self, cfg: dict, claude, local: LocalBrain | None = None, gemini: GeminiBrain | None = None,
                  rewriter: Rewriter | None = None, search: SearchBrain | None = None, codex=None,
-                 clock=time.monotonic):
+                 free: FreeTierBrain | None = None, clock=time.monotonic):
         self.cfg = cfg
         self.claude = claude
         # コードの係と、Claude が上限のときの受け皿（codex.py）
@@ -862,6 +863,8 @@ class HybridBrain:
         self.use_local = cfg["local"]["enabled"]
         self.local = local or LocalBrain(cfg)
         self.gemini = gemini or GeminiBrain(cfg)
+        # 無料枠の多段（freetier.py）：Gemini のあとに Groq などを順に試す。声の即答は合わせて voice_max_tiers 段まで
+        self.free = free or FreeTierBrain(cfg)
         # Claude に回す前の、ローカルでのプロンプト変換（rewrite.py。長い発話・長い履歴のときだけ）
         self.rewriter = rewriter or Rewriter(cfg, urlopen=self.local.urlopen)
         # 検索の受け皿（search.py）：検索 API → Gemini 無料枠で要約 → だめなら Claude
@@ -880,6 +883,24 @@ class HybridBrain:
         if self.use_local:
             self.local.unload()
 
+    def _outside(self, history: list[tuple[str, str]], text: str, on_text: Callable[[str], None],
+                 data: str = "") -> Result | None:
+        """Gemini 無料枠 → ほかの無料枠（多段）。合わせて voice_max_tiers 段まで。だめなら None（Claude へ）"""
+        budget = self.cfg.get("free", {}).get("voice_max_tiers", 3)
+        if self.gemini.available() and budget > 0:
+            budget -= 1
+            answer = self.gemini.ask(history, text, on_text, data=data)
+            if answer:
+                return self._done(text, answer, "gemini")
+            if getattr(self.gemini, "last", "") == "handoff" and not self.free.c.get("after_handoff", False):
+                return None  # 自分では無理（持ち主のデータ・作業がいる）と返した：ほかの無料枠でも同じなので Claude へ
+        if self.cut.is_set() or budget <= 0:
+            return None
+        answer = self.free.ask(history, text, on_text, max_tiers=budget, data=data, cut=self.cut)
+        if answer and self.free.last_by:
+            return self._done(text, answer, self.free.last_by)
+        return None
+
     def _local_ready(self) -> bool:
         if not self.use_local:
             return False
@@ -889,10 +910,14 @@ class HybridBrain:
         return False
 
     def _done(self, text: str, answer: str, by: str, search: dict | None = None) -> Result:
-        print(f"（{'ローカル' if by == 'local' else 'Gemini'}で答えました）")
+        print(f"（{ {'local': 'ローカル', 'gemini': 'Gemini'}.get(by, by)}で答えました）")
         self.history.append((text, answer, by))
         self.unseen.append((text, answer))
-        usage = getattr(self.gemini, "last_usage", None) if by != "local" else None
+        usage = None
+        if by == "gemini":
+            usage = getattr(self.gemini, "last_usage", None)
+        elif by != "local":
+            usage = getattr(self.free, "last_usage", None)
         return Result(answer=answer, session_id=self.conv, spoken=[answer], by=by, search=search, usage=usage)
 
     def ask(self, text: str, on_text: Callable[[str], None], session_id: str | None = None,
@@ -929,9 +954,9 @@ class HybridBrain:
                 if answer:
                     return self._done(text, answer, "local")
             if not self.cut.is_set():
-                answer = self.gemini.ask(outside_ok, text, with_panel(on_text, panel), data=data)
-                if answer:
-                    return self._done(text, answer, "gemini")
+                res = self._outside(outside_ok, text, with_panel(on_text, panel), data=data)
+                if res:
+                    return res
             if self.cut.is_set():
                 return Result(answer="", session_id=self.conv, is_error=True, by="local")
         elif not confirmed and not needs_claude(text):
@@ -939,17 +964,19 @@ class HybridBrain:
             if not kinds and owns(text, self.cfg["cmd_dir"]):
                 pass  # 自分の計画・作ったものの話：Cmd を読める Claude へ
             elif kinds:
-                # 体調・健康の記録：Ray が読んでローカルへ。ローカルが無理なら Gemini、それも無理なら Claude
-                data = health_text(self.cfg, kinds, asked_days(text))
-                panel = health_panel(kinds)
-                if self._local_ready():
-                    answer = self.local.ask(everything, text, with_panel(on_text, panel), data=data)
-                    if answer:
-                        return self._done(text, answer, "local")
-                if not self.cut.is_set():
-                    answer = self.gemini.ask(outside_ok, text, with_panel(on_text, panel), data=data)
-                    if answer:
-                        return self._done(text, answer, "gemini")
+                # 体調・健康の記録：機微な内容なので、学習利用のある無料枠には渡さない（2026-12-04 決定）。Claude が答える
+                # health_outside = true のときだけ、前の動き（Ray が読んで ローカル → Gemini → 無料枠）
+                if self.use_local or self.cfg.get("free", {}).get("health_outside", False):
+                    data = health_text(self.cfg, kinds, asked_days(text))
+                    panel = health_panel(kinds)
+                    if self._local_ready():
+                        answer = self.local.ask(everything, text, with_panel(on_text, panel), data=data)
+                        if answer:
+                            return self._done(text, answer, "local")
+                    if not self.cut.is_set() and self.cfg.get("free", {}).get("health_outside", False):
+                        res = self._outside(outside_ok, text, with_panel(on_text, panel), data=data)
+                        if res:
+                            return res
             elif needs_search(text):
                 # 調べもの：ふだんは検索 API → Gemini 無料枠で要約。要約できなければ Claude
                 # 深い検索と、検索 API が使えないときは、これまでどおり Gemini の検索。だめなら Claude（WebSearch）
@@ -976,9 +1003,9 @@ class HybridBrain:
                     if answer:
                         return self._done(text, answer, "local")
                 if not self.cut.is_set():
-                    answer = self.gemini.ask(outside_ok, text, on_text)
-                    if answer:
-                        return self._done(text, answer, "gemini")
+                    res = self._outside(outside_ok, text, on_text)
+                    if res:
+                        return res
             if self.cut.is_set():
                 return Result(answer="", session_id=self.conv, is_error=True, by="local")
 
@@ -1082,6 +1109,7 @@ class HybridBrain:
         self.codex.cancel()
         self.local.cancel()
         self.gemini.cancel()
+        self.free.cancel()
         self.rewriter.cancel()
         self.search.cancel()
         self.claude.cancel()

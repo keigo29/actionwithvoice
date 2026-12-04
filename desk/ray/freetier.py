@@ -1,0 +1,191 @@
+"""無料枠の多段（Cmd の Notes/音声連携.md「多段ルーティング（2026-12-04 決定）」）
+
+Gemini 無料枠のあとに、OpenAI 互換の無料枠（Groq・Cerebras・OpenRouter の無料モデル・GitHub Models）を
+順に試し、だめなら Claude へ回す。Claude のトークンは最終手段として温存する。
+
+決まり
+- 段は「上限エラー（429）・つながらない・自分では無理（@クロード）なら次へ」だけの単純な仕組み
+- 鍵かモデルが無い段は飛ばす。上限に当たった段は、その日（reset_hour で切り替え）は試さない
+- 使った回数は store に残す（Ray を起動し直しても数え直さない）。daily_limit の手前で止める
+- 機微な内容（お金・仕事・予定・メモ・体調）は渡さない（振り分けは local.py が決める）
+- 段の追加・削除は config.toml の [[free.tiers]] で変える。無料枠は突然終わるため
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Callable
+
+JST_RESET_DEFAULT = 9  # 多くの無料枠は UTC 0時（日本時間9時）に戻る
+
+
+class FreeTierBrain:
+    """OpenAI 互換の chat/completions を、段の順に試す。答えた段の名前は last_by に残す"""
+
+    def __init__(self, cfg: dict, urlopen=urllib.request.urlopen, now=None, env: dict | None = None,
+                 store: Path | None = None):
+        from .local import JST, _Cancelable  # 循環 import を避ける
+
+        self._cancel = _Cancelable()
+        self.cfg = cfg
+        self.c = cfg.get("free", {})
+        self.urlopen = urlopen
+        self.now = now or (lambda: datetime.now(JST))
+        self.env = os.environ if env is None else env
+        self.store = store
+        self.state: dict[str, dict] = {}  # 段の名前 → {"day", "count", "exhausted"}
+        self.last_by: str | None = None
+        self.last_usage: dict | None = None
+        self.tried: list[dict] = []       # 最後に試した段と結果（ログ用）
+        self._load()
+
+    # ------------------------------------------------------------ 段と枠
+
+    def tiers(self) -> list[dict]:
+        return [t for t in self.c.get("tiers", []) if t.get("enabled", True) and t.get("name")]
+
+    def key(self, tier: dict) -> str:
+        return tier.get("api_key") or (self.env.get(tier["key_env"], "") if tier.get("key_env") else "")
+
+    def _day(self, tier: dict):
+        hour = tier.get("reset_hour", JST_RESET_DEFAULT)
+        return (self.now() - timedelta(hours=hour)).date().isoformat()
+
+    def _st(self, tier: dict) -> dict:
+        st = self.state.setdefault(tier["name"], {})
+        day = self._day(tier)
+        if st.get("day") != day:
+            st.clear()
+            st.update(day=day, count=0, exhausted=False)
+        return st
+
+    def ready(self, tier: dict) -> bool:
+        if not (self.c.get("enabled", True) and self.key(tier) and tier.get("model") and tier.get("url")):
+            return False
+        st = self._st(tier)
+        limit = tier.get("daily_limit", 0)
+        return not st["exhausted"] and not (limit and st["count"] >= limit)
+
+    def available(self) -> list[dict]:
+        self._load()  # 別に動いている Ray（iPhone 用）が使った分も数える
+        return [t for t in self.tiers() if self.ready(t)]
+
+    def _load(self) -> None:
+        if not (self.store and self.store.exists()):
+            return
+        try:
+            data = json.loads(self.store.read_text())
+        except (OSError, ValueError):
+            return
+        if isinstance(data, dict):
+            for name, st in data.items():
+                if isinstance(st, dict) and "day" in st:
+                    self.state[name] = {"day": st["day"], "count": int(st.get("count", 0)),
+                                        "exhausted": bool(st.get("exhausted"))}
+
+    def _save(self) -> None:
+        if not self.store:
+            return
+        try:
+            self.store.write_text(json.dumps(self.state, ensure_ascii=False))
+        except OSError:
+            pass
+
+    def usage(self) -> list[dict]:
+        """画面やチェック用：段ごとの今日の回数"""
+        out = []
+        for t in self.tiers():
+            st = self._st(t)
+            out.append({"name": t["name"], "count": st["count"], "limit": t.get("daily_limit", 0),
+                        "exhausted": st["exhausted"], "ready": self.ready(t)})
+        return out
+
+    # ------------------------------------------------------------ 聞く
+
+    def ask(self, history: list[tuple[str, str]], text: str, on_text: Callable[[str], None],
+            max_tiers: int | None = None, data: str = "", cut=None) -> str | None:
+        """答えた文をつないで返す。どの段も答えなければ None（まだ何も話していない）"""
+        from .local import GEMINI_PROMPT, SPEAK_RULES, _now_text
+
+        self.last_by, self.last_usage, self.tried = None, None, []
+        system = GEMINI_PROMPT.format(now=_now_text(self.now()), rules=SPEAK_RULES, data=(
+            f"\n持ち主の記録（これを元に答える。数は書いてあるものをそのまま使い、自分で計算しない。無いことは無いと言う）：\n{data}"
+            if data else ""))
+        messages = [{"role": "system", "content": system}]
+        for q, a in history[-self.c.get("history", 6):]:
+            messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+        messages.append({"role": "user", "content": text})
+        for tier in self.available()[: max_tiers if max_tiers is not None else None]:
+            if cut is not None and cut.is_set():
+                break
+            answer = self._run(tier, messages, on_text)
+            self.tried.append({"name": tier["name"], "result": "ok" if answer else self._last_result})
+            if answer:
+                self.last_by = tier["name"]
+                return answer
+            if self._spoke:
+                return None  # 途中まで話したら、次の段で言い直さない
+        return None
+
+    def _run(self, tier: dict, messages: list[dict], on_text: Callable[[str], None]) -> str | None:
+        from .local import _read_stream, _Sentences
+
+        self._last_result, self._spoke = "error", False
+        st = self._st(tier)
+        st["count"] += 1
+        self._save()
+        body = {"model": tier["model"], "messages": messages, "stream": True,
+                "temperature": tier.get("temperature", 0.3), "max_tokens": tier.get("max_tokens", 1024)}
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.key(tier)}"}
+        headers.update(tier.get("headers", {}))
+        req = urllib.request.Request(tier["url"], json.dumps(body).encode(), headers=headers)
+        try:
+            resp = self.urlopen(req, timeout=tier.get("timeout", self.c.get("timeout", 10)))
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                print(f"{tier['name']} の無料枠の上限に当たりました（今日はこの段を飛ばします）")
+                st["exhausted"] = True
+                self._save()
+                self._last_result = "limit"
+            else:
+                print(f"{tier['name']} がエラーを返しました（{e.code}）")
+                self._last_result = f"http_{e.code}"
+            return None
+        except (OSError, ValueError) as e:
+            print(f"{tier['name']} につながりません：{e}")
+            return None
+        self._cancel._hold(resp)
+        usage = None
+
+        def piece_of(line: str) -> str | None:
+            nonlocal usage
+            if not line.startswith("data:"):
+                return ""
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                return None
+            ev = json.loads(payload)
+            if ev.get("usage"):
+                usage = ev["usage"]
+            choice = (ev.get("choices") or [{}])[0]
+            return (choice.get("delta") or {}).get("content") or ""
+
+        out = _Sentences(on_text)
+        try:
+            answer = _read_stream(resp, out, piece_of, f"{tier['name']} ")
+        finally:
+            self._cancel._hold(None)
+        self._spoke = bool(out.spoken)
+        if usage:
+            self.last_usage = {"input": usage.get("prompt_tokens", 0), "output": usage.get("completion_tokens", 0),
+                               "tier": tier["name"]}
+        self._last_result = "ok" if answer else "handoff"
+        return answer
+
+    def cancel(self) -> None:
+        self._cancel.cancel()

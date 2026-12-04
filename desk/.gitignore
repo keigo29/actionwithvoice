@@ -8,3 +8,4 @@ ray/ui/fonts/*.otf
 ray/ui/fonts/*.ttf
 ray/ui/fonts/*.woff*
 routine-state.json
+free-count.json

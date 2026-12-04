@@ -48,9 +48,9 @@ DEFAULTS: dict = {
     # user_config：~/.codex/config.toml を読むか（false なら読まない。別の用途の既定モデルを持ち込まない）
     "codex": {"enabled": False, "bin": "codex", "model": "", "effort": "", "sandbox": "workspace-write",
               "user_config": False, "timeout": 180, "history": 4, "on_claude_limit": True, "limit_rest_min": 30},
-    # 一次受けのローカル LLM（Ollama）。答えられないもの・止まっているときは Claude に回す
+    # 一次受けのローカル LLM（Ollama）。2026-12-04 から使わない方針（ローカルはプログラムだけ）。true で前の動きに戻せる
     "local": {
-        "enabled": True,
+        "enabled": False,
         "url": "http://localhost:11434",
         "model": "qwen2.5:7b",
         # 載せておく時間。-1 は Ray が動いている間ずっと（止めるときに外す）。"1h" などにすると、
@@ -75,6 +75,27 @@ DEFAULTS: dict = {
         "timeout": 15,
         "temperature": 0.3,
         "history": 6,
+    },
+    # 無料枠の多段（freetier.py）：Gemini のあとに、OpenAI 互換の無料枠を順に試し、だめなら Claude
+    # 鍵は環境変数（key_env）か api_key。鍵かモデルが無い段は飛ばす。daily_limit は無料枠より少し手前（0 は「不明」＝上限のエラーで止める）
+    # reset_hour：枠が日本時間の何時に戻るか。voice_max_tiers：声の即答で試す段の数（Gemini を含む。全部落ちると待ちが積み上がるため）
+    # health_outside：体調・健康の記録を Gemini と無料枠に渡すか（2026-12-04 決定で渡さない。Claude が答える）
+    "free": {
+        "enabled": True,
+        "voice_max_tiers": 3,
+        "health_outside": False,
+        "timeout": 10,
+        "history": 6,
+        "tiers": [
+            {"name": "groq", "url": "https://api.groq.com/openai/v1/chat/completions",
+             "model": "llama-3.3-70b-versatile", "key_env": "GROQ_API_KEY", "daily_limit": 900, "reset_hour": 9},
+            {"name": "cerebras", "url": "https://api.cerebras.ai/v1/chat/completions",
+             "model": "gpt-oss-120b", "key_env": "CEREBRAS_API_KEY", "daily_limit": 0, "reset_hour": 9},
+            {"name": "openrouter", "url": "https://openrouter.ai/api/v1/chat/completions",
+             "model": "", "key_env": "OPENROUTER_API_KEY", "daily_limit": 45, "reset_hour": 9},
+            {"name": "github", "url": "https://models.github.ai/inference/chat/completions",
+             "model": "openai/gpt-4.1-mini", "key_env": "GITHUB_MODELS_TOKEN", "daily_limit": 140, "reset_hour": 9},
+        ],
     },
     # 検索の受け皿（search.py）：検索 API（Tavily）で取り → Gemini 無料枠で要約 → だめなら Claude
     # 鍵は環境変数 TAVILY_API_KEY か、config.toml の api_key（config.toml は Git に入らない）

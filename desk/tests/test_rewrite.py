@@ -75,6 +75,8 @@ class Base(unittest.TestCase):
         self.cfg = config.load("/nonexistent.toml")
         self.cfg["cmd_dir"] = str(root)
         self.cfg["gemini"]["enabled"] = False
+        self.cfg["local"]["enabled"] = True  # 7B での変換を確かめる（2026-12-04 から既定では切ってある）
+        self.cfg["free"]["enabled"] = False
 
     def tearDown(self):
         self.tmp.cleanup()
