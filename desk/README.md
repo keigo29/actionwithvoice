@@ -28,8 +28,9 @@ Cmd の `Notes/音声連携.md` の「多段ルーティング（2026-12-04 決�
 | 「詳しく」 | Gemini → Claude | なし |
 | 調べもの・ニュース・値段・店・「近くの〜」 | 検索 API（Tavily）→ 要約は Gemini → Claude | 調べたページの一覧 |
 | 比べる・まとめて調べる（深い検索） | Gemini（グーグル検索つき）→ Claude | 調べたページの一覧 |
-| 体調・体重・気分・習慣・筋トレ | Claude だけ（機微な内容なので無料枠には渡さない） | Claude が選ぶ |
-| お金・仕事・予定・メモ・ファイルの作業・天気・朝のまとめ | Claude だけ | Claude が選ぶ |
+| 体調・体重・気分・習慣・筋トレ | Codex（Ray が記録を読んで渡す）→ Claude。無料枠には渡さない | Codex・Claude が選ぶ |
+| お金・仕事・予定・メモ・ファイルの作業・天気・朝のまとめ | Codex（Cmd で作業）→ Claude | Codex・Claude が選ぶ |
+| 添付画像・Claude との話の続き・「先ほどの話」 | Claude | Claude が選ぶ |
 
 - 無料枠の多段は `ray/freetier.py`。下の「無料枠の多段」を見てください
 - ローカル（Ollama）は既定で切ってあります。`[local] enabled = true` にすると前の動き（ローカル → Gemini → Claude、体調の記録もローカル）に戻ります
@@ -360,21 +361,37 @@ SF らしさは、次の要素を組み合わせて出しています（映画�
 
 呼ばれたら円が緑になり、黙るまで（1.2秒）聞き取ります。誤反応が多ければ `threshold` を上げてください。ウェイクワードを使っている間はマイクが開きっぱなしになりますが、音は Mac の外には出ません。
 
-## Codex（コードの係・任意）
+## Codex（Claude より先に受ける・任意）
 
-Codex CLI を、Claude と併用する「第二の脳」として使います（決めたことは Cmd の `Notes/音声連携.md`）。
+Codex CLI（ChatGPT の無料プランの枠）を、Claude より先に使います。Claude は最終手段です（決めたことは Cmd の `Notes/音声連携.md`「多段ルーティング（2026-12-04 決定）」）。
 
 1. `brew install --cask codex` して `codex login`（ChatGPT のアカウント）
-2. `config.toml` に `[codex]` `enabled = true`
+2. ChatGPT の設定 → データコントロールで「すべての人のためにモデルを改善する」を**オフ**にする（お金・予定の話も Codex に渡すため）
+3. `config.toml` に `[codex]` `enabled = true`
+4. `python -m ray --check` で、Codex と Cmd の `AGENTS.md` があるかを確かめる
 
-- コードの生成・修正・レビューの話（コード・関数・バグ・テスト・レビューなど）は、Claude より先に Codex へ回します。Codex が答えられなければ Claude へ
-- Claude が5時間の上限を返したら、その話を Codex が受けます。そのあと30分（`limit_rest_min`）は Claude を起こさずに Codex へ
-- お金・仕事・予定・メモの話は、Codex には渡しません。コードの話でも、上限のときでも同じです。上限のときは「上限が戻ってから聞いてください」と言います
-- Codex に渡すやり取りは、Claude が答えたもの（持ち主のデータを含みうる）を除いた分だけです
-- 呼び方は `codex exec`（非対話）で、最終回答を標準出力から取ります。作業するのは Ray のリポジトリだけ（`-C`）。Cmd は渡しません。自己改善を切ってあるとき（iPhone 用の `--server`）は、Codex を動かしません
+どの話を Codex が受けるか
+- **コードの話**（コード・関数・バグ・レビューなど）：Ray のリポジトリで作業します（今までどおり）
+- **Cmd の作業と、持ち主のデータの話**（お金・仕事・予定・メモ・体調、「これを追加して」、ノートを直す・まとめる）：**Cmd のクローンで作業します**（`[codex] cmd = true`。2026-12-04 から）。体調の話は、Ray が記録を読んで渡します
+- 軽い質問（あいさつ・一般知識）は、これまでどおり Gemini と無料枠が受けます（Codex は起動に数秒かかるため）
+- Codex が答えられない・失敗した・上限のときは Claude へ。添付画像・Claude との話の続き・「先ほどの話」は Claude のままです
+- Codex が上限を返したら、60分（`rest_min`）は Codex を起こさずに Claude へ回します。Claude が上限のときは、Codex が全部の話を受けます（`private = true`）
+
+Cmd で作業するときの決まり
+- Codex は Cmd の `AGENTS.md`（→ `CLAUDE.md`・`README.md`）を読んで、Cmd の書き方を守ります
+- Codex には git を使わせません。Codex が書き換えたファイルは、Ray が**形を確かめてから**、そのファイルだけをコミットします（push は会話のログとまとめて）
+  - 確かめること：やることの形（`- [ ] 内容`）と、日付の形（`📅 YYYY-MM-DD` など）
+  - 崩れていたら、Codex が書いた分を全部元に戻して、Claude に回します
+  - 会話の前から書きかけだったファイルには触りません
+- 書く前に Cmd を最新にします（`git pull`）
+
+ほかの決まり
+- 呼び方は `codex exec`（非対話）で、最終回答を標準出力から取ります。自己改善を切ってあるとき（iPhone 用の `--server`）は、コードの話の Codex は動かしません（Cmd の作業は動きます）
+- Ray のリポジトリで作業する Codex と、Gemini・無料枠には、Claude と Cmd の Codex が答えたやり取り（持ち主のデータを含みうる）を渡しません
+- 残りの枠は、画面の隅の表示に出ます。Codex の中で `/status` でも見られます
 - 返事は3文まで・記号なし・日本語だけ、と指示しています
 - `~/.codex/config.toml` は読みません（`user_config = false`）。ほかの用途の既定モデル（Ollama など）を持ち込まないためです
-- 会話の記録には `brain: codex` と、回した理由（`usage.why`：`code` か `claude_limit`）が残ります
+- 会話の記録には `brain: codex`（Ray のリポジトリ）か `brain: codex_cmd`（Cmd）と、回した理由（`usage.why`：`code`・`cmd`・`continue`・`claude_limit`）、Cmd に書いたファイル（`usage.wrote`）、形が崩れて戻したときの理由（`usage.rejected`）が残ります
 
 ## n8n から話させる（任意）
 

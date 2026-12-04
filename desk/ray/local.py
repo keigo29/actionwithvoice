@@ -857,9 +857,12 @@ class HybridBrain:
         self.claude = claude
         # コードの係と、Claude が上限のときの受け皿（codex.py）
         self.use_codex = cfg.get("codex", {}).get("enabled", False) and self_dir(cfg) is not None
+        # Cmd の作業・持ち主のデータの話も、Claude より先に Codex が Cmd で受ける（2026-12-04 決定。Claude は最終手段）
+        self.use_codex_cmd = cfg.get("codex", {}).get("enabled", False) and cfg.get("codex", {}).get("cmd", True)
         self.codex = codex or CodexBrain(cfg)
         self.clock = clock
         self.claude_limited_at: float | None = None  # Claude が上限を返した時刻。しばらくは Claude を起こさない
+        self.codex_limited_at: float | None = None   # Codex が上限を返した時刻。しばらくは Codex を起こさない
         self.use_local = cfg["local"]["enabled"]
         self.local = local or LocalBrain(cfg)
         self.gemini = gemini or GeminiBrain(cfg)
@@ -928,8 +931,9 @@ class HybridBrain:
             self.conv = uuid.uuid4().hex
             self.claude_session, self.history, self.unseen = None, [], []
         everything = [(q, a) for q, a, _ in self.history]
-        # 外（Gemini）に渡すのは、Claude が答えたもの（お金・予定などを含みうる）を除いたやり取りだけ
-        outside_ok = [(q, a) for q, a, by in self.history if by != "claude"]
+        # 外（Gemini・無料枠）に渡すのは、Claude と Cmd の Codex が答えたもの（お金・予定などを含みうる）を除いたやり取りだけ
+        outside_ok = [(q, a) for q, a, by in self.history if by not in ("claude", "codex_cmd")]
+        tried_cmd = False  # Codex（Cmd）をもう試したか
 
         # 「先ほどの話」：保存してある会話を読み直して、Claude にだけ渡す
         past = recall.recent(self.cfg) if not confirmed and recall.wants(text) else []
@@ -943,6 +947,16 @@ class HybridBrain:
                 return res
             if self.cut.is_set():
                 return Result(answer="", session_id=self.conv, is_error=True, by="codex")
+        # Cmd の Codex の問いかけへの返事（「はい」「それで」）は、続きとして Codex（Cmd）へ
+        if (self._codex_cmd_ready() and not confirmed and not reply
+                and continues_claude(self.history, text, by="codex_cmd")):
+            tried_cmd = True
+            res = self._ask_codex(text, on_text, everything, why="continue", where="cmd")
+            if res:
+                return res
+            if self.cut.is_set():
+                return Result(answer="", session_id=self.conv, is_error=True, by="codex")
+            reply = True  # 続きの話なので、軽い質問の段には回さず Claude へ
         if reply:
             pass  # Claude との話の続き（問いかけへの返事）：下で Claude へ
         elif not confirmed and is_weather(text):
@@ -1009,9 +1023,21 @@ class HybridBrain:
             if self.cut.is_set():
                 return Result(answer="", session_id=self.conv, is_error=True, by="local")
 
-        # Claude が上限のあいだは、持ち主のデータに関わらない話だけ Codex へ（起こしても上限の返事が来るだけ）
-        if self._claude_resting() and self._may_fall_back(text, confirmed, reply):
-            res = self._ask_codex(text, on_text, outside_ok, why="claude_limit")
+        # Claude の前に Codex（Cmd で作業）。作業も、お金・予定・メモ・体調の話も、まず Codex（2026-12-04 決定）
+        # Claude との話の続き・「先ほどの話」・添付画像・確認への返事は Claude のまま
+        if not tried_cmd and not confirmed and not reply and self._codex_cmd_ready():
+            tried_cmd = True
+            kinds = health_kinds(text)
+            data = health_text(self.cfg, kinds, asked_days(text)) if kinds else ""
+            res = self._ask_codex(text, on_text, everything, why="cmd", where="cmd", data=data)
+            if res:
+                return res
+            if self.cut.is_set():
+                return Result(answer="", session_id=self.conv, is_error=True, by="codex")
+        # Claude が上限のあいだは、Codex が受ける（起こしても上限の返事が来るだけ）
+        if not tried_cmd and self._claude_resting() and self._may_fall_back(text, confirmed, reply):
+            tried_cmd = True
+            res = self._ask_codex(text, on_text, everything, why="claude_limit", where=self._fallback_where())
             if res:
                 return res
         prompt = text
@@ -1050,8 +1076,8 @@ class HybridBrain:
             # 5時間の上限：コードや一般の話なら Codex が受ける。持ち主のデータの話は、待ってもらう
             self.claude_limited_at = self.clock()
             print(f"Claude が上限を返しました：{res.answer[:80]}")
-            if self._may_fall_back(text, confirmed, reply):
-                alt = self._ask_codex(text, on_text, outside_ok, why="claude_limit")
+            if not tried_cmd and self._may_fall_back(text, confirmed, reply):
+                alt = self._ask_codex(text, on_text, everything, why="claude_limit", where=self._fallback_where())
                 if alt:
                     return alt
             on_text(CLAUDE_LIMIT)
@@ -1079,29 +1105,55 @@ class HybridBrain:
         rest = self.cfg.get("codex", {}).get("limit_rest_min", 30) * 60
         return self.clock() - self.claude_limited_at < rest
 
-    def _may_fall_back(self, text: str, confirmed: bool, reply: bool) -> bool:
-        """Claude の代わりに Codex に渡してよいか。持ち主のデータの話・確認への返事・Claude の話の続きは渡さない"""
-        c = self.cfg.get("codex", {})
-        return (self.use_codex and c.get("on_claude_limit", True) and not confirmed and not reply
-                and not PRIVATE_RE.search(text) and not owns(text, self.cfg["cmd_dir"]))
+    def _codex_resting(self) -> bool:
+        if self.codex_limited_at is None:
+            return False
+        rest = self.cfg.get("codex", {}).get("rest_min", 60) * 60
+        return self.clock() - self.codex_limited_at < rest
 
-    def _ask_codex(self, text: str, on_text: Callable[[str], None], outside_ok: list[tuple[str, str]],
-                   why: str) -> Result | None:
-        """Codex に聞く。答えられなければ None（呼んだ側が Claude へ回す）"""
-        if self.cut.is_set():
+    def _codex_cmd_ready(self) -> bool:
+        return self.use_codex_cmd and not self._codex_resting()
+
+    def _fallback_where(self) -> str:
+        return "cmd" if self.use_codex_cmd else "self"
+
+    def _may_fall_back(self, text: str, confirmed: bool, reply: bool) -> bool:
+        """Claude の代わりに Codex に渡してよいか。確認への返事は渡さない
+        持ち主のデータの話は、Cmd で作業する Codex が使えるとき（[codex] cmd・private）だけ渡す"""
+        c = self.cfg.get("codex", {})
+        if not ((self.use_codex or self.use_codex_cmd) and c.get("on_claude_limit", True) and not confirmed):
+            return False
+        if self._codex_resting():
+            return False
+        if self.use_codex_cmd and c.get("private", True):
+            return True
+        return (self.use_codex and not reply and not PRIVATE_RE.search(text)
+                and not owns(text, self.cfg["cmd_dir"]))
+
+    def _ask_codex(self, text: str, on_text: Callable[[str], None], history: list[tuple[str, str]],
+                   why: str, where: str = "self", data: str = "") -> Result | None:
+        """Codex に聞く。答えられなければ None（呼んだ側が Claude へ回す）
+        Ray のフォルダ（self）で動くときは、Claude と Cmd の Codex が答えたもの（お金・予定などを含みうる）を渡さない"""
+        if self.cut.is_set() or self._codex_resting():
             return None
+        if where == "self":
+            history = [(q, a) for q, a, by in self.history if by not in ("claude", "codex_cmd")]
         on_text(CONNECTING_CODEX)
-        # 渡すのは、Claude が答えたもの（お金・予定などを含みうる）を除いたやり取りだけ
         n = self.cfg.get("codex", {}).get("history", 4)
-        res = self.codex.ask(text, on_text, history=outside_ok[-n:] if n else [])
+        res = self.codex.ask(text, on_text, history=history[-n:] if n else [], where=where, data=data)
+        if getattr(self.codex, "limited", False):
+            self.codex_limited_at = self.clock()
+            print("Codex が上限を返しました（しばらく Codex は起こさず、Claude に回します）")
         if res.is_error or not res.answer:
             return None
-        print("（Codex で答えました）")
+        self.codex_limited_at = None
+        by = "codex_cmd" if where == "cmd" else "codex"
+        print(f"（Codex{'（Cmd）' if where == 'cmd' else ''}で答えました）")
         if isinstance(res.usage, dict):
-            res.usage["why"] = why
-        self.history.append((text, res.answer, "codex"))
+            res.usage.update(why=why, where=where)
+        self.history.append((text, res.answer, by))
         self.unseen.append((text, res.answer))
-        res.session_id, res.by = self.conv, "codex"
+        res.session_id, res.by = self.conv, by
         return res
 
     def cancel(self) -> None:

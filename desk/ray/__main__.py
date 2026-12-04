@@ -58,6 +58,10 @@ def check(cfg: dict) -> bool:
     line(bool(shutil.which(cfg["claude"]["bin"])), "Claude Code（claude）", "npm i -g @anthropic-ai/claude-code して claude でログイン")
     if cfg["codex"]["enabled"]:
         line(bool(shutil.which(cfg["codex"]["bin"])), "Codex（codex）", "brew install --cask codex して codex login")
+        if cfg["codex"].get("cmd", True):
+            line((Path(cfg["cmd_dir"]) / "AGENTS.md").exists(), "Cmd の AGENTS.md（Codex が Cmd の決まりを読む）",
+                 "Cmd を git pull する")
+            print("ℹ️  Codex が Cmd で作業します。ChatGPT の設定の「すべての人のためにモデルを改善する」をオフにしてください")
     if os.environ.get("ANTHROPIC_API_KEY"):
         print("⚠️  ANTHROPIC_API_KEY が設定されています。Rayは子プロセスに渡さないので Pro の枠で動きます")
     if cfg["local"]["enabled"]:

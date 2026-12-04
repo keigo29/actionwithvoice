@@ -168,11 +168,14 @@ enabled = false
 token = ""
 # listen = "100.x.y.z"   # サーバーの n8n から Tailscale を通して受けるとき、Mac の Tailscale の IP（n8n-server/README.md）
 
-# コードの係（Codex CLI。brew install --cask codex して codex login）
-# コードの生成・修正・レビューは Claude より先に Codex へ。Claude が5時間の上限のときの受け皿にも
-# お金・仕事・予定・メモの話は Codex に渡さない（これまでどおり Claude だけ）
+# Codex CLI（brew install --cask codex して codex login）。Claude より先に受ける（Claude は最終手段）
+# コードの話は Ray のリポジトリで、Cmd の作業・お金・予定・メモ・体調の話は Cmd のクローンで作業する
+# 先に ChatGPT の設定で「すべての人のためにモデルを改善する」をオフにする
 [codex]
 enabled = false
+cmd = true                   # false で前の動き（コードの話と Claude の上限のときだけ Codex）
+private = true               # Claude が上限のとき、持ち主のデータの話も Codex が受ける
+rest_min = 60                # Codex が上限を返したら、この分は Codex を起こさない
 
 # Ray から n8n を呼ぶ（SwitchBot・Muse）。手順は README の「声で機器を動かす・Muse に聞く」
 [n8n]

@@ -1,11 +1,14 @@
-"""第二の脳：Codex CLI を非対話（codex exec）で動かす。コードの作業と、Claude が上限のときの受け皿
+"""第二の脳：Codex CLI を非対話（codex exec）で動かす。Claude より先に受ける（Claude は最終手段）
 
-決まり（Cmd の Notes/音声連携.md「Codex を構成に含める」）
-- Claude の置き換えではなく併用。コードの生成・修正・レビューと、一般的な開発の相談だけを渡す
-- お金の詳細・仕事の機密・予定やメモは、これまでどおり Claude だけ（振り分けは local.py が決める）
+決まり（Cmd の Notes/音声連携.md「多段ルーティング（2026-12-04 決定）」）
+- 作業も機微な内容（お金・予定・メモ・体調）も「Codex → Claude」。Codex は無料枠だけ
+- 2つの作業場所（where）：
+  - self：Ray のリポジトリ（コードの話）。自己改善が切ってあるとき（iPhone 用の --server）は動かさない
+  - cmd：Cmd のクローン（Cmd の作業・持ち主のデータの話）。決まりは Cmd の AGENTS.md（→ CLAUDE.md）で読む
+- Cmd では git を使わせない。書き換えたファイルは Ray が形を確かめてから、そのファイルだけをコミットする
+  （形が崩れていたら元に戻して、Claude に回す）
 - 最終回答は標準出力から取る（途中経過は標準エラーに出る）
-- 作業するのは Ray のリポジトリだけ（-C）。Cmd は渡さない
-- 自己改善が切ってあるとき（iPhone 用の --server）は動かさない。作業フォルダが Cmd になっていた
+- 上限の返事が来たら、しばらく Codex を起こさない（local.py が見る）
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import re
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Callable
 
 from .brain import SCREEN_LITE, Result, clean_env, self_dir
@@ -33,7 +37,23 @@ CODEX_PROMPT = """\
 - 直した内容が反映されるのは Ray を起動し直したとき。そのことを最後に一言伝える
 """
 
-# Claude の5時間の上限（と週の上限）に当たったときの返事。英語のまま返ってくる
+CODEX_CMD_PROMPT = """\
+あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま読み上げられます。
+話し方の決まり（いちばん大事。ほかの指示より優先する）
+- 言葉づかいは「です・ます」の丁寧語。タメ口や「〜わ」「〜のよ」「〜だね」のようなくだけた語尾は使わない
+- 話すのは3文まで。1文は40字くらいまで。数字は1文に2つまで
+- 記号は「、」「。」「？」だけ。かっこ、コロン、矢印、スラッシュ、バッククォート、箇条書き、Markdown、URL は書かない
+- 日本語だけで話す。アルファベットは書かない。名前はカタカナで言う
+- できなかったことを、できたように言わない。分からないことは分からないと言う
+作業の決まり
+- 今のフォルダは持ち主の Cmd リポジトリ。最初に AGENTS.md を読み、そこに書いてあるとおり CLAUDE.md と README.md の決まりを守る
+- 日付は YYYY-MM-DD。やることは「- [ ] 内容」、期限は「📅 YYYY-MM-DD」。この形を崩すと表示されなくなる
+- git のコマンドは使わない。コミットと push はレイがする。ファイルを消さない
+- 頼まれていないファイルは書き換えない。読むだけで答えられる質問なら、何も書き換えない
+- 書き換えたら、何をどこに書いたかを一言で伝える
+"""
+
+# 上限（5時間・週）に当たったときの返事。英語のまま返ってくる。Claude と Codex の両方で使う
 LIMIT_RE = re.compile(r"limit reached|hit your limit|usage limit|rate.?limit|out of (?:extra )?usage|上限に達", re.I)
 
 
@@ -42,9 +62,19 @@ def is_limit(res: Result) -> bool:
     return bool(res.is_error and LIMIT_RE.search(text))
 
 
-def build_command(cfg: dict) -> list[str]:
+def work_dir(cfg: dict, where: str = "self") -> Path | None:
+    """Codex が作業してよいフォルダ。cmd は Cmd のクローン（[codex] cmd = true のときだけ）"""
+    if where == "cmd":
+        if not cfg.get("codex", {}).get("cmd", True):
+            return None
+        d = Path(cfg["cmd_dir"]).expanduser()
+        return d if d.is_dir() else None
+    return self_dir(cfg)
+
+
+def build_command(cfg: dict, where: str = "self") -> list[str]:
     c = cfg["codex"]
-    me = self_dir(cfg)
+    me = work_dir(cfg, where)
     cmd = [c["bin"], "exec", "--skip-git-repo-check", "--color", "never", "--ephemeral",
            "-s", c.get("sandbox", "workspace-write")]
     if not c.get("user_config", False):
@@ -59,23 +89,108 @@ def build_command(cfg: dict) -> list[str]:
     return cmd + ["-"]  # 指示は標準入力から
 
 
+# ---------------------------------------------------------------- Cmd に書いたものの確かめ
+
+_TASK_RE = re.compile(r"^\s*- \[")
+_TASK_OK = re.compile(r"^\s*- \[[ xX]\] \S")
+_DATE_MARK_RE = re.compile(r"[📅🛫⏳✅]\ufe0f?")
+_DATE_OK = re.compile(r"[📅🛫⏳✅]\ufe0f? \d{4}-\d{2}-\d{2}(?!\d)")
+
+
+def bad_lines(lines: list[str]) -> list[str]:
+    """MD Workstation が読めなくなる形の行（やることの形・日付の形）"""
+    bad = []
+    for ln in lines:
+        if _TASK_RE.match(ln) and not _TASK_OK.match(ln):
+            bad.append(ln)
+        elif len(_DATE_MARK_RE.findall(ln)) != len(_DATE_OK.findall(ln)):
+            bad.append(ln)
+    return bad
+
+
+def _git(root: Path, *args: str, run=subprocess.run) -> subprocess.CompletedProcess | None:
+    try:
+        # 日本語のファイル名を「\343\203…」に変えずにそのまま出させる
+        return run(["git", "-c", "core.quotePath=false", *args], cwd=str(root), capture_output=True, text=True,
+                   timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def changed(root: Path, run=subprocess.run) -> set[str]:
+    """コミットされていない変更のあるファイル（Cmd の中の相対パス）"""
+    r = _git(root, "status", "--porcelain=v1", "-z", "-uall", run=run)
+    if not r or r.returncode != 0:
+        return set()
+    out, parts, i = set(), r.stdout.split("\0"), 0
+    while i < len(parts):
+        entry = parts[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        out.add(entry[3:])
+        if entry[0] in "RC":
+            i += 1  # 名前の変更は、元の名前が続く
+    return out
+
+
+def added_lines(root: Path, rel: str, run=subprocess.run) -> list[str]:
+    """そのファイルで足された行（新しいファイルなら全部）"""
+    r = _git(root, "diff", "--no-color", "-U0", "--", rel, run=run)
+    if r and r.returncode == 0 and r.stdout:
+        return [ln[1:] for ln in r.stdout.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
+    try:
+        return (root / rel).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+
+
+def undo(root: Path, rel: str, run=subprocess.run) -> None:
+    """Codex の書き換えを元に戻す（新しいファイルは消す）"""
+    r = _git(root, "ls-files", "--error-unmatch", "--", rel, run=run)
+    if r and r.returncode == 0:
+        _git(root, "checkout", "--", rel, run=run)
+    else:
+        try:
+            (root / rel).unlink()
+        except OSError:
+            pass
+
+
 class CodexBrain:
-    def __init__(self, cfg: dict, popen=subprocess.Popen):
+    def __init__(self, cfg: dict, popen=subprocess.Popen, run=subprocess.run, save=None, pull=None):
         self.cfg = cfg
         self.popen = popen
+        self.run = run          # git（書いたファイルを見つける・元に戻す）
+        self.save = save        # 書いたファイルをコミットする（actions.save）。テストで差し替える
+        self.pull = pull        # 書く前に Cmd を最新にする（actions.pull_first）
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
+        self.limited = False    # 最後の失敗が上限だったか（local.py が見て、しばらく起こさない）
+        self.wrote: list[str] = []  # 最後に Cmd に書いたファイル（ログ用）
 
-    def ask(self, text: str, on_text: Callable[[str], None], history: list[tuple[str, str]] | None = None) -> Result:
-        me = self_dir(self.cfg)
-        if not me:  # 作業してよいフォルダが無い。Cmd では絶対に動かさない
+    def ask(self, text: str, on_text: Callable[[str], None], history: list[tuple[str, str]] | None = None,
+            where: str = "self", data: str = "") -> Result:
+        self.limited, self.wrote = False, []
+        me = work_dir(self.cfg, where)
+        if not me:  # 作業してよいフォルダが無い
             return Result(answer="", is_error=True, by="codex")
         lines = "\n".join(f"持ち主：{q}\nレイ：{a}" for q, a in (history or []))
         screen = SCREEN_LITE if self.cfg.get("ui", {}).get("enabled", True) else ""
-        prompt = CODEX_PROMPT + screen + (f"\n（ここまでのやり取り）\n{lines}\n" if lines else "") + f"\n（今の頼み）\n{text}\n"
+        head = CODEX_CMD_PROMPT if where == "cmd" else CODEX_PROMPT
+        if data:
+            head += f"\n持ち主の記録（レイが Cmd から読んだもの。これを元に答える。数は書いてあるものをそのまま使う）：\n{data}\n"
+        prompt = head + screen + (f"\n（ここまでのやり取り）\n{lines}\n" if lines else "") + f"\n（今の頼み）\n{text}\n"
+        before: set[str] = set()
+        if where == "cmd":
+            if self.pull is None:
+                from .actions import pull_first
+                self.pull = pull_first
+            self.pull(me)
+            before = changed(me, run=self.run)
         started = time.monotonic()
         try:
-            proc = self.popen(build_command(self.cfg), cwd=str(me),
+            proc = self.popen(build_command(self.cfg, where), cwd=str(me),
                               env=clean_env(), text=True,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:
@@ -97,10 +212,43 @@ class CodexBrain:
             usage["tokens"] = int(m.group(1).replace(",", ""))
         if proc.returncode != 0 or not answer:
             last = next((ln for ln in reversed((err or "").splitlines()) if "ERROR" in ln), "")
-            print(f"Codex が答えませんでした（{proc.returncode}）：{last[:120]}")
+            self.limited = bool(LIMIT_RE.search(f"{err or ''}\n{out or ''}"))
+            print(f"Codex が答えませんでした（{proc.returncode}{'・上限' if self.limited else ''}）：{last[:120]}")
+            if where == "cmd":
+                self._throw_away(me, before)
             return Result(answer="", is_error=True, by="codex", usage=usage)
+        if where == "cmd":
+            ok, why = self._keep(me, before)
+            if not ok:
+                print(f"Codex の書き込みの形が崩れていたので、元に戻して Claude に回します：{why}")
+                usage["rejected"] = why
+                return Result(answer="", is_error=True, by="codex", usage=usage)
+            if self.wrote:
+                usage["wrote"] = list(self.wrote)
         on_text(answer)
         return Result(answer=answer, spoken=[answer], by="codex", usage=usage)
+
+    def _throw_away(self, root: Path, before: set[str]) -> None:
+        for rel in sorted(changed(root, run=self.run) - before):
+            undo(root, rel, run=self.run)
+
+    def _keep(self, root: Path, before: set[str]) -> tuple[bool, str]:
+        """Codex が書いたファイルの形を確かめ、よければそのファイルだけをコミットする。崩れていたら全部元に戻す"""
+        new = sorted(changed(root, run=self.run) - before)
+        for rel in new:
+            if rel.endswith(".md"):
+                bad = bad_lines(added_lines(root, rel, run=self.run))
+                if bad:
+                    for r in new:
+                        undo(root, r, run=self.run)
+                    return False, f"{rel}：{bad[0][:60]}"
+        if self.save is None:
+            from .actions import save
+            self.save = save
+        for rel in new:
+            self.save(self.cfg, root / rel, f"Ray（Codex）：{Path(rel).name}")
+        self.wrote = new
+        return True, ""
 
     def cancel(self) -> None:
         with self.lock:

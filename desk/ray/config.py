@@ -46,8 +46,13 @@ DEFAULTS: dict = {
     # コードの係（Codex CLI・ChatGPT のログインで動く）。コードの生成・修正・レビューを Claude より先に受ける。
     # on_claude_limit：Claude が5時間の上限を返したら、持ち主のデータに関わらない話を受ける（limit_rest_min 分は Claude を起こさない）
     # user_config：~/.codex/config.toml を読むか（false なら読まない。別の用途の既定モデルを持ち込まない）
+    # cmd：Cmd の作業・持ち主のデータの話（お金・予定・メモ・体調）も、Claude より先に Codex が Cmd のクローンで受ける（2026-12-04 決定）
+    #   決まりは Cmd の AGENTS.md（→ CLAUDE.md）で読む。git は使わせず、書いたファイルは Ray が形を確かめてからコミットする
+    #   ChatGPT の設定で「すべての人のためにモデルを改善する」をオフにしてから使う
+    # private：Claude が上限のとき、持ち主のデータの話も Codex が受ける。rest_min：Codex が上限を返したら、この分は起こさない
     "codex": {"enabled": False, "bin": "codex", "model": "", "effort": "", "sandbox": "workspace-write",
-              "user_config": False, "timeout": 180, "history": 4, "on_claude_limit": True, "limit_rest_min": 30},
+              "user_config": False, "timeout": 180, "history": 4, "on_claude_limit": True, "limit_rest_min": 30,
+              "cmd": True, "private": True, "rest_min": 60},
     # 一次受けのローカル LLM（Ollama）。2026-12-04 から使わない方針（ローカルはプログラムだけ）。true で前の動きに戻せる
     "local": {
         "enabled": False,
