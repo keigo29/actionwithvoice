@@ -68,10 +68,17 @@ health_outside = false       # 体調の記録を無料枠に渡さない（2026
 # [[free.tiers]]
 # name = "groq"
 # url = "https://api.groq.com/openai/v1/chat/completions"
-# model = "llama-3.3-70b-versatile"
+# model = "openai/gpt-oss-120b"
 # key_env = "GROQ_API_KEY"
 # daily_limit = 900            # 無料枠より少し手前で止める。0 は「不明」（上限のエラーで止める）
 # reset_hour = 9               # 枠が日本時間の何時に戻るか
+# body = { reasoning_effort = "low" }   # 段ごとに足して送るもの
+#
+# [[free.tiers]]
+# name = "cloudflare"
+# url = "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions"  # {…} は環境変数で埋める
+# model = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+# key_env = "CLOUDFLARE_AI_TOKEN"
 #
 # [[free.tiers]]
 # name = "openrouter"

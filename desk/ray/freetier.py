@@ -1,7 +1,7 @@
 """無料枠の多段（Cmd の Notes/音声連携.md「多段ルーティング（2026-12-04 決定）」）
 
-Gemini 無料枠のあとに、OpenAI 互換の無料枠（Groq・Cerebras・OpenRouter の無料モデル・GitHub Models）を
-順に試し、だめなら Claude へ回す。Claude のトークンは最終手段として温存する。
+Gemini 無料枠のあとに、OpenAI 互換の無料枠（Groq・Mistral・Cloudflare Workers AI・OpenRouter の無料モデル）を
+順に試し、だめなら Claude へ回す。（Cerebras は 2026-07 に無料枠が終わり、GitHub Models は 2026-07-30 に終了したので外した）Claude のトークンは最終手段として温存する。
 
 決まり
 - 段は「上限エラー（429）・つながらない・自分では無理（@クロード）なら次へ」だけの単純な仕組み
@@ -52,6 +52,13 @@ class FreeTierBrain:
     def key(self, tier: dict) -> str:
         return tier.get("api_key") or (self.env.get(tier["key_env"], "") if tier.get("key_env") else "")
 
+    def url(self, tier: dict) -> str:
+        """URL の {名前} は環境変数で埋める（Cloudflare のアカウント ID など）。足りなければ空"""
+        try:
+            return tier.get("url", "").format_map(self.env)
+        except (KeyError, ValueError):
+            return ""
+
     def _day(self, tier: dict):
         hour = tier.get("reset_hour", JST_RESET_DEFAULT)
         return (self.now() - timedelta(hours=hour)).date().isoformat()
@@ -65,7 +72,7 @@ class FreeTierBrain:
         return st
 
     def ready(self, tier: dict) -> bool:
-        if not (self.c.get("enabled", True) and self.key(tier) and tier.get("model") and tier.get("url")):
+        if not (self.c.get("enabled", True) and self.key(tier) and tier.get("model") and self.url(tier)):
             return False
         st = self._st(tier)
         limit = tier.get("daily_limit", 0)
@@ -141,9 +148,10 @@ class FreeTierBrain:
         self._save()
         body = {"model": tier["model"], "messages": messages, "stream": True,
                 "temperature": tier.get("temperature", 0.3), "max_tokens": tier.get("max_tokens", 1024)}
+        body.update(tier.get("body", {}))  # 段ごとの追加（Groq の gpt-oss の考える量など）
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.key(tier)}"}
         headers.update(tier.get("headers", {}))
-        req = urllib.request.Request(tier["url"], json.dumps(body).encode(), headers=headers)
+        req = urllib.request.Request(self.url(tier), json.dumps(body).encode(), headers=headers)
         try:
             resp = self.urlopen(req, timeout=tier.get("timeout", self.c.get("timeout", 10)))
         except urllib.error.HTTPError as e:
