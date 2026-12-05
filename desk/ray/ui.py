@@ -116,10 +116,19 @@ MANIFEST = {"name": "Ray", "short_name": "Ray", "id": "/", "start_url": "/", "sc
             "background_color": "#e8eef0", "theme_color": "#e8eef0", "lang": "ja",
             "icons": [{"src": f"/icon-{n}.png?v=2", "sizes": f"{n}x{n}", "type": "image/png"} for n in (180, 512)]}
 # チャットの Ray も、ホーム画面に別のアプリとして置けるようにする（声の Ray と、アイコンは同じ・名前と開く画面が違う）
+# アイコンは RayChat のもの（/chat/icon-*.png。無ければ Ray のアイコン）。ダークのときは上の帯も暗くする
 CHAT_HEAD = (APP_HEAD.replace("/manifest.webmanifest", "/chat.webmanifest")
-             .replace('content="Ray"', 'content="Ray チャット"').replace("#e8eef0", "#f3f4f5"))
+             .replace('href="/icon-180.png?v=2"', 'href="/chat/icon-180.png?v=3"')
+             .replace('content="Ray"', 'content="Ray チャット"')
+             .replace('<meta name="theme-color" content="#e8eef0">',
+                      '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f4f5">'
+                      '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0b0c">'))
 CHAT_MANIFEST = {**MANIFEST, "name": "Ray チャット", "short_name": "Ray チャット", "id": "/chat", "start_url": "/chat",
-                 "background_color": "#f3f4f5", "theme_color": "#f3f4f5"}
+                 "background_color": "#f3f4f5", "theme_color": "#f3f4f5",
+                 "icons": [{"src": f"/chat/icon-{n}.png?v=3", "sizes": f"{n}x{n}", "type": "image/png", "purpose": "any"}
+                           for n in (180, 192, 512)]}
+CHAT_ICON_RE = re.compile(r"icon-(\d+)\.png")
+CHAT_ID_RE = re.compile(r"[a-f0-9]{16}")
 APP_FILES = ("/manifest.webmanifest", "/chat.webmanifest", "/icon-180.png", "/icon-512.png")
 LOGIN_PAGE = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Ray</title>
@@ -246,7 +255,46 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             n = min(int(self.headers.get("Content-Length") or 0), limit)
             return self.rfile.read(n) if n > 0 else b""
 
+        def _chats(self, to: dict, path: str, body: bytes | None) -> None:
+            """RayChat のチャット：GET /api/chats（一覧）・/api/chats/<id>（中身）、
+            POST /api/chats（新しく作る）・/api/chats/<id>/rename {"title"}・/api/chats/<id>/delete"""
+            chats = to.get("chats")
+            if chats is None:
+                self._json(404, {"error": "チャットは使えません"})
+                return
+            parts = path.split("/")[3:]  # /api/chats/<id>/<動き>
+            cid = parts[0] if parts else ""
+            if cid and not CHAT_ID_RE.fullmatch(cid):
+                self._json(404, {"error": "そのチャットはありません"})
+                return
+            if body is None:  # GET
+                if not cid:
+                    self._json(200, {"chats": chats.list()})
+                    return
+                got = chats.get(cid)
+                self._json(200, got) if got else self._json(404, {"error": "そのチャットはありません"})
+                return
+            try:
+                d = json.loads(body.decode("utf-8") or "{}")
+            except (UnicodeDecodeError, ValueError):
+                d = {}
+            d = d if isinstance(d, dict) else {}
+            act = parts[1] if len(parts) > 1 else ""
+            if not cid:
+                self._json(200, chats.create(str(d.get("title") or "")))
+            elif act == "rename":
+                ok = chats.rename(cid, str(d.get("title") or ""))
+                self._json(200 if ok else 400, {"ok": ok})
+            elif act == "delete":
+                ok = chats.delete(cid)
+                self._json(200 if ok else 404, {"ok": ok})
+            else:
+                self._json(404, {"error": "使えません"})
+
         def _command(self, path: str, to: dict, body: bytes) -> None:
+            if path == "/api/chats" or path.startswith("/api/chats/"):
+                self._chats(to, path, body)
+                return
             if path == "/api/gesture":  # 手で操作するモードの入り切り（画面の G キー・手が見えなくなったとき）
                 try:
                     d = json.loads(body.decode("utf-8") or "{}")
@@ -320,15 +368,18 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 chat = d.get("chat") is True    # チャットの画面（RayChat）から：チャット用の書き方・振り分け
                 quiet = d.get("quiet") is True  # 声にせず、文字だけで答える
                 pick = str(d.get("pick") or "")
+                thread = str(d.get("thread") or "")  # RayChat のチャットの番号（空なら声の Ray と同じ会話）
             except (UnicodeDecodeError, ValueError, AttributeError):
-                text, chat, quiet, pick = "", False, False, ""
+                text, chat, quiet, pick, thread = "", False, False, "", ""
             if not text:
                 self._json(400, {"error": "text が空です"})
                 return
-            if not re.fullmatch(r"[a-z0-9_-]{0,32}", pick):
-                self._json(400, {"error": "選んだ頭の名前を確認してください"})
+            if not re.fullmatch(r"[a-z0-9_-]{0,32}", pick) or (thread and not CHAT_ID_RE.fullmatch(thread)):
+                self._json(400, {"error": "選んだ頭かチャットの番号を確認してください"})
                 return
-            if chat:
+            if chat and thread:
+                to["ask"](coarse_location(text)[:2000], quiet=quiet, chat=True, pick=pick, thread=thread)
+            elif chat:
                 to["ask"](coarse_location(text)[:2000], quiet=quiet, chat=True, pick=pick)
             elif quiet:
                 to["ask"](coarse_location(text)[:2000], quiet=True)
@@ -340,10 +391,11 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             path = self.path.split("?", 1)[0]
             live_paths = ("/api/live/token", "/api/live/memo", "/api/live/end", "/api/live/say") if local and local.get("live") else ()
             live_paths += ("/api/gesture",) if local and local.get("gesture") else ()
-            if local and not remote and path in ("/api/ask", "/api/stop", "/api/image", "/api/restart", "/api/quit") + live_paths:
+            chats_path = path == "/api/chats" or path.startswith("/api/chats/")
+            if local and not remote and (chats_path or path in ("/api/ask", "/api/stop", "/api/image", "/api/restart", "/api/quit") + live_paths):
                 self._local_post(path)
                 return
-            if remote and path in ("/login", "/api/ask", "/api/stop", "/api/image", "/api/audio", "/api/diag"):
+            if remote and (chats_path or path in ("/login", "/api/ask", "/api/stop", "/api/image", "/api/audio", "/api/diag")):
                 self._remote_post(path)
                 return
             if path != "/notify" or not on_notify:
@@ -375,8 +427,9 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 self._html(200, (LOGIN_PAGE % "").encode())  # 別のアドレスへ移らない（アプリの外と見なされないように）
             elif remote and path == "/chat" and not self._authed():
                 self._html(200, (LOGIN_PAGE % "").replace(APP_HEAD, CHAT_HEAD).encode())
-            elif remote and not self._authed() and not path.startswith("/fonts/"):
-                self.send_error(401)
+            elif remote and not self._authed() and not (path.startswith("/fonts/") or path == "/chat-sw.js"
+                                                         or CHAT_ICON_RE.fullmatch(path[len("/chat/"):] if path.startswith("/chat/") else "")):
+                self.send_error(401)  # RayChat のアイコンと Service Worker は、ホーム画面に置くときにログインの前でも読まれる（秘密は無い）
             elif path == "/" or (remote and path == "/login"):  # 「/?theme=blueprint」のように見た目を選べる
                 body = PAGE.read_bytes()
                 if remote:  # iPhone から使う画面（話すボタン・iPhone で読み上げ）にする
@@ -396,6 +449,14 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 else:
                     head = f'<script>window.RAY_BOOT = "{boot}";</script>\n'
                 self._html(200, body.replace(b"</head>", f"{head}</head>".encode(), 1))
+            elif path == "/chat-sw.js" and (remote or local):  # RayChat の Service Worker（働く範囲は /chat）
+                f = chat_dir / "sw.js" if chat_dir else None
+                self._file("text/javascript; charset=utf-8", f.read_bytes()) if f and f.is_file() else self.send_error(404)
+            elif path.startswith("/chat/") and (remote or local) and CHAT_ICON_RE.fullmatch(path[len("/chat/"):]) and not (
+                    chat_dir and (chat_dir / path[len("/chat/"):]).is_file()):  # RayChat のアイコンが無い：Ray のアイコン
+                n = CHAT_ICON_RE.fullmatch(path[len("/chat/"):])[1]
+                f = PAGE.parent / f"icon-{'180' if n == '180' else '512'}.png"
+                self._file("image/png", f.read_bytes(), 86400)
             elif path.startswith("/chat/") and (remote or local) and chat_dir:  # RayChat の部品（同じフォルダのファイルだけ）
                 name = path[len("/chat/"):]
                 f = chat_dir / name
@@ -404,6 +465,11 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                     self.send_error(404)
                     return
                 self._file(kind, f.read_bytes())
+            elif (path == "/api/chats" or path.startswith("/api/chats/")) and (remote or local):  # RayChat のチャット
+                if remote and self.headers.get("X-Ray") != "1":
+                    self._json(401, {"error": "ログインしてください"})
+                elif remote or self._from_screen():
+                    self._chats(remote or local, path, None)
             elif path == "/api/brains" and (remote or local):  # チャットで選べる頭
                 to = remote or local
                 if remote and self.headers.get("X-Ray") != "1":

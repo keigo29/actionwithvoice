@@ -365,7 +365,9 @@ def run(cfg: dict, use_ui: bool) -> None:
         if show:  # 画面の入力欄から、書いて頼めるようにする
             from .server import TypedRay
             typed = TypedRay(assistant)
-            local = {"ask": typed.ask, "stop": typed.stop, "log": talk.since, "brains": getattr(brain, "choices", None),
+            from .chats import Chats
+            typed.chats = Chats(cfg["ui"].get("chats_dir", "~/.ray/chats"))  # RayChat のチャット（iPhone 用の Ray と同じ場所）
+            local = {"ask": typed.ask, "stop": typed.stop, "log": talk.since, "brains": getattr(brain, "choices", None), "chats": typed.chats,
                      **screen_controls(speaker, brain)}
             if cfg["live"].get("enabled", True):  # 「カメラで見て」：画面が Gemini Live につなぐ
                 from .live import LiveDesk

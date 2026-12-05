@@ -39,6 +39,12 @@ PORT="$("$PY" -c 'from ray import config; print(config.load(None)["server"]["por
 UI_PORT="$("$PY" -c 'from ray import config; print(config.load(None)["ui"]["port"])')"
 [[ "$PORT" != "$UI_PORT" ]] || { echo "❗ config.toml の [server] port を、机の Ray（$UI_PORT）と違う番号にしてください" >&2; exit 1; }
 
+# チャットの Ray（RayChat）：無ければクローンする（/chat で出す。iPhone のホーム画面に「Ray チャット」で置ける）
+CHAT_DIR="$("$PY" -c 'from ray import config; import os; print(os.path.expanduser(config.load(None)["ui"]["chat_dir"]))')"
+if [[ ! -d "$CHAT_DIR" ]]; then
+  git clone -q https://github.com/keigo29/RayChat.git "$CHAT_DIR" || echo "⚠️  RayChat をクローンできませんでした（チャットの画面は出ません）。あとで git clone https://github.com/keigo29/RayChat.git $CHAT_DIR"
+fi
+
 # caffeinate -s：電源につないでいる間は、放っておいても眠らない
 mkdir -p "$(dirname "$PLIST")" "$(dirname "$LOG")"
 cat > "$PLIST" <<PLIST
@@ -76,5 +82,6 @@ curl -s -o /dev/null -m 2 "http://127.0.0.1:$PORT/login" || { echo "❗ Ray が�
 # Tailscale の中だけに https で開く（インターネットには開かない）
 "$TS" serve --bg "$PORT"
 echo "✅ できました。iPhone（Tailscale をつないだ状態）の Safari で、上の https のアドレスを開いてください"
+echo "   チャットの Ray（RayChat）は、同じアドレスの最後に /chat をつけて開く。共有 → ホーム画面に追加 で「Ray チャット」になります"
 echo "   合言葉を見る：grep -A3 '^\[server\]' $DESK/config.toml"
 echo "   ようすを見る：tail -f $LOG"

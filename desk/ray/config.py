@@ -170,7 +170,8 @@ DEFAULTS: dict = {
     # theme：画面の見た目。neon（暗い背景・オレンジの光）／blueprint（明るい設計図風）
     # browser：起動時に画面を開くブラウザ（Mac のアプリ名。"Safari"・"Google Chrome" など）。"" ならふだん使うブラウザ
     "ui": {"enabled": True, "port": 8765, "open_browser": True, "usage": True, "theme": "blueprint", "browser": "Safari",
-           "chat_dir": "~/RayChat"},  # チャットの Ray（RayChat のクローン）。/chat で出す
+           "chat_dir": "~/RayChat",  # チャットの Ray（RayChat のクローン）。/chat で出す
+           "chats_dir": "~/.ray/chats"},  # RayChat のチャットを残す場所（机の Ray と iPhone 用の Ray で同じにする）
     # 天気の場所（open-meteo）
     "weather": {"place": "横浜", "latitude": 35.44, "longitude": 139.64},
     # 会話の記録。Data/voice/ にすると Cmd の Actions がデイリーに書き足すので、別の場所に置く
