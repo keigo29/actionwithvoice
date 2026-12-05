@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import os
 import tomllib
 from pathlib import Path
 
@@ -57,7 +58,12 @@ DEFAULTS: dict = {
     # 渡すのは、話から決めた「先に見るファイル」だけ（Groq の無料枠は1分8,000トークンと少ないため）。鍵は環境変数 GROQ_API_KEY
     # お金・予定・体調・仕事の話と、デイリー・Data/・Finance/ は渡さない。rest_min：上限を返したら、この分は起こさない
     # timeout：Aider は API のエラーのとき自分で1分ほどやり直すので、声の返事を待たせすぎないよう60秒で止める
+    # 調べ役（opencode.py）：機微でない Cmd についての質問を、OpenCode＋Gemini 無料枠が読んで答える（書き換えない）
+    # Groq は1分8,000トークンで足りないので Gemini。読めるファイルは opencode.py で絞る（デイリー・Data・Finance・お金などのタグ）
+    "opencode": {"enabled": False, "bin": "opencode", "model": "google/gemini-flash-lite-latest", "timeout": 60,
+                 "daily_limit": 60, "rest_min": 30, "history": 4},
     "aider": {"enabled": False, "bin": "aider", "model": "groq/openai/gpt-oss-120b", "key_env": "GROQ_API_KEY",
+              "reasoning_effort": "low",
               "edit_format": "diff", "timeout": 60, "history": 4, "rest_min": 60, "extra_args": []},
     # 一次受けのローカル LLM（Ollama）。2026-12-04 から使わない方針（ローカルはプログラムだけ）。true で前の動きに戻せる
     "local": {
@@ -90,12 +96,15 @@ DEFAULTS: dict = {
     # 無料枠の多段（freetier.py）：Gemini のあとに、OpenAI 互換の無料枠を順に試し、だめなら Claude
     # 鍵は環境変数（key_env）か api_key。鍵かモデルが無い段は飛ばす。daily_limit は無料枠より少し手前（0 は「不明」＝上限のエラーで止める）
     # reset_hour：枠が日本時間の何時に戻るか。voice_max_tiers：声の即答で試す段の数（Gemini を含む。全部落ちると待ちが積み上がるため）
+    # first：Gemini より先に試す段の名前。空なら Gemini が先
     # health_outside：体調・健康の記録を Gemini と無料枠に渡すか（2026-12-04 決定で渡さない。Claude が答える）
     "free": {
         "enabled": True,
-        "voice_max_tiers": 3,
+        "voice_max_tiers": 2,    # 3段だと、だめなときに Claude まで最大20秒待った（2026-12-05 に2段へ）
         "health_outside": False,
-        "timeout": 10,
+        "timeout": 4,            # つながって返事が始まるまでの上限（秒）。だめな段で長く待たない
+        # Gemini より先に試す段（検索のいらない、ふつうの話だけ）。Groq は出だし約0.5秒（Gemini は1〜6秒。2026-12-05 に測定）
+        "first": ["groq"],
         "history": 6,
         "tiers": [
             # Groq：gpt-oss-120b は無料で1日1,000回（llama-3.3-70b は終了予定の一覧に入ったので使わない）。考える量は少なめ（速さ優先）
@@ -193,6 +202,35 @@ def _merge(base: dict, extra: dict) -> dict:
         else:
             out[k] = v
     return out
+
+
+KEYS_FILE = Path(__file__).resolve().parent.parent / "keys.env"  # API の鍵（Git に入らない）
+
+
+def load_keys(path: str | Path = KEYS_FILE, env=None) -> list[str]:
+    """keys.env の `export 名前="鍵"` を環境変数に入れる。空の行は飛ばし、書いてある鍵はシェルの値より優先する
+    （Ray は自分で起動し直すとき前の環境を引き継ぐので、シェルを開き直さなくても新しい鍵が効くように）"""
+    env = os.environ if env is None else env
+    path = Path(path).expanduser()
+    if not path.exists():
+        return []
+    names = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        name, eq, value = line.partition("=")
+        name, value = name.strip(), value.split(" #")[0].strip()
+        if not eq or not name.isidentifier():
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if value:
+            env[name] = value
+            names.append(name)
+    return names
 
 
 def load(path: str | Path | None = None) -> dict:

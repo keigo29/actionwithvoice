@@ -62,7 +62,9 @@ daily_limit = 450            # 無料枠（1日500回）より少し手前で止
 
 [free]
 enabled = true               # Gemini のあとに、ほかの無料枠を順に試す（ray/freetier.py）。だめなら Claude
-voice_max_tiers = 3          # 声の即答で試す段の数（Gemini を含む）
+voice_max_tiers = 2          # 声の即答で試す段の数（Gemini を含む）
+timeout = 4                  # 1段ごとに、返事が始まるまで待つ秒数
+first = ["groq"]             # Gemini より先に試す段（速い）。[] で Gemini が先
 health_outside = false       # 体調の記録を無料枠に渡さない（2026-12-04 決定）
 # 段を変えるときは、[[free.tiers]] を全部書く（書くと既定の段の並びと置きかわる）。鍵は環境変数に入れる
 # [[free.tiers]]
@@ -173,6 +175,15 @@ token = ""
 [aider]
 enabled = false
 model = "groq/openai/gpt-oss-120b"
+reasoning_effort = "low"     # 考える量。少ないほど速い（high だと30秒以上かかった）
+
+# 調べ役：OpenCode＋Gemini 無料枠（brew install opencode。鍵は [gemini] api_key と同じ）
+# 機微でない Cmd についての質問（計画・ノート・アプリ）を、自分で Cmd を探して読んで答える。書き換えはしない
+# デイリー・Data/・Finance/ と、タグにお金・仕事・体のことがあるノートは読ませない（中身の検索も止める）
+[opencode]
+enabled = false
+model = "google/gemini-flash-lite-latest"
+daily_limit = 60             # 1日に受ける回数（1回で Gemini を3〜5回呼ぶ）
 
 # Codex CLI（brew install --cask codex して codex login）。Claude より先に受ける（Claude は最終手段）
 # コードの話は Ray のリポジトリで、Cmd の作業・お金・予定・メモ・体調の話は Cmd のクローンで作業する

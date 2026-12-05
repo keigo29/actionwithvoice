@@ -112,6 +112,16 @@ class RuleTest(unittest.TestCase):
                   "最新のニュースを調べて", "体重の推移", "量子もつれを詳しく説明して"]:
             self.assertFalse(local.needs_claude(q), q)
 
+    def test_handoff_words_skip_gemini(self):
+        # Gemini が「自分では無理」と返して回していた頼みは、Gemini を待たずに回す（2026-12-05 のログから）
+        for q in ["今回のアップデート内容", "今日のレポート", "確認ダイアログのはいいいえのボタンを押せるように",
+                  "アプリアイコン設定して", "ここに画像ドラッグアンドドロップできるように", "チャットログ 背景色系して",
+                  "君、効果音なくなってるよ", "週間予報でuiで見れるように"]:
+            self.assertTrue(local.needs_claude(q), q)
+        for q in ["よく眠れるようにするには", "英語ができるようになりたい", "build と quiet の違い",
+                  "風邪をひかないようにするには", "ブロンコベリーとは?"]:
+            self.assertFalse(local.needs_claude(q), q)
+
     def test_edit_requests_go_to_claude(self):
         # Ray 自身を変える頼みは、言い方が違っても Claude（ソースコードを直す作業）
         for q in ["ソースコードを編集してロゴを小文字にして", "レイの文字を小文字にしよう",

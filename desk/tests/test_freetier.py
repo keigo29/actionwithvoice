@@ -5,7 +5,7 @@ import json
 import tempfile
 import unittest
 import urllib.error
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from ray import config, freetier, local
@@ -42,6 +42,8 @@ class FakeHttp:
         self.calls.append((name, json.loads(req.data), dict(req.header_items())))
         self.urls.append(req.full_url)
         a = self.answers[name].pop(0)
+        if isinstance(a, tuple):  # (番号, ヘッダー)
+            raise urllib.error.HTTPError(req.full_url, a[0], "err", a[1], None)
         if isinstance(a, int):
             raise urllib.error.HTTPError(req.full_url, a, "err", {}, None)
         return oai(*a)
@@ -82,6 +84,17 @@ class FreeTierTest(unittest.TestCase):
             f3 = free(FakeHttp({"groq": [["戻りました。"]]}), store=store,
                       now=lambda: datetime(2026, 12, 5, 9, 30, tzinfo=local.JST))
             self.assertEqual(f3.ask([], "やあ", lambda t: None), "戻りました。")
+
+    def test_per_minute_limit_rests_only_briefly(self):
+        # Groq の1分あたりの上限（retry-after つき）では、その日は止めず、その秒数だけ休む
+        t = [NOON]
+        http = FakeHttp({"groq": [(429, {"retry-after": "20"}), ["戻りました。"]], "mistral": [["ミストラルです。"], ["また。"]]})
+        f = free(http, now=lambda: t[0])
+        self.assertEqual(f.ask([], "やあ", lambda t: None), "ミストラルです。")
+        self.assertEqual(f.ask([], "もう一回", lambda t: None), "また。")  # 休んでいる間は飛ばす
+        t[0] = NOON + timedelta(seconds=30)
+        self.assertEqual(f.ask([], "やあ", lambda t: None), "戻りました。")
+        self.assertFalse(f._st(f.tiers()[0])["exhausted"])
 
     def test_skips_tiers_without_key_or_model(self):
         # openrouter は既定でモデルが空
@@ -134,8 +147,13 @@ class RouteTest(unittest.TestCase):
     def test_local_llm_is_off_by_default(self):
         self.assertFalse(cfg()["local"]["enabled"])
 
+    def gemini_first(self):
+        c = cfg()
+        c["free"]["first"] = []  # 前の順（Gemini → 無料枠）
+        return c
+
     def test_gemini_limit_falls_to_free_tier(self):
-        h, claude = hybrid(FakeGeminiHttp([429]), FakeHttp({"groq": [["パリです。"]]}))
+        h, claude = hybrid(FakeGeminiHttp([429]), FakeHttp({"groq": [["パリです。"]]}), c=self.gemini_first())
         res = h.ask("フランスの首都は？", lambda t: None)
         self.assertEqual((res.answer, res.by), ("パリです。", "groq"))
         self.assertEqual(claude.calls, [])
@@ -144,17 +162,56 @@ class RouteTest(unittest.TestCase):
 
     def test_gemini_handoff_goes_straight_to_claude(self):
         http = FakeHttp({"groq": [["ここには来ません。"]]})
-        h, claude = hybrid(FakeGeminiHttp([["@クロード"]]), http)
+        h, claude = hybrid(FakeGeminiHttp([["@クロード"]]), http, c=self.gemini_first())
         res = h.ask("フランスの首都は？", lambda t: None)
         self.assertEqual(res.by, "claude")
         self.assertEqual(http.calls, [])
 
-    def test_voice_answers_try_at_most_three_tiers(self):
+    def test_voice_answers_try_at_most_two_tiers(self):
+        # だめな段で待ちが積み上がらないよう、声の即答は2段まで（2026-12-05 に3段から変えた）
         http = FakeHttp({"groq": [500], "mistral": [500], "cloudflare": [["来ません。"]]})
-        h, claude = hybrid(FakeGeminiHttp([503]), http)
+        h, claude = hybrid(FakeGeminiHttp([503]), http, c=self.gemini_first())
         res = h.ask("フランスの首都は？", lambda t: None)
         self.assertEqual(res.by, "claude")
-        self.assertEqual([n for n, _, _ in http.calls], ["groq", "mistral"])
+        self.assertEqual([n for n, _, _ in http.calls], ["groq"])
+
+    def test_groq_answers_before_gemini(self):
+        gem = FakeGeminiHttp([["来ません。"]])
+        h, claude = hybrid(gem, FakeHttp({"groq": [["パリです。"]]}))
+        res = h.ask("フランスの首都は？", lambda t: None)
+        self.assertEqual((res.answer, res.by), ("パリです。", "groq"))
+        self.assertEqual((gem.bodies, claude.calls), ([], []))
+
+    def test_groq_failure_falls_to_gemini_then_claude(self):
+        http = FakeHttp({"groq": [500, 500], "mistral": [["来ません。"]]})
+        h, claude = hybrid(FakeGeminiHttp([["パリです。"], 503]), http)
+        self.assertEqual(h.ask("フランスの首都は？", lambda t: None).by, "gemini")
+        # Groq も Gemini もだめなら、ほかの段（Mistral）は試さずに Claude（2段まで）
+        self.assertEqual(h.ask("イタリアの首都は？", lambda t: None).by, "claude")
+        self.assertEqual([n for n, _, _ in http.calls], ["groq", "groq"])
+
+    def test_groq_handoff_skips_gemini(self):
+        gem = FakeGeminiHttp([["来ません。"]])
+        h, claude = hybrid(gem, FakeHttp({"groq": [["@クロード"]]}))
+        self.assertEqual(h.ask("フランスの首都は？", lambda t: None).by, "claude")
+        self.assertEqual(gem.bodies, [])
+
+    def test_screen_rules_like_gemini(self):
+        # Gemini と同じく、説明や手順には画面（手順・表・図）をつけるよう頼む。記録を渡すときは付けない
+        http = FakeHttp({"groq": [["はい。"], ["はい。"]]})
+        f = free(http)
+        f.ask([], "カレーの作り方", lambda t: None)
+        f.ask([], "最近の体重", lambda t: None, data="体重 60kg")
+        systems = [body["messages"][0]["content"] for _, body, _ in http.calls]
+        self.assertIn("@画面", systems[0])
+        self.assertNotIn("@画面", systems[1])
+
+    def test_sends_user_agent(self):
+        # Groq は Python の既定の User-Agent を弾く（403・error code 1010）
+        http = FakeHttp({"groq": [["はい。"]]})
+        free(http).ask([], "やあ", lambda t: None)
+        headers = {k.lower(): v for k, v in http.calls[0][2].items()}
+        self.assertNotIn("python", headers["user-agent"].lower())
 
     def test_health_goes_to_claude_not_free_tiers(self):
         gem, http = FakeGeminiHttp([["来ません。"]]), FakeHttp({"groq": [["来ません。"]]})

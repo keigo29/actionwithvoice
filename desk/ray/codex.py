@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .brain import SCREEN_LITE, Result, clean_env, self_dir
+from .brain import SCREEN_CMD, SCREEN_LITE, Result, clean_env, self_dir
 
 CODEX_PROMPT = """\
 あなたは、机の前にいる持ち主の音声アシスタント「レイ」の、コードの係です。返事はそのまま読み上げられます。
@@ -49,6 +49,8 @@ CODEX_CMD_PROMPT = """\
 - 今のフォルダは持ち主の Cmd リポジトリ。最初に AGENTS.md を読み、そこに書いてあるとおり CLAUDE.md と README.md の決まりを守る
 - 日付は YYYY-MM-DD。やることは「- [ ] 内容」、期限は「📅 YYYY-MM-DD」。この形を崩すと表示されなくなる
 - git のコマンドは使わない。コミットと push はレイがする。ファイルを消さない
+- 持ち主の計画・作ったもの・アプリの話は、一般論で答えない。Projects/・Notes/・Design/ とデイリーを探して読み、書いてあることを元に答える
+- ファイル名は表記がゆれる（引っ越しと引越し、頭痛アプリと頭痛予報など）。言葉の一部や言いかえでも探す。見つからなければ、見つからないと言う
 - 頼まれていないファイルは書き換えない。読むだけで答えられる質問なら、何も書き換えない
 - 書き換えたら、何をどこに書いたかを一言で伝える
 """
@@ -204,7 +206,9 @@ class CodexBrain:
         if not me:  # 作業してよいフォルダが無い
             return Result(answer="", is_error=True, by="codex")
         lines = "\n".join(f"持ち主：{q}\nレイ：{a}" for q, a in (history or []))
-        screen = SCREEN_LITE if self.cfg.get("ui", {}).get("enabled", True) else ""
+        screen = ""
+        if self.cfg.get("ui", {}).get("enabled", True):
+            screen = SCREEN_LITE + (SCREEN_CMD if where == "cmd" else "")  # Cmd ではノート・予定などの画面も使える
         head = CODEX_CMD_PROMPT if where == "cmd" else CODEX_PROMPT
         if data:
             head += f"\n持ち主の記録（レイが Cmd から読んだもの。これを元に答える。数は書いてあるものをそのまま使う）：\n{data}\n"

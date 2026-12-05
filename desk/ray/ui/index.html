@@ -272,6 +272,8 @@
   #usage .uh { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
   #usage .uh b { color: var(--fg); font-weight: 700; letter-spacing: .14em; }
   #usage .ur { display: grid; grid-template-columns: 4.2em 1fr 4.4em; gap: 8px; align-items: center; margin-top: 3px; }
+  body:not(.remote) #usage .u.wide .ur { grid-template-columns: 7em 1fr 3.6em; }  /* 無料枠：Cloudflare・OpenRouter が収まる幅 */
+  #usage .ur .msg { grid-column: 2 / -1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #usage .ur .v { text-align: right; color: var(--fg); font-variant-numeric: tabular-nums; }
   #usage .track { height: 5px; }
   #usage .fill.ok { background: var(--good); } #usage .fill.mid { background: var(--hi); } #usage .fill.low { background: var(--bad); }
@@ -498,6 +500,7 @@
   body.remote #usage .ur { grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; margin-top: 0; }
   body.remote #usage .ur > span:first-child { order: 1; } body.remote #usage .ur > :last-child { order: 2; } body.remote #usage .ur .track { order: 3; grid-column: 1 / 3; }
   body.remote #usage .ur > span:nth-child(2) { order: 2; } body.remote #usage .ur > span.v:empty { display: none; }
+  body.remote #usage .ur .msg { grid-column: 1 / -1; order: 3; white-space: normal; color: var(--muted); }
   body.remote #usage .rs { grid-column: 1 / -1; font-size: 16px; opacity: 1; margin-top: 0; }
   body.remote #usage .uh:only-child, body.remote #usage .uh + .rs:last-child { margin: 0; }
   body.remote #home { gap: 16px; overflow: hidden; }
@@ -1124,6 +1127,19 @@ function renderUsage(u) {
     } else {
       html += `<div class="u"><div class="uh"><b>GEMINI</b><span class="st">${esc(g.why || "")}</span></div></div>`;
     }
+  }
+  const fr = u.free;  // 無料枠の多段（Gemini のあとに順に試す）。上限が分からない段は「今日 N回」
+  if (fr && fr.length) {
+    const label = n => esc({groq: "Groq", mistral: "Mistral", cloudflare: "Cloudflare", openrouter: "OpenRouter"}[n] || n);
+    const msg = (f, text) => `<div class="ur"><span>${label(f.name)}</span><span class="msg">${esc(text)}</span></div>`;
+    const rows = fr.map(f => !f.ok ? msg(f, f.why || "")
+      : f.limit ? uRow(label(f.name), 100 * f.left / f.limit, f.left + "回")
+      : msg(f, f.exhausted ? `上限・${f.reset_hour}時に戻る` : `今日 ${f.used}回 使用`)).join("");
+    const hours = [...new Set(fr.filter(f => f.ok).map(f => f.reset_hour))];
+    html += `<div class="u wide"><div class="uh"><b>FREE</b><span>無料枠の残り</span></div>${rows}
+      ${hours.length ? `<div class="rs">順に試す・${hours.map(h => h + "時").join("／")}に戻る</div>` : ""}</div>`;
+    const live = fr.filter(f => f.ok && !f.exhausted && (!f.limit || f.left > 0)).length;
+    short.push(`無料枠 ${live}/${fr.length}段`);
   }
   const x = u.codex;
   if (x) {
