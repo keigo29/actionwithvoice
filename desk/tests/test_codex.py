@@ -1,6 +1,7 @@
 """Codex（コードの係・Claude が上限のときの受け皿）への振り分け"""
 
 import io
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -276,6 +277,52 @@ class ScreenTest(unittest.TestCase):
                 "引っ越しの計画を教えて", lambda t: None, where="cmd")
             self.assertIn(brain.SCREEN_CMD, proc.stdin_text)
             self.assertIn("引越し", proc.stdin_text)  # 表記ゆれでも探す
+
+    def test_cmd_can_edit_ray_itself(self):
+        # Cmd で動く Codex にも、Ray 自身のフォルダへの書き込みを許す（2026-12-06：自分を直す頼みを断っていた）
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            c = cfg()
+            c["cmd_dir"] = d
+            me = str(brain.self_dir(c))
+            cmd = codex.build_command(c, "cmd")
+            self.assertEqual(cmd[cmd.index("--add-dir") + 1], me)
+            self.assertNotIn("--add-dir", codex.build_command(c, "cmd", read_only=True))  # 読むだけの質問は書かない
+            self.assertNotIn("--add-dir", codex.build_command(c, "self"))  # もともと Ray のフォルダで動く
+            c["self_improve"] = {"enabled": False}
+            self.assertNotIn("--add-dir", codex.build_command(c, "cmd"))  # 自己改善を切ったら許さない
+            proc = FakeProc(out="はい。")
+            c["self_improve"] = {"enabled": True, "dir": ""}
+            codex.CodexBrain(c, popen=lambda cmd, **kw: proc, run=lambda *a, **kw: mock.Mock(stdout="", returncode=0),
+                             pull=lambda *a, **kw: None, save=lambda *a, **kw: None).ask(
+                "チャットの続きの機能を消して", lambda t: None, where="cmd")
+            self.assertIn(me, proc.stdin_text)
+            self.assertIn("config.toml", proc.stdin_text)
+
+    def test_extra_dirs_are_writable_with_confirm(self):
+        # [files] dirs のフォルダ（デスクトップ・ダウンロードなど）にも書ける。消す・動かすは先に確認（2026-12-06）
+        import tempfile
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as desk:
+            c = cfg()
+            c["cmd_dir"] = d
+            c["files"] = {"dirs": [desk, d + "/無いフォルダ"]}
+            cmd = codex.build_command(c, "cmd")
+            dirs = [cmd[i + 1] for i, x in enumerate(cmd) if x == "--add-dir"]
+            self.assertIn(str(Path(desk).resolve()), dirs)
+            self.assertFalse(any("無いフォルダ" in x for x in dirs))  # 無いフォルダは渡さない
+            self.assertNotIn(str(Path(desk).resolve()), codex.build_command(c, "cmd", read_only=True))
+            claude = brain.build_command(c)
+            self.assertIn(str(Path(desk).resolve()), claude)
+            self.assertIn("確認です", claude[claude.index("--append-system-prompt") + 1])
+            proc = FakeProc(out="はい。")
+            codex.CodexBrain(c, popen=lambda cmd, **kw: proc, run=lambda *a, **kw: mock.Mock(stdout="", returncode=0),
+                             pull=lambda *a, **kw: None, save=lambda *a, **kw: None).ask(
+                "ダウンロードの古いファイルを消して", lambda t: None, where="cmd")
+            self.assertIn(str(Path(desk).resolve()), proc.stdin_text)
+            self.assertIn("確認です", proc.stdin_text)
+
+    def test_no_extra_dirs_by_default(self):
+        self.assertEqual(brain.extra_dirs(cfg()), [])
 
 
 class ShortSceneTest(unittest.TestCase):

@@ -39,6 +39,7 @@ from .search import SearchBrain
 
 JST = timezone(timedelta(hours=9))
 HANDOFF = "@クロード"
+SEARCH_HANDOFF = "@検索"  # 無料枠が「ウェブで今の情報を調べないと答えられない」と返す合図（検索の経路へ回す）
 CONNECTING = "クロードに接続します。"  # Claude を起動するあいだに言うひとこと
 CONNECTING_CODEX = "コーデックスに接続します。"
 CLAUDE_LIMIT = "クロードが使える量の上限に達しました。お金や予定の話は、上限が戻ってから聞いてください。"
@@ -95,7 +96,8 @@ GEMINI_PROMPT = """あなたは、机の前にいる持ち主の音声アシス�
 今は{now}です。
 一般知識、公開されている情報の説明、料理や物の作り方・手順、翻訳や言い換え、考え方の相談に、短く分かりやすく答えてください。方法やレシピを聞かれただけなら作業ではないので、自分で答えること。
 肉・魚・卵の加熱、薬、けが、火や電気など、体に危険がありうる話では、聞かれたこと（作り方や手順）を2文で答えてから、最後の1文だけを安全の目安にしてください。安全の話だけで終わらないこと。肉のかたまりや鶏肉なら、中心を63度で30分以上、または75度で1分以上。確かでない数字は作らないこと。
-持ち主の予定、メモ、ファイル、お金などのデータが必要なとき、ウェブで最新の情報を調べる必要があるとき、レイに代わりにしてほしい作業（ファイルを書く、アプリを操作するなど）のときは、答えずに「@クロード」とだけ書いてください。
+ウェブで今の情報を調べないと答えられないとき（店や施設の営業・改装・混み具合、最近の出来事、今の値段など）は、答えずに「@検索」とだけ書いてください。
+持ち主の予定、メモ、ファイル、お金などのデータが必要なとき、レイに代わりにしてほしい作業（ファイルを書く、アプリを操作するなど）のときは、答えずに「@クロード」とだけ書いてください。
 レイ自身（ロゴ、画面、文字、話し方、設定）を変える頼みも、ソースコードを直す作業なので「@クロード」とだけ書いてください。できないと断ったり、あとで知らせると約束したりしないこと。
 ただし「ブロッコリーの栄養を表にして」「カレーの作り方を図で」のように、答えを表や図で見せてほしいという頼みは、レイを変える頼みではありません。一般知識なら自分で答えてください。
 {rules}{data}"""
@@ -159,7 +161,9 @@ REPLY_RE = re.compile(r"^(はい|うん|ええ|いいよ|いいね|お願い|お
                       r"|いいえ|いや|ううん|やめて|やめとく|いらない|大丈夫|だいじょうぶ|結構|けっこう)", re.I)
 REPLY_MAX = 15
 # 調べもの：Gemini に Google 検索で答えさせる（だめなら Claude の WebSearch）
-SEARCH_RE = re.compile(r"調べ|検索|ググ|ニュース|最新|最近の|今年|値段|価格|いくら|店|レストラン|ウェブ|サイト|発売|営業時間", re.I)
+SEARCH_RE = re.compile(r"調べ|検索|ググ|ニュース|最新|最近の|今年|値段|価格|いくら|店|レストラン|ウェブ|サイト|発売|営業時間"
+                       # 施設の今のようす（「万葉倶楽部 改装とかやってんの？」が Gemini に回され、無理と返して Codex へ落ちた。2026-12-06）
+                       r"|営業|改装|改修|リニューアル|閉店|開店|閉館|休館|休業|混雑|混んで", re.I)
 # 場所の言葉：「近くの家系ラーメン教えて」のように「調べて」と言わない店探しも、調べものとして扱う（足したルール）
 NEAR_RE = re.compile(r"近く|近所|この辺|このへん|周辺|駅前|駅の近く|最寄り")
 # 深い検索：いくつもの情報源を比べる・まとめる。これだけは、これまでどおり Gemini の検索か Claude へ
@@ -579,18 +583,23 @@ class _Sentences:
         self.spoken: list[str] = []
         self.buf = ""
         self.scene: str | None = None  # 「@画面」の行。次の文と一緒に渡す（場面に話す文がつくように）
+        self.wants_search = False  # 「@検索」と返した（今の情報を調べないと答えられない）
 
     def feed(self, piece: str) -> str:
         """go（続ける）／handoff（まだ何も話していない。他に回す）／stop（ここで打ち切る）"""
         self.buf += piece
         if not self.spoken and HANDOFF in self.buf.replace(" ", ""):
             return "handoff"
+        if not self.spoken and SEARCH_HANDOFF in self.buf.replace(" ", ""):
+            self.wants_search = True
+            return "handoff"
         while True:
             lead = self.buf.lstrip()
             m = _SHORT_SCENE.match(lead)
             if m:
                 lead = self.buf = f"{SCENE_MARK} {m.group(1)} " + lead[m.end():]
-            elif len(lead) < 12 and lead[:1] in "@＠" and not HANDOFF.startswith(lead.replace(" ", "")[:5]):
+            elif (len(lead) < 12 and lead[:1] in "@＠" and not HANDOFF.startswith(lead.replace(" ", "")[:5])
+                  and not SEARCH_HANDOFF.startswith(lead.replace(" ", "")[:3])):
                 return "go"  # 「@dia」のように、まだ途中まで。何の指示か分かるまで待つ
             if lead.startswith(SCENE_MARK):
                 # 画面の指示の行：JSON の中の「。」で切らないよう、行の終わりまで待つ
@@ -799,6 +808,8 @@ def handoff_reason(raw: str, finish: str) -> str:
     text = " ".join(raw.split())
     if HANDOFF in text.replace(" ", ""):
         return "自分では無理と返した"
+    if SEARCH_HANDOFF in text.replace(" ", ""):
+        return "調べないと答えられないと返した"
     if not text:
         return f"返事が空（{finish or '理由なし'}）"
     return f"読めない返事（{finish or '理由なし'}）{text[:60]}"
@@ -905,6 +916,7 @@ class GeminiBrain(_Cancelable):
 
     def _run(self, system: str, contents: list[dict], on_text: Callable[[str], None], search: bool) -> str | None:
         self.last = "error"  # 終わり方：ok／handoff（自分では無理と「@クロード」を返した）／error
+        self.wants_search = False  # handoff のうち「@検索」（今の情報を調べないと答えられない）
         body = {"systemInstruction": {"parts": [{"text": system}]},
                 "contents": contents,
                 "generationConfig": {"temperature": self.c["temperature"], "maxOutputTokens": 1024}}
@@ -956,10 +968,12 @@ class GeminiBrain(_Cancelable):
             raw += piece
             return piece
 
+        out = _Sentences(on_text)
         try:
-            answer = _read_stream(resp, _Sentences(on_text), piece_of, "Gemini ")
+            answer = _read_stream(resp, out, piece_of, "Gemini ")
         finally:
             self._hold(None)
+        self.wants_search = out.wants_search
         if answer and sources:
             # 調べたページの一覧を画面に出す（読み上げはしない）
             on_text(panel_line("sources", {"items": sources[: self.c["max_sources"]]}))
@@ -984,6 +998,7 @@ class HybridBrain:
         self.use_codex = cfg.get("codex", {}).get("enabled", False) and self_dir(cfg) is not None
         # Cmd の作業・持ち主のデータの話も、Claude より先に Codex が Cmd で受ける（2026-12-04 決定。Claude は最終手段）
         self.use_codex_cmd = cfg.get("codex", {}).get("enabled", False) and cfg.get("codex", {}).get("cmd", True)
+        self.wants_search = False  # 無料枠が「@検索」と返した（_outside が決める）
         self.codex = codex or CodexBrain(cfg)
         self.clock = clock
         self.claude_limited_at: float | None = None  # Claude が上限を返した時刻。しばらくは Claude を起こさない
@@ -1065,6 +1080,7 @@ class HybridBrain:
         """free.first の段（Groq）→ Gemini 無料枠 → ほかの無料枠。合わせて voice_max_tiers 段まで。だめなら None（Claude へ）"""
         budget = self.cfg.get("free", {}).get("voice_max_tiers", 2)
         timeout = None
+        self.wants_search = False  # 無料枠が「@検索」と返したか（呼んだ側が検索の経路を試す）
         if chatting():  # チャットは少し待てるので、無料枠をぜんぶ試してから Claude へ（Claude を使う回数を減らす）
             budget = len(self.free.tiers()) + 1
             timeout = self.cfg.get("free", {}).get("chat_timeout", 10)
@@ -1077,6 +1093,7 @@ class HybridBrain:
             if self.free.tried:
                 budget -= 1
                 if self.free.handed_off() and not self.free.c.get("after_handoff", False):
+                    self.wants_search = self.free.wants_search
                     return None  # 自分では無理と返した：Gemini でも同じなので Claude へ
             if self.cut.is_set():
                 return None
@@ -1086,6 +1103,7 @@ class HybridBrain:
             if answer:
                 return self._done(text, answer, "gemini")
             if getattr(self.gemini, "last", "") == "handoff" and not self.free.c.get("after_handoff", False):
+                self.wants_search = getattr(self.gemini, "wants_search", False)
                 return None  # 自分では無理（持ち主のデータ・作業がいる）と返した：ほかの無料枠でも同じなので Claude へ
         if self.cut.is_set() or budget <= 0:
             return None
@@ -1093,6 +1111,28 @@ class HybridBrain:
         if answer and self.free.last_by:
             return self._done(text, answer, self.free.last_by)
         return None
+
+    def _search(self, text: str, history: list[tuple[str, str]], on_text: Callable[[str], None]) -> tuple[Result | None, dict]:
+        """調べもの：ふだんは検索 API → Gemini 無料枠で要約。要約できなければ Claude
+        深い検索と、検索 API が使えないときは、これまでどおり Gemini の検索。だめなら Claude（WebSearch）"""
+        deep = needs_deep_search(text)
+        if not deep:
+            found = self.search.ask(text, history, on_text)
+            search_log = found.log
+            if found.answer:
+                return self._done(text, found.answer, found.by, search=found.log), search_log
+            if found.to_claude:
+                deep = None  # Gemini の検索も飛ばして Claude へ
+        else:
+            search_log = {"route": "", "deep": True}
+        if not self.cut.is_set() and deep is not None:
+            answer = self.gemini.ask(history, text, on_text, search=True)
+            if answer:
+                search_log.update(route="gemini_search")
+                return self._done(text, answer, "gemini", search=search_log), search_log
+        search_log.setdefault("route", "")
+        search_log["route"] = search_log["route"] or "claude"
+        return None, search_log
 
     def _local_ready(self) -> bool:
         if not self.use_local:
@@ -1191,25 +1231,9 @@ class HybridBrain:
                         if res:
                             return res
             elif needs_search(text):
-                # 調べもの：ふだんは検索 API → Gemini 無料枠で要約。要約できなければ Claude
-                # 深い検索と、検索 API が使えないときは、これまでどおり Gemini の検索。だめなら Claude（WebSearch）
-                deep = needs_deep_search(text)
-                if not deep:
-                    found = self.search.ask(text, outside_ok, on_text)
-                    search_log = found.log
-                    if found.answer:
-                        return self._done(text, found.answer, found.by, search=found.log)
-                    if found.to_claude:
-                        deep = None  # Gemini の検索も飛ばして Claude へ
-                else:
-                    search_log = {"route": "", "deep": True}
-                if not self.cut.is_set() and deep is not None:
-                    answer = self.gemini.ask(outside_ok, text, on_text, search=True)
-                    if answer:
-                        search_log.update(route="gemini_search")
-                        return self._done(text, answer, "gemini", search=search_log)
-                search_log.setdefault("route", "")
-                search_log["route"] = search_log["route"] or "claude"
+                res, search_log = self._search(text, outside_ok, on_text)
+                if res:
+                    return res
             else:
                 if is_chat(text) and self._local_ready():
                     answer = self.local.ask(everything, text, on_text)
@@ -1217,6 +1241,12 @@ class HybridBrain:
                         return self._done(text, answer, "local")
                 if not self.cut.is_set():
                     res = self._outside(outside_ok, text, on_text)
+                    if res:
+                        return res
+                if not self.cut.is_set() and self.wants_search:
+                    # 無料枠が「@検索」（今の情報を調べないと答えられない）と返した：Codex・Claude の前に検索の経路へ
+                    # （2026-12-06：「万葉倶楽部 改装とかやってんの？」が「@クロード」で Codex に落ち、待たされた）
+                    res, search_log = self._search(text, outside_ok, on_text)
                     if res:
                         return res
             if self.cut.is_set():

@@ -142,6 +142,7 @@ class FreeTierBrain:
         from .local import GEMINI_PROMPT, _now_text, for_chat, screen_lite, speak_rules
 
         self.last_by, self.last_usage, self.tried = None, None, []
+        self.wants_search = False  # 最後の段が「@検索」（今の情報を調べないと答えられない）と返した
         system = GEMINI_PROMPT.format(now=_now_text(self.now()), rules=speak_rules(), data=(
             f"\n持ち主の記録（これを元に答える。数は書いてあるものをそのまま使い、自分で計算しない。無いことは無いと言う）：\n{data}"
             if data else ""))
@@ -223,6 +224,7 @@ class FreeTierBrain:
         finally:
             self._cancel._hold(None)
         self._spoke = bool(out.spoken)
+        self.wants_search = out.wants_search
         if usage:
             self.last_usage = {"input": usage.get("prompt_tokens", 0), "output": usage.get("completion_tokens", 0),
                                "tier": tier["name"]}

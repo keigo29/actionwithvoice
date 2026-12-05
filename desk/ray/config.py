@@ -21,6 +21,9 @@ DEFAULTS: dict = {
     # 自己改善：頼まれたら Ray が自分のコード（このリポジトリ）を書きかえてよい。
     # dir を空にすると、このリポジトリ。コミット・push は確認してから。desk/config.toml は読み書きさせない
     "self_improve": {"enabled": True, "dir": ""},
+    # Cmd と Ray のフォルダのほかに、Codex・Claude が書き込んでよい PC のフォルダ（例 ["~/Desktop", "~/Downloads"]）
+    # Git で戻せないので、すでにあるファイルを消す・動かす・上書きするときは、先に確認する
+    "files": {"dirs": []},
     "stt": {
         # auto / mlx / whisper_cpp
         "engine": "auto",

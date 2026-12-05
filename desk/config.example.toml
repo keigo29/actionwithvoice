@@ -9,6 +9,9 @@ auto_continue = true         # 長い返事も「続き」「次」を待たず�
 enabled = true               # 頼まれたら Ray が自分のコード（このリポジトリ）を書きかえてよい。コミット・push は確認してから
 dir = ""                     # 空ならこのリポジトリ
 
+[files]
+dirs = []                    # Cmd と Ray のほかに書き込んでよいフォルダ。例 ["~/Desktop", "~/Downloads"]。消す・動かす・上書きは先に確認
+
 [stt]
 engine = "auto"              # auto / mlx / whisper_cpp
 mlx_model = "mlx-community/whisper-large-v3-turbo"

@@ -167,6 +167,17 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(res.by, "claude")
         self.assertEqual(http.calls, [])
 
+    def test_gemini_search_handoff_goes_to_search(self):
+        # 「@検索」（今の情報を調べないと答えられない）なら、Codex・Claude の前に検索の経路へ（2026-12-06）
+        http = FakeHttp({"groq": [["ここには来ません。"]]})
+        gem = FakeGeminiHttp([["@検索"], ["改装は終わって、営業しています。"]])
+        h, claude = hybrid(gem, http, c=self.gemini_first())
+        res = h.ask("みなとみらいの万葉倶楽部ってまだあるの？", lambda t: None)
+        self.assertEqual(res.by, "gemini")
+        self.assertEqual(res.answer, "改装は終わって、営業しています。")
+        self.assertIn("tools", gem.bodies[-1])  # 2回目は検索つき
+        self.assertEqual(claude.calls, [])
+
     def test_voice_answers_try_at_most_two_tiers(self):
         # だめな段で待ちが積み上がらないよう、声の即答は2段まで（2026-12-05 に3段から変えた）
         http = FakeHttp({"groq": [500], "mistral": [500], "cloudflare": [["来ません。"]]})
