@@ -50,14 +50,39 @@ class Scene:
     visual: dict | None = None  # visuals.build の結果
 
 
+# 書き崩れた画面の指示：「@workout {…}」「@クロード workout {…}。話す文」（Codex が書いた）。知っている種類のときだけ直す
+KNOWN = ("calendar|note|todos|habits|body|kakei|workout|weather|diff|web|sources|table|steps|calc|confirm|text|diagram|chart")
+_LOOSE_RE = re.compile(r"^\s*[@＠]\s*(?:画面|screen|クロード|claude)?\s*(" + KNOWN + r")\s*(\{.*)$", re.I)
+
+
+def normalize(text: str) -> str:
+    """書き崩れた指示を「@画面 種類 {JSON}」の行に直し、同じ行のうしろに続く話す文は次の行に分ける"""
+    out = []
+    for line in (text or "").splitlines():
+        m = _LOOSE_RE.match(line)
+        if m:
+            raw = m.group(2)
+            try:
+                _, end = json.JSONDecoder().raw_decode(raw)
+            except json.JSONDecodeError:
+                end = len(raw)
+            rest = raw[end:].lstrip("。、 　")
+            out.append(f"@画面 {m.group(1).lower()} {raw[:end]}")
+            if rest.strip():
+                out.append(rest)
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
 def has_directive(text: str) -> bool:
-    return any(DIRECTIVE_RE.match(line) for line in text.splitlines())
+    return any(DIRECTIVE_RE.match(line) for line in normalize(text).splitlines())
 
 
 def parse(text: str) -> list[Scene]:
     scenes: list[Scene] = []
     cur = Scene()
-    for line in text.splitlines():
+    for line in normalize(text).splitlines():
         m = DIRECTIVE_RE.match(line)
         if m:
             if cur.speech.strip() or cur.kind:
@@ -73,4 +98,4 @@ def parse(text: str) -> list[Scene]:
 
 def strip_directives(text: str) -> str:
     """ログや読み上げ用に、指示の行を消した文"""
-    return guard.join(l for l in text.splitlines() if l.strip() and not DIRECTIVE_RE.match(l))
+    return guard.join(l for l in normalize(text).splitlines() if l.strip() and not DIRECTIVE_RE.match(l))

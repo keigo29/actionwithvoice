@@ -127,6 +127,21 @@ class VisualsTest(unittest.TestCase):
         self.assertEqual([l["n"] for l in d["lines"] if l["hit"]], [4])
         self.assertIn("error", self.b("note", path="../etc/passwd")["data"])
 
+    def test_note_markdown_section_without_frontmatter_or_broken_code(self):
+        # 画面は Markdown を描く：プロパティは外して tags だけ札に。根拠の行の見出しのまとまりを出す
+        # コードの中の「# コメント」を見出しと取り違えず、コードの途中で切らない
+        (self.root / "Notes" / "手順2.md").write_text(
+            "---\ntags: [個人開発, デザイン]\n---\n# 手順2\n\n## 準備\n\nはじめに読む。\n\n## 入れる\n\n```bash\n"
+            "# 道具を入れる\nbrew install x\nsudo tailscale up\n```\n\n- 入れたら確かめる\n\n## 次\n\n終わり。\n",
+            encoding="utf-8")
+        d = self.b("note", path="Notes/手順2.md", quote="tailscale up")["data"]
+        self.assertEqual(d["tags"], ["個人開発", "デザイン"])
+        self.assertTrue(d["md"].startswith("## 入れる"))
+        self.assertEqual(d["md"].count("```"), 2)
+        self.assertNotIn("## 次", d["md"])
+        self.assertNotIn("tags:", d["md"])
+        self.assertEqual(d["hits"], ["sudo tailscale up"])
+
     def test_todos(self):
         d = self.b("todos")["data"]
         names = [i["title"] for i in d["items"]]
@@ -360,3 +375,12 @@ class GuardInPresentTest(PresentTest):
         self.assertEqual(answer, "やることは7つです。一つ目。二つ目。三つ目。四つ目。五つ目。六つ目。")
         self.assertEqual(extra["raw"], ans)  # 画面の指示の行も残す
         self.assertTrue(extra["trimmed"])
+
+
+class PageVersionTest(unittest.TestCase):
+    def test_hub_tells_page_version(self):
+        # 画面は、Ray が起動し直して版が変わったら読み込み直す（つなぎ直すだけだと古い画面のまま動いた）
+        from ray.ui import StateHub, page_version
+        v = page_version()
+        self.assertRegex(v, r"^[0-9a-f]{12}$")
+        self.assertEqual(StateHub().state["page"], v)

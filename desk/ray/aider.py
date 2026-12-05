@@ -45,6 +45,7 @@ AIDER_SCREEN = """
 - steps {"title":"短い題","steps":["短い言葉"],"current":0} やり方・順番
 - diagram {"title":"短い題","code":"flowchart LR\\nA[短い言葉] --> B[短い言葉]"} 仕組み・流れ
 - calc {"expr":"式","steps":["途中の式"],"result":"答え"} 計算
+- chart {"title":"短い題","type":"line か bar","unit":"単位","labels":["…"],"series":[{"name":"…","values":[数]}]} 数の推移・比べ
 - table {"title":"短い題","columns":["…"],"rows":[["…"]]} 比べる・数字を並べる
 - note {"path":"Projects/○○.md","quote":"根拠にした文の一部をそのまま"} ファイルを元に答えたとき
 あいさつ、ひとことで済む答え、書き換えの報告には書かない。

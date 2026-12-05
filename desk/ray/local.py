@@ -291,7 +291,7 @@ SCENE_MARK = "@画面"
 # Gemini はときどき「@画面 diagram」を「@diagram」と書く。これも画面の指示として受ける（「@クロード」と取り違えて答えを捨てていた）
 # 「@note」のような短い書き方は、どの種類でも受ける（OpenCode＋Gemini が「@note」と書き、回す合図と取り違えていた）
 _SHORT_SCENE = re.compile(r"^[@＠]\s*(steps|table|diagram|calc|web|sources|note|calendar|todos|habits|body|kakei"
-                          r"|workout|weather|diff|text)\b\s*")
+                          r"|workout|weather|diff|text|chart)\b\s*")
 
 
 # 体調の質問に出すパネル（先にあるほど優先。1つの返事に1枚）
@@ -382,6 +382,39 @@ CMD_TOPIC_RE = re.compile(r"cmd|コマンド|プロジェクト|ノート|計画
 EDIT_RE = re.compile(
     r"追加|書いて|書き込|記載|記録|つけて|消して|削除|直して|直す|編集|変え|変更|保存|コミット|プッシュ|push|修正|書き換"
     r"|作って|移して|まとめて書|足して|入れて|設定して|実装|ようにして|ようにしたい|るように(?!な)", re.I)
+
+
+SCHEDULE_RE = re.compile(r"予定|カレンダー|スケジュール|今日|明日|今週|来週|週末|何日")
+TODO_ASK_RE = re.compile(r"やること|タスク|期限|締め切り|しめきり|TODO", re.I)
+
+
+def gathered(cfg: dict, text: str) -> dict[str, str]:
+    """予定・やることを聞かれたら、Ray が画面用に集めたもの（デイリーの予定・📅 の期限・やること）を先に渡す
+    （先に見るファイルが決まらず、Codex が Cmd を探して18秒かかっていた）"""
+    from . import visuals
+
+    root = Path(cfg["cmd_dir"]).expanduser()
+    out: dict[str, str] = {}
+    try:
+        if SCHEDULE_RE.search(text):
+            today = visuals.today()
+            start, end = today - timedelta(days=today.weekday()), today + timedelta(days=13)
+            ev = [e for e in visuals.collect_events(root) if start.isoformat() <= e["date"] <= end.isoformat()]
+            ev.sort(key=lambda e: (e["date"], e.get("start") or "99:99"))
+            out["（レイが集めた予定と期限。今週の月曜から2週間）"] = "\n".join(
+                f"{e['date']} {e.get('start') or ''} {e['title']}{'（済み）' if e.get('done') else ''}" for e in ev) or "なし"
+        if TODO_ASK_RE.search(text):
+            d = visuals.todos(root, {"limit": 20})
+            out["（レイが集めたやること。期限の近い順）"] = "\n".join(
+                f"{i['due'] or '期限なし'} {i['title']}{'（' + i['project'] + '）' if i.get('project') else ''}"
+                for i in d["items"]) or "なし"
+    except Exception as e:  # 集められなくても、Codex が自分で探す
+        print(f"予定・やることを先に集められませんでした：{e}")
+    return out
+
+
+# 書き換えにつながる言い方（記録・メモ・やることの追加など。EDIT_RE に無いもの）。これがあれば読むだけの質問にしない
+WRITE_ASK_RE = re.compile(r"メモして|メモに|入れといて|しておいて|やっといて|登録|チェックして|済みにして|完了|終わった|やった")
 
 
 def asks_cmd(text: str, cmd_dir: str | Path) -> bool:
@@ -1189,9 +1222,11 @@ class HybridBrain:
             if self.cut.is_set():
                 return Result(answer="", session_id=self.conv, is_error=True, by="opencode")
         # 機微でない Cmd の作業は、まず Aider＋Groq（先に見るファイルが決まるときだけ。送る量を小さくするため）
-        if not confirmed and not reply and self._aider_ready():
+        # 質問は受けない（OpenCode・Codex へ）。お金・仕事・体のタグのノートも渡さない（2026-12-05 に引越し貯金.md を
+        # Groq に送り、しかも1分8,000トークンを超えて60秒待った）
+        if not confirmed and not reply and self._aider_ready() and EDIT_RE.search(text):
             refs = ref_paths(tidy(text), self.cfg["cmd_dir"], self.rewriter.now())
-            if refs and not is_sensitive(text, refs):
+            if refs and not is_sensitive(text, refs) and not self.opencode.denied(refs):
                 res = self._ask_aider(text, on_text, refs, outside_ok)
                 if res:
                     return res
@@ -1203,7 +1238,14 @@ class HybridBrain:
             tried_cmd = True
             kinds = health_kinds(text)
             data = health_text(self.cfg, kinds, asked_days(text)) if kinds else ""
-            res = self._ask_codex(text, on_text, everything, why="cmd", where="cmd", data=data)
+            files = None
+            if not EDIT_RE.search(text) and not WRITE_ASK_RE.search(text):
+                # 読むだけの質問：先に見るファイルを Ray が読んで渡す（Codex が探して読む往復を省く）
+                from .codex import read_refs
+                files = read_refs(Path(self.cfg["cmd_dir"]).expanduser(),
+                                  ref_paths(tidy(text), self.cfg["cmd_dir"], self.rewriter.now()))
+                files.update(gathered(self.cfg, text))
+            res = self._ask_codex(text, on_text, everything, why="cmd", where="cmd", data=data, files=files)
             if res:
                 return res
             if self.cut.is_set():
@@ -1365,7 +1407,7 @@ class HybridBrain:
                 and not owns(text, self.cfg["cmd_dir"]))
 
     def _ask_codex(self, text: str, on_text: Callable[[str], None], history: list[tuple[str, str]],
-                   why: str, where: str = "self", data: str = "") -> Result | None:
+                   why: str, where: str = "self", data: str = "", files: dict[str, str] | None = None) -> Result | None:
         """Codex に聞く。答えられなければ None（呼んだ側が Claude へ回す）
         Ray のフォルダ（self）で動くときは、Claude と Cmd の Codex が答えたもの（お金・予定などを含みうる）を渡さない"""
         if self.cut.is_set() or self._codex_resting():
@@ -1374,7 +1416,8 @@ class HybridBrain:
             history = [(q, a) for q, a, by in self.history if by not in ("claude", "codex_cmd")]
         on_text(CONNECTING_CODEX)
         n = self.cfg.get("codex", {}).get("history", 4)
-        res = self.codex.ask(text, on_text, history=history[-n:] if n else [], where=where, data=data)
+        kw = {"files": files} if files is not None else {}
+        res = self.codex.ask(text, on_text, history=history[-n:] if n else [], where=where, data=data, **kw)
         if getattr(self.codex, "limited", False):
             self.codex_limited_at = self.clock()
             print("Codex が上限を返しました（しばらく Codex は起こさず、Claude に回します）")
