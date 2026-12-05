@@ -17,7 +17,29 @@ from dataclasses import dataclass, field
 
 from . import guard
 
-DIRECTIVE_RE = re.compile(r"^\s*[@＠](?:画面|screen)\s+([^\s{]+)\s*(\{.*\})?\s*$", re.I)
+# JSON の終わりの括弧がずれていても指示の行として受ける（Groq が「…]]]」と } を書き忘れた。読み取りは loads_loose）
+DIRECTIVE_RE = re.compile(r"^\s*[@＠](?:画面|screen)\s+([^\s{]+)\s*(\{.*)?\s*$", re.I)
+
+
+def loads_loose(raw: str):
+    """1行の JSON を読む。終わりの括弧の数ずれ（多い・足りない）だけは直して読む。だめなら {}"""
+    raw = raw.strip()
+    tries = [raw]
+    body = raw.rstrip("]}")
+    for tail in ("}", "]}", "]]}", "\"]]}", "\"}"):
+        tries.append(body + tail)
+    for t in tries:
+        try:
+            v = json.loads(t)
+            return v if isinstance(v, dict) else {}
+        except json.JSONDecodeError:
+            try:
+                v, _ = json.JSONDecoder().raw_decode(t)  # 正しい JSON のあとに余計な括弧
+                if isinstance(v, dict):
+                    return v
+            except json.JSONDecodeError:
+                pass
+    return {}
 
 
 @dataclass
@@ -40,11 +62,8 @@ def parse(text: str) -> list[Scene]:
         if m:
             if cur.speech.strip() or cur.kind:
                 scenes.append(cur)
-            try:
-                params = json.loads(m[2]) if m[2] else {}
-            except json.JSONDecodeError:
-                params = {}
-            cur = Scene(kind=m[1], params=params if isinstance(params, dict) else {})
+            params = loads_loose(m[2]) if m[2] else {}
+            cur = Scene(kind=m[1], params=params)
         elif line.strip():
             cur.speech = guard.join([cur.speech, line])
     if cur.speech.strip() or cur.kind:

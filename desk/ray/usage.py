@@ -5,6 +5,7 @@
   鍵は Anthropic にだけ送る。取れなければ画面には「不明」と出す（Ray の動きには影響しない）
 - Gemini：Ray が数えている回数（GeminiBrain.count）と、上限（daily_limit）から出す
 - Tavily（検索 API）：Tavily に今のプランの使用回数と上限を聞く（/usage。検索の枠は使わない）。鍵は Tavily にだけ送る
+- 無料枠の多段（Groq・Mistral・Cloudflare・OpenRouter）：Ray が数えている段ごとの今日の回数（FreeTierBrain）と、上限（daily_limit）から出す
 - Codex：codex app-server に account/rateLimits/read で聞く（ログインは Codex が持つ。Ray は鍵に触れない。利用枠は使わない）
 """
 
@@ -213,13 +214,39 @@ def gemini_usage(gemini) -> dict | None:
             "search_on": bool(c["search"])}
 
 
+def free_usage(free) -> list[dict] | None:
+    """段ごとの今日の回数。上限が分からない段（daily_limit = 0）は limit 0 で返し、画面は「今日 N回」と出す"""
+    if free is None:
+        return None
+    if not free.c.get("enabled", True):
+        return []
+    free._load()  # 別に動いている Ray が使った分も入れる
+    out = []
+    for t in free.tiers():
+        st = free._st(t)
+        limit = t.get("daily_limit", 0)
+        row = {"name": t["name"], "used": st["count"], "limit": limit,
+               "reset_hour": t.get("reset_hour", 9), "exhausted": st["exhausted"]}
+        if not free.key(t):
+            row["why"] = "鍵がありません"
+        elif not t.get("model"):
+            row["why"] = "モデル名がありません"
+        elif not free.url(t):
+            row["why"] = "URL が埋まりません"
+        row["ok"] = "why" not in row
+        row["left"] = 0 if st["exhausted"] else max(0, limit - st["count"]) if limit else None
+        out.append(row)
+    return out
+
+
 class UsageWatcher:
     """裏で残りを調べて、hub の usage に入れる。返事が終わるたび（待機中に戻ったとき）にも調べ直す"""
 
     def __init__(self, hub, gemini=None, claude_every: float = 300, every: float = 30,
                  fetch_claude=shared_claude_usage, clock=time.monotonic, search=None, fetch_tavily=tavily_usage,
-                 codex: dict | None = None, fetch_codex=codex_usage):
+                 codex: dict | None = None, fetch_codex=codex_usage, free=None):
         self.hub = hub
+        self.free = free
         self.codex_cfg = codex
         self.fetch_codex = fetch_codex
         self.codex: dict | None = None
@@ -243,7 +270,7 @@ class UsageWatcher:
             self.codex = self.fetch_codex(self.codex_cfg)  # Codex も同じ間隔
             self.claude_at = now
         usage = {"claude": self.claude, "gemini": gemini_usage(self.gemini), "tavily": self.tavily, "codex": self.codex,
-                 "checked": datetime.now().strftime("%H:%M")}
+                 "free": free_usage(self.free), "checked": datetime.now().strftime("%H:%M")}
         self.hub.set(usage=usage)
         return usage
 

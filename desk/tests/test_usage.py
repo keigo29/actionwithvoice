@@ -170,6 +170,38 @@ class CodexUsageTest(unittest.TestCase):
         self.assertFalse(usage.codex_usage({"enabled": True}, which=lambda b: None)["ok"])
 
 
+class FreeUsageTest(unittest.TestCase):
+    def brain(self, env=None, enabled=True):
+        from ray.freetier import FreeTierBrain
+        cfg = {"free": {"enabled": enabled, "tiers": [
+            {"name": "groq", "url": "https://x/v1", "model": "m", "key_env": "G", "daily_limit": 10, "reset_hour": 9},
+            {"name": "mistral", "url": "https://y/v1", "model": "m", "key_env": "M", "daily_limit": 0},
+            {"name": "openrouter", "url": "https://z/v1", "model": "", "key_env": "O", "daily_limit": 45},
+        ]}}
+        return FreeTierBrain(cfg, env={"G": "k", "M": "k", "O": "k"} if env is None else env,
+                             now=lambda: datetime(2026, 12, 5, 12, tzinfo=local.JST))
+
+    def test_rows_per_tier(self):
+        f = self.brain()
+        f._st(f.tiers()[0])["count"] = 3
+        rows = {r["name"]: r for r in usage.free_usage(f)}
+        self.assertEqual((rows["groq"]["left"], rows["groq"]["used"], rows["groq"]["ok"]), (7, 3, True))
+        self.assertIsNone(rows["mistral"]["left"])  # 上限が分からない段
+        self.assertEqual(rows["openrouter"]["why"], "モデル名がありません")
+
+    def test_exhausted_and_no_key(self):
+        f = self.brain(env={"M": "k"})
+        f._st(f.tiers()[1])["exhausted"] = True
+        rows = {r["name"]: r for r in usage.free_usage(f)}
+        self.assertEqual(rows["groq"]["why"], "鍵がありません")
+        self.assertTrue(rows["mistral"]["exhausted"])
+        self.assertEqual(rows["mistral"]["left"], 0)
+
+    def test_off_or_missing(self):
+        self.assertIsNone(usage.free_usage(None))
+        self.assertEqual(usage.free_usage(self.brain(enabled=False)), [])
+
+
 class WatcherTest(unittest.TestCase):
     def test_puts_usage_on_hub_and_caches_claude(self):
         hub = StateHub()

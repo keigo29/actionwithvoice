@@ -31,6 +31,7 @@ from . import recall, visuals
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .aider import AiderBrain
+from .opencode import OpenCodeBrain
 from .codex import CodexBrain, is_limit
 from .freetier import FreeTierBrain
 from .rewrite import Rewriter, tidy
@@ -62,6 +63,7 @@ GEMINI_PROMPT = """あなたは、机の前にいる持ち主の音声アシス�
 肉・魚・卵の加熱、薬、けが、火や電気など、体に危険がありうる話では、聞かれたこと（作り方や手順）を2文で答えてから、最後の1文だけを安全の目安にしてください。安全の話だけで終わらないこと。肉のかたまりや鶏肉なら、中心を63度で30分以上、または75度で1分以上。確かでない数字は作らないこと。
 持ち主の予定、メモ、ファイル、お金などのデータが必要なとき、ウェブで最新の情報を調べる必要があるとき、レイに代わりにしてほしい作業（ファイルを書く、アプリを操作するなど）のときは、答えずに「@クロード」とだけ書いてください。
 レイ自身（ロゴ、画面、文字、話し方、設定）を変える頼みも、ソースコードを直す作業なので「@クロード」とだけ書いてください。できないと断ったり、あとで知らせると約束したりしないこと。
+ただし「ブロッコリーの栄養を表にして」「カレーの作り方を図で」のように、答えを表や図で見せてほしいという頼みは、レイを変える頼みではありません。一般知識なら自分で答えてください。
 {rules}{data}"""
 
 GEMINI_SEARCH_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま日本語で読み上げられます。
@@ -104,7 +106,11 @@ WORK_RE = re.compile(
     # 「ロゴを小文字にしよう」が Gemini に流れ「システムの設定上できません」と断られたので足した
     r"|変え[てるたよ]|変更|直[しすそ]|修正|書き換|小文字|大文字|ロゴ|表記|フォント|見た目|デザイン"
     r"|天気|おはよう|朝のまとめ|画面|見せて|表に|図に|図で"  # 天気・朝のまとめは画面つきで答える
-    r"|表示|キャプチャ|スクショ|スクリーンショット",  # 「サイトのキャプチャーを表示できる？」は Ray 自身の話（調べものではない）
+    r"|表示|キャプチャ|スクショ|スクリーンショット"  # 「サイトのキャプチャーを表示できる？」は Ray 自身の話（調べものではない）
+    # Gemini が「自分では無理」と返して回していた頼み（2026-12-05 にログから。Gemini を待つ数秒を省く）
+    # 「今回のアップデート内容」「今日のレポート」「押せるように」「アプリアイコン設定して」「背景色」「効果音なくなってる」
+    r"|アップデート|更新内容|レポート|(?:でき|押せ|見れ|出せ|選べ|開け|動け|使え)るように(?!な)|設定して|設定を|アイコン|背景|効果音"
+    r"|ボタン|ダイアログ|ドラッグ|(?<![a-z])ui(?![a-z])",
     re.I,
 )
 # コードの生成・修正・レビュー：Claude より先に Codex へ（PRIVATE_RE に当たるものは除く。Codex にはコードだけを渡す）
@@ -249,7 +255,9 @@ DEEP_RE = re.compile(r"詳しく|くわしく|詳細|しっかり説明")
 _SENTENCE_END = re.compile(r"[。？！?!\n]")
 SCENE_MARK = "@画面"
 # Gemini はときどき「@画面 diagram」を「@diagram」と書く。これも画面の指示として受ける（「@クロード」と取り違えて答えを捨てていた）
-_SHORT_SCENE = re.compile(r"^[@＠]\s*(steps|table|diagram|calc|web|sources)\b\s*")
+# 「@note」のような短い書き方は、どの種類でも受ける（OpenCode＋Gemini が「@note」と書き、回す合図と取り違えていた）
+_SHORT_SCENE = re.compile(r"^[@＠]\s*(steps|table|diagram|calc|web|sources|note|calendar|todos|habits|body|kakei"
+                          r"|workout|weather|diff|text)\b\s*")
 
 
 # 体調の質問に出すパネル（先にあるほど優先。1つの返事に1枚）
@@ -332,6 +340,21 @@ def owns(text: str, cmd_dir: str | Path) -> bool:
             if len(name) >= OWN_TITLE_MIN and name != "デイリー" and name.lower() in t:
                 return True
     return False
+
+
+# Cmd に書いてあることを聞く言葉（読むだけの質問。OpenCode が受ける）
+CMD_TOPIC_RE = re.compile(r"cmd|コマンド|プロジェクト|ノート|計画|設計|仕組み|アプリ|デザイン|決めた|だっけ|でしたっけ", re.I)
+# 書き換え・作業の頼み（OpenCode は読むだけなので受けない。Aider・Codex へ）
+EDIT_RE = re.compile(
+    r"追加|書いて|書き込|記載|記録|つけて|消して|削除|直して|直す|編集|変え|変更|保存|コミット|プッシュ|push|修正|書き換"
+    r"|作って|移して|まとめて書|足して|入れて|設定して|実装|ようにして|ようにしたい|るように(?!な)", re.I)
+
+
+def asks_cmd(text: str, cmd_dir: str | Path) -> bool:
+    """機微でない、Cmd に書いてあることを聞く質問か（書き換え・コード・朝のまとめ・天気・機微な話は除く）"""
+    if EDIT_RE.search(text) or is_sensitive(text) or MORNING_RE.search(text) or is_code(text) or is_weather(text):
+        return False
+    return bool(CMD_TOPIC_RE.search(text) or owns(text, cmd_dir))
 
 
 def is_code(text: str) -> bool:
@@ -467,6 +490,20 @@ def health_text(cfg: dict, kinds: list[str], days: int = 30) -> str:
 
 # ---------------------------------------------------------------- 文ごとに読み上げる
 
+def scene_line(directive: str) -> str:
+    """「@画面 table {"title":"ブロッコリーの栄養"…}」→「ブロッコリーの栄養を画面に出しました。」"""
+    from .scenes import DIRECTIVE_RE, loads_loose
+
+    m = DIRECTIVE_RE.match(directive)
+    params = loads_loose(m[2]) if m and m[2] else {}
+    result = re.sub(r"[^\w\u3000-\u30ff\u4e00-\u9fff、・ー.]", "", str(params.get("result") or ""))[:20]
+    if m and m[1] == "calc" and result:
+        return f"答えは{result}です。"  # 計算は、答えを言う
+    title = str(params.get("title") or "").strip()
+    title = re.sub(r"[^\w\u3000-\u30ff\u4e00-\u9fff、・ー]", "", title)[:30]
+    return f"{title}を画面に出しました。" if title else "画面に出しました。"
+
+
 class _Sentences:
     """流れてくる文字を文に区切って話す。最初の文の前に「@クロード」が来たら、他に回す合図"""
 
@@ -515,6 +552,9 @@ class _Sentences:
             self.scene, lead = lead.strip(), ""
         r = self._emit(lead)
         self.buf = ""
+        if r == "go" and not self.spoken and self.scene:
+            # 画面の指示だけで、話す文が無い（Groq に多い）：題から一言つけて、答えたことにする
+            r = self._emit(scene_line(self.scene))
         self._flush_scene()
         return r
 
@@ -870,7 +910,8 @@ class HybridBrain:
 
     def __init__(self, cfg: dict, claude, local: LocalBrain | None = None, gemini: GeminiBrain | None = None,
                  rewriter: Rewriter | None = None, search: SearchBrain | None = None, codex=None,
-                 free: FreeTierBrain | None = None, aider: AiderBrain | None = None, clock=time.monotonic):
+                 free: FreeTierBrain | None = None, aider: AiderBrain | None = None, clock=time.monotonic,
+                 opencode=None):
         self.cfg = cfg
         self.claude = claude
         # コードの係と、Claude が上限のときの受け皿（codex.py）
@@ -884,6 +925,9 @@ class HybridBrain:
         # 作業の主役（aider.py）：機微でない Cmd の作業は Aider＋Groq → Codex → Claude
         self.aider = aider or AiderBrain(cfg)
         self.aider_limited_at: float | None = None
+        # 調べ役（opencode.py）：機微でない Cmd についての質問は OpenCode＋Gemini 無料枠が読んで答える
+        self.opencode = opencode or OpenCodeBrain(cfg)
+        self.opencode_limited_at: float | None = None
         self.use_local = cfg["local"]["enabled"]
         self.local = local or LocalBrain(cfg)
         self.gemini = gemini or GeminiBrain(cfg)
@@ -909,8 +953,20 @@ class HybridBrain:
 
     def _outside(self, history: list[tuple[str, str]], text: str, on_text: Callable[[str], None],
                  data: str = "") -> Result | None:
-        """Gemini 無料枠 → ほかの無料枠（多段）。合わせて voice_max_tiers 段まで。だめなら None（Claude へ）"""
-        budget = self.cfg.get("free", {}).get("voice_max_tiers", 3)
+        """free.first の段（Groq）→ Gemini 無料枠 → ほかの無料枠。合わせて voice_max_tiers 段まで。だめなら None（Claude へ）"""
+        budget = self.cfg.get("free", {}).get("voice_max_tiers", 2)
+        first = list(self.free.c.get("first") or [])
+        if first and budget > 0:
+            # 速い段（Groq）を Gemini より先に。答えなければ、いつもの順（Gemini → 残りの段）
+            answer = self.free.ask(history, text, on_text, max_tiers=1, data=data, cut=self.cut, only=first)
+            if answer and self.free.last_by:
+                return self._done(text, answer, self.free.last_by)
+            if self.free.tried:
+                budget -= 1
+                if self.free.handed_off() and not self.free.c.get("after_handoff", False):
+                    return None  # 自分では無理と返した：Gemini でも同じなので Claude へ
+            if self.cut.is_set():
+                return None
         if self.gemini.available() and budget > 0:
             budget -= 1
             answer = self.gemini.ask(history, text, on_text, data=data)
@@ -920,7 +976,7 @@ class HybridBrain:
                 return None  # 自分では無理（持ち主のデータ・作業がいる）と返した：ほかの無料枠でも同じなので Claude へ
         if self.cut.is_set() or budget <= 0:
             return None
-        answer = self.free.ask(history, text, on_text, max_tiers=budget, data=data, cut=self.cut)
+        answer = self.free.ask(history, text, on_text, max_tiers=budget, data=data, cut=self.cut, skip=first)
         if answer and self.free.last_by:
             return self._done(text, answer, self.free.last_by)
         return None
@@ -1044,6 +1100,15 @@ class HybridBrain:
             if self.cut.is_set():
                 return Result(answer="", session_id=self.conv, is_error=True, by="local")
 
+        # 機微でない Cmd についての質問（読むだけ）は、まず OpenCode＋Gemini 無料枠（自分で Cmd を探して読む）
+        if (not confirmed and not reply and self._opencode_ready() and asks_cmd(text, self.cfg["cmd_dir"])
+                and not self.opencode.denied(ref_paths(tidy(text), self.cfg["cmd_dir"], self.rewriter.now()))):
+            # 話から決まる「先に見るファイル」が読ませないもの（お金のタグなど）なら、OpenCode は飛ばす（読めずに回すだけ）
+            res = self._ask_opencode(text, on_text, outside_ok)
+            if res:
+                return res
+            if self.cut.is_set():
+                return Result(answer="", session_id=self.conv, is_error=True, by="opencode")
         # 機微でない Cmd の作業は、まず Aider＋Groq（先に見るファイルが決まるときだけ。送る量を小さくするため）
         if not confirmed and not reply and self._aider_ready():
             refs = ref_paths(tidy(text), self.cfg["cmd_dir"], self.rewriter.now())
@@ -1134,6 +1199,35 @@ class HybridBrain:
             return False
         rest = self.cfg.get("codex", {}).get("limit_rest_min", 30) * 60
         return self.clock() - self.claude_limited_at < rest
+
+    def _opencode_ready(self) -> bool:
+        if not self.opencode.ready():
+            return False
+        rest = self.cfg.get("opencode", {}).get("rest_min", 30) * 60
+        return self.opencode_limited_at is None or self.clock() - self.opencode_limited_at >= rest
+
+    def _ask_opencode(self, text: str, on_text: Callable[[str], None],
+                      history: list[tuple[str, str]]) -> Result | None:
+        """OpenCode＋Gemini 無料枠で、Cmd を読んで答える。だめなら None（Aider・Codex・Claude へ）
+        渡すやり取りは、Claude と Cmd の Codex が答えたもの（持ち主のデータを含みうる）を除いた分だけ"""
+        if self.cut.is_set():
+            return None
+        n = self.cfg.get("opencode", {}).get("history", 4)
+        res = self.opencode.ask(text, on_text, history=history[-n:] if n else [],
+                                today=self.rewriter.now().strftime("%Y-%m-%d"))
+        if getattr(self.opencode, "limited", False):
+            self.opencode_limited_at = self.clock()
+            print("OpenCode（Gemini）が上限を返しました（しばらく OpenCode は起こしません）")
+        if res.is_error or not res.answer:
+            return None
+        self.opencode_limited_at = None
+        print("（OpenCode で答えました）")
+        if isinstance(res.usage, dict):
+            res.usage["why"] = "cmd_question"
+        self.history.append((text, res.answer, "opencode"))
+        self.unseen.append((text, res.answer))
+        res.session_id, res.by = self.conv, "opencode"
+        return res
 
     def _aider_ready(self) -> bool:
         if not self.aider.ready():

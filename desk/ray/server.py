@@ -253,7 +253,7 @@ def run(cfg: dict) -> None:
     if cfg["ui"].get("usage", True):
         from .usage import UsageWatcher
         UsageWatcher(hub, gemini=getattr(brain, "gemini", None), search=getattr(brain, "search", None),
-                     codex=cfg["codex"]).start()
+                     codex=cfg["codex"], free=getattr(brain, "free", None)).start()
     serve(hub, s["port"], host=s["listen"],
           on_notify=assistant.notify if cfg["notify"]["enabled"] else None, notify_cfg=cfg["notify"],
           remote={"token": s["token"], "ask": remote.ask, "stop": remote.stop, "audio": remote.audio,

@@ -21,7 +21,20 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-JST_RESET_DEFAULT = 9  # 多くの無料枠は UTC 0時（日本時間9時）に戻る
+JST_RESET_DEFAULT = 9
+USER_AGENT = "ray-desk-assistant/1.0"  # 多くの無料枠は UTC 0時（日本時間9時）に戻る
+
+
+SHORT_REST = 3600  # 429 の retry-after がこの秒数以下なら、その日は止めずに少し休むだけ
+
+
+def retry_after(e: urllib.error.HTTPError) -> float | None:
+    """429 の「何秒後に戻るか」。書いていなければ None"""
+    try:
+        v = (e.headers or {}).get("retry-after")
+        return max(0.0, float(v)) if v is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 class FreeTierBrain:
@@ -39,6 +52,7 @@ class FreeTierBrain:
         self.env = os.environ if env is None else env
         self.store = store
         self.state: dict[str, dict] = {}  # 段の名前 → {"day", "count", "exhausted"}
+        self.rest: dict[str, datetime] = {}  # 段の名前 → この時刻まで休む（1分あたりの上限。ファイルには残さない）
         self.last_by: str | None = None
         self.last_usage: dict | None = None
         self.tried: list[dict] = []       # 最後に試した段と結果（ログ用）
@@ -74,6 +88,8 @@ class FreeTierBrain:
     def ready(self, tier: dict) -> bool:
         if not (self.c.get("enabled", True) and self.key(tier) and tier.get("model") and self.url(tier)):
             return False
+        if tier["name"] in self.rest and self.now() < self.rest[tier["name"]]:
+            return False  # 1分あたりの上限で、少し休んでいる
         st = self._st(tier)
         limit = tier.get("daily_limit", 0)
         return not st["exhausted"] and not (limit and st["count"] >= limit)
@@ -114,20 +130,29 @@ class FreeTierBrain:
 
     # ------------------------------------------------------------ 聞く
 
+    def handed_off(self) -> bool:
+        """最後に試した段が「自分では無理」と返したか"""
+        return bool(self.tried) and self.tried[-1]["result"] == "handoff"
+
     def ask(self, history: list[tuple[str, str]], text: str, on_text: Callable[[str], None],
-            max_tiers: int | None = None, data: str = "", cut=None) -> str | None:
+            max_tiers: int | None = None, data: str = "", cut=None, only=None, skip=None) -> str | None:
         """答えた文をつないで返す。どの段も答えなければ None（まだ何も話していない）"""
+        from .brain import SCREEN_LITE
         from .local import GEMINI_PROMPT, SPEAK_RULES, _now_text
 
         self.last_by, self.last_usage, self.tried = None, None, []
         system = GEMINI_PROMPT.format(now=_now_text(self.now()), rules=SPEAK_RULES, data=(
             f"\n持ち主の記録（これを元に答える。数は書いてあるものをそのまま使い、自分で計算しない。無いことは無いと言う）：\n{data}"
             if data else ""))
+        if not data and self.cfg.get("ui", {}).get("enabled", True):
+            system += SCREEN_LITE  # Gemini と同じく、説明や手順には画面（手順・表・図）をつける
         messages = [{"role": "system", "content": system}]
         for q, a in history[-self.c.get("history", 6):]:
             messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
         messages.append({"role": "user", "content": text})
-        for tier in self.available()[: max_tiers if max_tiers is not None else None]:
+        tiers = [t for t in self.available()
+                 if (only is None or t["name"] in only) and (skip is None or t["name"] not in skip)]
+        for tier in tiers[: max_tiers if max_tiers is not None else None]:
             if cut is not None and cut.is_set():
                 break
             answer = self._run(tier, messages, on_text)
@@ -149,13 +174,21 @@ class FreeTierBrain:
         body = {"model": tier["model"], "messages": messages, "stream": True,
                 "temperature": tier.get("temperature", 0.3), "max_tokens": tier.get("max_tokens", 1024)}
         body.update(tier.get("body", {}))  # 段ごとの追加（Groq の gpt-oss の考える量など）
-        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.key(tier)}"}
+        # User-Agent：Groq は Python の既定（Python-urllib）を Cloudflare で弾く（403・error code 1010）
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.key(tier)}",
+                   "User-Agent": USER_AGENT}
         headers.update(tier.get("headers", {}))
         req = urllib.request.Request(self.url(tier), json.dumps(body).encode(), headers=headers)
         try:
             resp = self.urlopen(req, timeout=tier.get("timeout", self.c.get("timeout", 10)))
         except urllib.error.HTTPError as e:
-            if e.code == 429:
+            wait = retry_after(e)
+            if e.code == 429 and wait is not None and wait <= SHORT_REST:
+                # 1分あたりの上限（Groq は1分8,000トークン）：すぐ戻るので、その間だけ休む。その日は止めない
+                self.rest[tier["name"]] = self.now() + timedelta(seconds=wait + 1)
+                print(f"{tier['name']} の1分あたりの上限に当たりました（{wait:.0f}秒休みます）")
+                self._last_result = "limit"
+            elif e.code == 429:
                 print(f"{tier['name']} の無料枠の上限に当たりました（今日はこの段を飛ばします）")
                 st["exhausted"] = True
                 self._save()

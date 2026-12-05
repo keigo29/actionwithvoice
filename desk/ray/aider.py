@@ -39,13 +39,53 @@ AIDER_PROMPT = """\
 _SAY_RE = re.compile(r"^\s*(?:\*\*)?レイ(?:\*\*)?\s*[：:]\s*(.+?)\s*$")
 
 
+AIDER_SCREEN = """
+画面の決まり：持ち主の前には画面があります。説明・手順・比較・仕組みを答えるときは、「レイ：」の行のすぐ上の行に、画面の指示を1行だけ書く。
+書き方：「@画面 種類 {JSON}」（JSON は1行。括弧の数を合わせ、最後は } で閉じる）。種類は答えの形に合うものを選ぶ（表ばかりにしない）
+- steps {"title":"短い題","steps":["短い言葉"],"current":0} やり方・順番
+- diagram {"title":"短い題","code":"flowchart LR\\nA[短い言葉] --> B[短い言葉]"} 仕組み・流れ
+- calc {"expr":"式","steps":["途中の式"],"result":"答え"} 計算
+- table {"title":"短い題","columns":["…"],"rows":[["…"]]} 比べる・数字を並べる
+- note {"path":"Projects/○○.md","quote":"根拠にした文の一部をそのまま"} ファイルを元に答えたとき
+あいさつ、ひとことで済む答え、書き換えの報告には書かない。
+"""
+
+_SCENE_RE = re.compile(r"^\s*`*\s*([@＠](?:画面|screen)\s+\S+.*?)\s*`*\s*$", re.I)
+
+
 def spoken(out: str) -> str:
     """Aider の出力から、最後の「レイ：」の行を取る"""
-    for line in reversed((out or "").splitlines()):
-        m = _SAY_RE.match(line)
+    return spoken_and_scene(out)[0]
+
+
+def spoken_and_scene(out: str) -> tuple[str, str]:
+    """最後の「レイ：」の行と、そのすぐ上にある「@画面」の行（無ければ空）"""
+    lines = (out or "").splitlines()
+    for i in range(len(lines) - 1, -1, -1):
+        m = _SAY_RE.match(lines[i])
         if m:
-            return re.sub(r"[*`#>]", "", m.group(1)).strip()
-    return ""
+            # 端の幅で折り返された続きの行もつなげる（空行・区切り・Tokens の行まで）
+            more = []
+            for nxt in lines[i + 1:]:
+                if not nxt.strip() or nxt.startswith(("Tokens:", "-----", "►")):
+                    break
+                more.append(nxt.strip())
+            say = re.sub(r"[*`#>]", "", m.group(1) + "".join(more)).strip()
+            # すぐ上の段落（空行で区切られたまとまり）が「@画面」で始まれば、折り返しをつなげて画面の指示にする
+            j = i - 1
+            while j >= 0 and not lines[j].strip():
+                j -= 1
+            block = []
+            while j >= 0 and lines[j].strip():
+                block.insert(0, lines[j].strip())
+                j -= 1
+            start = next((k for k, b in enumerate(block) if b.lstrip("` ").startswith(("@", "＠"))), None)
+            if start is None:
+                return say, ""
+            joined = " ".join(block[start:1 + start]) + "".join(block[start + 1:])  # 種類のあとの空白は残す
+            sm = _SCENE_RE.match(joined)
+            return say, (sm.group(1).strip() if sm else "")
+    return "", ""
 
 
 def build_command(cfg: dict, files: list[str], message: str) -> list[str]:
@@ -55,7 +95,9 @@ def build_command(cfg: dict, files: list[str], message: str) -> list[str]:
            "--map-tokens", "0", "--edit-format", c.get("edit_format", "diff"),
            "--no-check-update", "--no-show-model-warnings", "--analytics-disable",
            "--no-pretty", "--no-stream",
-           "--input-history-file", os.devnull, "--chat-history-file", os.devnull]
+           "--input-history-file", os.devnull, "--chat-history-file", os.devnull, "--no-fancy-input"]
+    if c.get("reasoning_effort"):  # gpt-oss は考える量を少なめに（速さ優先。2026-12-05 に37秒かかった）
+        cmd += ["--reasoning-effort", c["reasoning_effort"]]
     for f in files:
         cmd += ["--file", f]
     return cmd + list(c.get("extra_args", []))
@@ -89,7 +131,8 @@ class AiderBrain:
         if not (self.ready() and files):
             return Result(answer="", is_error=True, by="aider")
         lines = "\n".join(f"持ち主：{q}\nレイ：{a}" for q, a in (history or []))
-        message = (AIDER_PROMPT.format(today=today or time.strftime("%Y-%m-%d"))
+        screen = AIDER_SCREEN if self.cfg.get("ui", {}).get("enabled", True) else ""
+        message = (AIDER_PROMPT.format(today=today or time.strftime("%Y-%m-%d")) + screen
                    + (f"\n（ここまでのやり取り）\n{lines}\n" if lines else "") + f"\n（今の頼み）\n{text}\n")
         if self.pull is None:
             from .actions import pull_first
@@ -98,6 +141,7 @@ class AiderBrain:
         before = changed(root, run=self.run)
         started = time.monotonic()
         env = clean_env() if self.env is None else dict(self.env)
+        env["COLUMNS"] = "10000"  # 出力を折り返させない（「レイ：」の行が途中で切れていた）
         try:
             proc = self.popen(build_command(self.cfg, files, message), cwd=str(root), env=env, text=True,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -116,7 +160,7 @@ class AiderBrain:
                 self.proc = None
         usage = {"files": list(files), "prompt_chars": len(message),
                  "wall_ms": int((time.monotonic() - started) * 1000)}
-        answer = spoken(out)
+        answer, scene = spoken_and_scene(out)
         if proc.returncode != 0 or not answer:
             self.limited = bool(LIMIT_RE.search(f"{out or ''}\n{err or ''}"))
             print(f"Aider が答えませんでした（{proc.returncode}{'・上限' if self.limited else ''}）")
@@ -129,7 +173,7 @@ class AiderBrain:
             return Result(answer="", is_error=True, by="aider", usage=usage)
         if self.wrote:
             usage["wrote"] = list(self.wrote)
-        on_text(answer)
+        on_text(f"{scene}\n{answer}" if scene else answer)  # 画面の指示は、話す文と一緒に渡す（app が画面にする）
         return Result(answer=answer, spoken=[answer], by="aider", usage=usage)
 
     def cancel(self) -> None:

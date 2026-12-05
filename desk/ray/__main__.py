@@ -69,6 +69,12 @@ def check(cfg: dict) -> bool:
         line(not key or bool(os.environ.get(key)), f"Aider の鍵（環境変数 {key}）", "Groq で鍵を作って入れる")
         line((Path(cfg["cmd_dir"]) / ".aider.conf.yml").exists(), "Cmd の .aider.conf.yml（Aider が CLAUDE.md を読む）",
              "Cmd を git pull する")
+    if cfg.get("opencode", {}).get("enabled"):
+        from .opencode import gemini_key
+        o = cfg["opencode"]
+        line(bool(shutil.which(o["bin"])), "OpenCode（opencode）", "brew install opencode")
+        line(not o["model"].startswith("google/") or bool(gemini_key(cfg, os.environ)),
+             f"OpenCode の鍵（Gemini。{o['model']}）", "[gemini] api_key か GEMINI_API_KEY を入れる")
     if os.environ.get("ANTHROPIC_API_KEY"):
         print("⚠️  ANTHROPIC_API_KEY が設定されています。Rayは子プロセスに渡さないので Pro の枠で動きます")
     if cfg["local"]["enabled"]:
@@ -323,7 +329,7 @@ def screen_controls(speaker, brain, spawn=None) -> dict:
 
 
 def run(cfg: dict, use_ui: bool) -> None:
-    from .audio import Recorder
+    from .audio import Recorder, TapRecorder
     from pynput import keyboard
 
     # kill で止められたときも、終わりの片づけ（ローカル LLM を外す）をする
@@ -352,7 +358,7 @@ def run(cfg: dict, use_ui: bool) -> None:
         from .usage import UsageWatcher
         if cfg["ui"].get("usage", True):
             UsageWatcher(hub, gemini=getattr(brain, "gemini", None), search=getattr(brain, "search", None),
-                         codex=cfg["codex"]).start()
+                         codex=cfg["codex"], free=getattr(brain, "free", None)).start()
     if show or notify:
         local = None
         vision = None
@@ -405,15 +411,17 @@ def run(cfg: dict, use_ui: bool) -> None:
         assistant.routine.start()
         print("朝のまとめ・予定の前の知らせ・夜のふりかえりで、Ray から声をかけます（「今日は静かに」で止まる）")
 
+    # ウェイクワードを使うときは、キーを押している間の録音もウェイクワードのマイクから取る（マイクを2つ開かない）
+    recorder = TapRecorder(fallback=Recorder()) if cfg["wake"]["enabled"] else Recorder()
     if cfg["wake"]["enabled"]:
         from .wake import WakeListener
 
         wl = WakeListener(cfg, on_wake=assistant.interrupt, on_audio=assistant.submit_audio,
-                          is_busy=assistant.busy.is_set)
+                          is_busy=assistant.busy.is_set, tap=recorder)
         threading.Thread(target=wl.run, daemon=True).start()
         print("ウェイクワードで呼べます")
 
-    ptt = PushToTalk(assistant, Recorder(), stuck_file=log)
+    ptt = PushToTalk(assistant, recorder, stuck_file=log)
     is_hotkey = key_matcher(cfg["hotkey"])
 
     def on_press(key):
@@ -462,6 +470,7 @@ def main(argv=None) -> int:
         for name in wsdiagram.sync(a.sync_workstation):
             print(f"写しました：ray/ui/vendor/{name}")
         return 0
+    config_mod.load_keys()  # desk/keys.env の鍵（シェルを通さずに起動しても読む）
     cfg = config_mod.load(a.config)
 
     if a.server:

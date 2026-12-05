@@ -8,7 +8,8 @@ import wave
 from pathlib import Path
 
 RATE = 16000  # Whisper も openWakeWord も 16kHz・モノラル
-MIN_SEC = 0.4  # これより短い録音は押し間違いとして捨てる
+MIN_SEC = 0.4
+STOP_WAIT = 2.0  # マイクを止めるのを待つ上限（秒）  # これより短い録音は押し間違いとして捨てる
 
 
 def rms(samples) -> float:
@@ -106,9 +107,59 @@ class Recorder:
         self.stream.start()
 
     def stop(self) -> bytes:
-        if self.stream:
-            self.stream.stop()
-            self.stream.close()
-            self.stream = None
+        stream, self.stream = self.stream, None
+        if stream:
+            # Mac のマイクは、止める処理が戻らないことがある（ほかにもマイクを開いているとき。10:46 に33秒止まった）
+            # 録れた音はもう手元にあるので、STOP_WAIT 秒で待つのをやめて、止めるのは裏に任せる
+            done = threading.Event()
+
+            def close():
+                try:
+                    stream.stop()
+                    stream.close()
+                except Exception:
+                    pass
+                done.set()
+
+            threading.Thread(target=close, daemon=True).start()
+            if not done.wait(STOP_WAIT):
+                print(f"マイクを止めるのが{STOP_WAIT:.0f}秒で終わらないので、先に聞き取りへ回しました")
         with self.lock:
+            return b"".join(self.chunks)
+
+
+class TapRecorder:
+    """ウェイクワードが開いているマイクの音を、押している間だけためる（マイクを2つ開かない）
+
+    ウェイクワードとキーの録音で別々にマイクを開くと、止める処理が戻らなくなることがあった。
+    ウェイクワードの糸が動いていない（alive でない）ときは、ふつうの Recorder で録る。
+    """
+
+    def __init__(self, fallback=None):
+        self.fallback = fallback      # ウェイクワードが動いていないときに使う Recorder
+        self.alive = False            # ウェイクワードの糸がマイクを読んでいるか
+        self.recording = False
+        self.using_tap = False
+        self.chunks: list[bytes] = []
+        self.lock = threading.Lock()
+
+    def feed(self, data: bytes) -> None:
+        """ウェイクワードの糸から、読んだ音を渡される"""
+        with self.lock:
+            if self.recording:
+                self.chunks.append(data)
+
+    def start(self) -> None:
+        if self.alive or self.fallback is None:
+            with self.lock:
+                self.chunks, self.recording, self.using_tap = [], True, True
+            return
+        self.using_tap = False
+        self.fallback.start()
+
+    def stop(self) -> bytes:
+        if not self.using_tap:
+            return self.fallback.stop() if self.fallback else b""
+        with self.lock:
+            self.recording = False
             return b"".join(self.chunks)

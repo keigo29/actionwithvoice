@@ -2,6 +2,7 @@
 
 import io
 import unittest
+from unittest import mock
 
 from ray import brain, codex, local
 from tests.test_local import FakeClaude, FakeOllama, cfg, gemini
@@ -231,8 +232,21 @@ class ScreenTest(unittest.TestCase):
         got = []
         out = local._Sentences(got.append)
         out.feed('@画面 table {"title": "比較"}')
-        out.finish()
-        self.assertEqual(got, ['@画面 table {"title": "比較"}'])
+        # 話す文が無くても、題から一言つけて答えたことにする（Groq は表だけ書くことが多い。回すと Codex まで行った）
+        self.assertEqual(out.finish(), "go")
+        self.assertEqual(got, ['@画面 table {"title": "比較"}\n比較を画面に出しました。'])
+        self.assertEqual(out.answer, "比較を画面に出しました。")
+
+    def test_calc_without_speech_says_result(self):
+        self.assertEqual(local.scene_line('@画面 calc {"expr":"12×37","result":"444"}'), "答えは444です。")
+
+    def test_broken_table_json_is_repaired(self):
+        from ray import scenes
+        # Groq が } を書き忘れて ] を1つ多く書いた
+        sc = scenes.parse('@画面 table {"title":"栄養","columns":["名前","量"],"rows":[["ビタミンC","89mg"]]]\n表です。')
+        self.assertEqual((sc[0].kind, sc[0].params["rows"], sc[0].speech), ("table", [["ビタミンC", "89mg"]], "表です。"))
+        self.assertEqual(scenes.loads_loose('{"a": 1}}'), {"a": 1})
+        self.assertEqual(scenes.loads_loose("こわれた"), {})
 
     def test_handoff_still_works(self):
         out = local._Sentences(lambda t: None)
@@ -249,6 +263,19 @@ class ScreenTest(unittest.TestCase):
         proc = FakeProc(out="はい。")
         codex.CodexBrain(cfg(), popen=lambda cmd, **kw: proc).ask("関数を直して", lambda t: None)
         self.assertIn(brain.SCREEN_LITE, proc.stdin_text)
+        self.assertNotIn(brain.SCREEN_CMD, proc.stdin_text)  # Ray のコードの話には、持ち主のデータの画面は要らない
+
+    def test_cmd_prompt_has_data_screens_and_reads_files(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            c = cfg()
+            c["cmd_dir"] = d
+            proc = FakeProc(out="はい。")
+            codex.CodexBrain(c, popen=lambda cmd, **kw: proc, run=lambda *a, **kw: mock.Mock(stdout="", returncode=0),
+                             pull=lambda *a, **kw: None, save=lambda *a, **kw: None).ask(
+                "引っ越しの計画を教えて", lambda t: None, where="cmd")
+            self.assertIn(brain.SCREEN_CMD, proc.stdin_text)
+            self.assertIn("引越し", proc.stdin_text)  # 表記ゆれでも探す
 
 
 class ShortSceneTest(unittest.TestCase):
