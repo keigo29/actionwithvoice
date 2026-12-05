@@ -395,9 +395,34 @@ class Assistant:
         # 1つの返事で話すのは6文まで。auto_continue なら止めずに最後まで
         budget = guard.Budget(limit=10**6) if self.cfg.get("auto_continue", True) else guard.Budget()
 
+        from . import local
+        chat = local.chatting()
+        if chat:
+            self.hub.set(partial="")
+        partial: list[str] = []
+        suggesting: list[bool] = []
+
         def on_text(t: str) -> None:
             if self.cut.is_set():
                 return
+            if chat:
+                # 「候補：…」から先（最後の行）は、読み上げず、少しずつの分にも入れない（画面のボタンにする）
+                if suggesting:
+                    return
+                m = local.SUGGEST_START_RE.search(t)
+                if m:
+                    suggesting.append(True)
+                    t = t[:m.start()]
+                    if not t.strip():
+                        return
+            if chat and t.strip() and not scenes.has_directive(t):
+                # RayChat：届いた文を、答え終わる前から画面に出す（少しずつ出す）。最後に全文で置きかわる
+                s = t.strip()
+                if partial and (re.match(r"^(?:[-*・]\s|\d+[.)．]\s|#|\|)", s) or not re.search(r"[。？！?!]$", partial[-1])):
+                    partial.append("\n")
+                partial.append(s)
+                shown, _ = local.split_suggestions("".join(partial))
+                self.hub.set(partial=shown)
             if scenes.has_directive(t):
                 parsed = scenes.parse(t)
                 start = len(new_deck)
@@ -457,8 +482,12 @@ class Assistant:
         # 読み上げ用に直す前（改行・箇条書き・英字を残す）。画面の指示の行だけ消す
         # 改行は残す（strip_directives は読み上げ用に1つの文へつなぐので使わない）
         kept = "\n".join(l for l in scenes.normalize(raw or "").splitlines() if not scenes.DIRECTIVE_RE.match(l)).strip()
+        kept, suggest = local.split_suggestions(kept)
         self.last_reply = {"text": kept or res.answer, "by": getattr(res, "by", "") or "",
-                           "note": getattr(self.brain, "pick_note", "") or ""}
+                           "note": getattr(self.brain, "pick_note", "") or "",
+                           **({"suggest": suggest} if suggest and not self.awaiting_confirm else {})}
+        if chat:
+            self.hub.set(partial="")
         print("💬 " + json.dumps(self.last_reply, ensure_ascii=False))
         self.speaker.wait(timeout=120)
         extra = {}

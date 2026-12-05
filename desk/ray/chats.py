@@ -80,7 +80,32 @@ class Chats:
         d = self._read(cid)
         if not d:
             return None
-        return {"id": d["id"], "title": d.get("title") or "新しいチャット", "messages": d.get("messages", [])}
+        msgs = [{k: v for k, v in m.items() if k != "before"} for m in d.get("messages", [])]
+        return {"id": d["id"], "title": d.get("title") or "新しいチャット", "messages": msgs}
+
+    def search(self, q: str, limit: int = 30) -> list[dict]:
+        """題とやり取りの中から探す（大文字・小文字は区別しない）。見つかった所の前後を少し返す"""
+        q = re.sub(r"\s+", " ", q or "").strip().lower()
+        if not q:
+            return []
+        out = []
+        for c in self.list():
+            d = self._read(c["id"]) or {}
+            hit = ""
+            if q in (c["title"] or "").lower():
+                hit = c["title"]
+            else:
+                for m in reversed(d.get("messages", [])):
+                    t = re.sub(r"\s+", " ", re.sub(r"[|*#`>]|^\s*-\s|-{3,}", " ", m.get("text", ""), flags=re.M)).strip()
+                    k = t.lower().find(q)
+                    if k >= 0:
+                        hit = ("…" if k > 20 else "") + t[max(0, k - 20):k + len(q) + 40]
+                        break
+            if hit:
+                out.append({**c, "snippet": hit})
+            if len(out) >= limit:
+                break
+        return out
 
     def rename(self, cid: str, title: str) -> bool:
         with self.lock:
@@ -102,6 +127,21 @@ class Chats:
 
     # ------------------------------------------------------------ Ray から
 
+    def rewind(self, cid: str) -> str | None:
+        """最後の頼みと、その答えを消して、会話の続きを頼む前に戻す（作り直す・直して送る）。消した頼みの文を返す"""
+        with self.lock:
+            d = self._read(cid)
+            msgs = (d or {}).get("messages", [])
+            k = next((i for i in range(len(msgs) - 1, -1, -1) if msgs[i].get("role") == "you"), None)
+            if d is None or k is None or "before" not in msgs[k]:
+                return None
+            text = msgs[k].get("text", "")
+            d["state"] = msgs[k]["before"]
+            d["messages"] = msgs[:k]
+            d["updated"] = self.clock()
+            self._write(d)
+        return text
+
     def state(self, cid: str) -> dict | None:
         """会話の続き（Assistant.thread が入れかえる）。無いチャットなら None"""
         d = self._read(cid)
@@ -115,6 +155,11 @@ class Chats:
                 return
             msg = {"role": role, "text": text, "at": time.strftime("%H:%M:%S"),
                    "date": time.strftime("%Y-%m-%d"), **{k: v for k, v in extra.items() if v}}
+            if role == "you":
+                # 作り直す・直して送るときに戻せるように、頼む前の会話の続きを、最後の頼みにだけ持たせる
+                for m in d.get("messages", []):
+                    m.pop("before", None)
+                msg["before"] = d.get("state", {})
             d["messages"] = (d.get("messages", []) + [msg])[-KEEP_MESSAGES:]
             if role == "you" and not d.get("title"):
                 d["title"] = _title(text)

@@ -367,7 +367,11 @@ def run(cfg: dict, use_ui: bool) -> None:
             typed = TypedRay(assistant)
             from .chats import Chats
             typed.chats = Chats(cfg["ui"].get("chats_dir", "~/.ray/chats"))  # RayChat のチャット（iPhone 用の Ray と同じ場所）
+            from .push import Push
+            from .views import Views
+            typed.push = Push(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent)  # RayChat の知らせ
             local = {"ask": typed.ask, "stop": typed.stop, "log": talk.since, "brains": getattr(brain, "choices", None), "chats": typed.chats,
+                     "views": Views(cfg), "push": typed.push,
                      **screen_controls(speaker, brain)}
             if cfg["live"].get("enabled", True):  # 「カメラで見て」：画面が Gemini Live につなぐ
                 from .live import LiveDesk

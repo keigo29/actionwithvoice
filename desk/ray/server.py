@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 import shutil
 import signal
@@ -160,34 +161,40 @@ class RemoteRay:
         self.lock = threading.Lock()
 
     chats = None  # RayChat のチャット（chats.Chats）。thread を指定した頼みは、そのチャットの中で答える
+    push = None   # RayChat の知らせ（push.Push）。チャットの答えができたら、画面を見ていない端末に知らせる
 
-    def ask(self, text: str, quiet: bool = False, chat: bool = False, pick: str = "", thread: str = "") -> None:
+    def ask(self, text: str, quiet: bool = False, chat: bool = False, pick: str = "", thread: str = "",
+            redo: bool = False) -> None:
         """chat：チャットの画面（RayChat）からの頼み。quiet なら声にせず、文字だけで答える。pick は選んだ頭
-        thread：RayChat のチャットの番号。空なら声の Ray と同じ会話"""
-        self._start(text, quiet, chat, pick, thread)
+        thread：RayChat のチャットの番号。空なら声の Ray と同じ会話
+        redo：そのチャットの最後の頼みと答えを消して、頼み直す（作り直す・直して送る）"""
+        self._start(text, quiet, chat, pick, thread, redo)
 
     def audio(self, frames: bytes) -> None:
         """iPhone の音声認識が使えないとき：録った声を、ここの Whisper で文字にする"""
         self._start(frames)
 
-    def _start(self, what: str | bytes, quiet: bool = False, chat: bool = False, pick: str = "", thread: str = "") -> None:
+    def _start(self, what: str | bytes, quiet: bool = False, chat: bool = False, pick: str = "", thread: str = "",
+               redo: bool = False) -> None:
         with self.lock:
             if self.worker and self.worker.is_alive():
                 self.a.interrupt()
                 self.worker.join(timeout=5)
-            self.worker = threading.Thread(target=self._run, args=(what, quiet, chat, pick, thread), daemon=True)
+            self.worker = threading.Thread(target=self._run, args=(what, quiet, chat, pick, thread, redo), daemon=True)
             self.worker.start()
 
-    def _run(self, what: str | bytes, quiet: bool = False, chat: bool = False, pick: str = "", thread: str = "") -> None:
+    def _run(self, what: str | bytes, quiet: bool = False, chat: bool = False, pick: str = "", thread: str = "",
+             redo: bool = False) -> None:
         self.a.busy.set()
         try:
             if isinstance(what, bytes):
                 self.a.handle_audio(what)
             elif chat and thread and self.chats is not None:
-                self._in_thread(what, quiet, pick, thread)
+                self._in_thread(what, quiet, pick, thread, redo)
             elif chat:
                 with self.a.chatting(quiet=quiet, pick=pick):
                     self.a.handle_text(what)
+                self._notify("Ray", self.a.last_reply, "/chat?c=voice")
             elif quiet:
                 with self.a.quietly():
                     self.a.handle_text(what)
@@ -199,8 +206,10 @@ class RemoteRay:
         finally:
             self.a.busy.clear()
 
-    def _in_thread(self, text: str, quiet: bool, pick: str, thread: str) -> None:
+    def _in_thread(self, text: str, quiet: bool, pick: str, thread: str, redo: bool = False) -> None:
         """RayChat のチャット1つの中で答えて、やり取りと会話の続きを、そのチャットに残す"""
+        if redo:
+            self.chats.rewind(thread)  # 最後の頼みと答えを消し、会話の続きを頼む前に戻す
         state = self.chats.state(thread)
         if state is None:
             print("そのチャットは見つかりませんでした（消されたかもしれません）")
@@ -215,8 +224,18 @@ class RemoteRay:
         finally:
             r = self.a.last_reply or {"text": answer or "", "by": "ray" if answer else ""}
             self.chats.add(thread, "ray", r.get("text") or "（止めました）", state=self.a.thread_state,
-                           by=r.get("by"), note=r.get("note"))
+                           by=r.get("by"), note=r.get("note"), suggest=r.get("suggest"))
             self.a.hub.set(thread="", chats=time.time())  # 画面に、チャットが変わったことを知らせる
+            if answer is not None:
+                self._notify((self.chats.get(thread) or {}).get("title") or "Ray", r, f"/chat?c={thread}", tag=thread)
+
+    def _notify(self, title: str, reply: dict | None, url: str, tag: str = "raychat") -> None:
+        """チャットの答えができたことを、画面を見ていない端末に知らせる（裏で送る。会話は待たせない）"""
+        text = (reply or {}).get("text") or ""
+        if self.push is None or not text or not self.push.subs():
+            return
+        body = re.sub(r"\s+", " ", re.sub(r"[*#`|>]", "", text)).strip()
+        self.push.notify_later(title, body, url, tag=tag)
 
     def stop(self) -> None:
         self.a.interrupt()
@@ -226,7 +245,8 @@ class RemoteRay:
 class TypedRay(RemoteRay):
     """机の Ray の入力欄からの頼み。声の頼みと同時に動かないよう、同じ作業の糸を使う"""
 
-    def ask(self, text: str, quiet: bool = False, chat: bool = False, pick: str = "", thread: str = "") -> None:
+    def ask(self, text: str, quiet: bool = False, chat: bool = False, pick: str = "", thread: str = "",
+            redo: bool = False) -> None:
         with self.lock:
             if self.a.busy.is_set() or (self.a.worker and self.a.worker.is_alive()):
                 self.a.interrupt()
@@ -234,7 +254,7 @@ class TypedRay(RemoteRay):
                     self.a.worker.join(timeout=5)
             else:
                 self.a.speaker.stop()
-            self.a.worker = threading.Thread(target=self._run, args=(text, quiet, chat, pick, thread), daemon=True)
+            self.a.worker = threading.Thread(target=self._run, args=(text, quiet, chat, pick, thread, redo), daemon=True)
             self.a.worker.start()
 
 
@@ -304,6 +324,9 @@ def run(cfg: dict) -> None:
     remote = RemoteRay(assistant)
     from .chats import Chats
     remote.chats = Chats(cfg["ui"].get("chats_dir", "~/.ray/chats"))  # RayChat のチャット（机の Ray と同じ場所）
+    from .push import Push
+    from .views import Views
+    remote.push = Push(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent)  # RayChat の知らせ（鍵と送り先）
     if cfg["ui"].get("usage", True):
         from .usage import UsageWatcher
         UsageWatcher(hub, gemini=getattr(brain, "gemini", None), search=getattr(brain, "search", None),
@@ -312,6 +335,7 @@ def run(cfg: dict) -> None:
           on_notify=assistant.notify if cfg["notify"]["enabled"] else None, notify_cfg=cfg["notify"],
           remote={"token": s["token"], "ask": remote.ask, "stop": remote.stop, "audio": remote.audio,
                   "log": talk.since, "brains": getattr(brain, "choices", None), "chats": remote.chats,
+                  "views": Views(cfg), "push": remote.push,
                   "voice": voice.get if voice else None, "sfx": lambda name: sounds.paths.get(name), "volume": sounds.volume},
           chat=cfg["ui"].get("chat_dir"))
     print(f"Ray（サーバー）を起動しました：http://{s['listen']}:{s['port']}/  （iPhone では tailscale serve の https のアドレスで開く）")

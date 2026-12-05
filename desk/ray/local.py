@@ -48,8 +48,9 @@ SPEAK_RULES = "話し方：言葉づかいは「です・ます」の丁寧語�
 
 # チャットの画面（RayChat）から書いて頼まれた間は、読み上げ用の決まりの代わりに、こちらを使う（2026-12-05 決定）
 CHAT_RULES = ("書き方：言葉づかいは「です・ます」の丁寧語。日本語で、チャットの画面で読みやすく答える。"
-              "長さは聞かれたことに合わせてよい。手順や並べるものは「- 」の箇条書きにしてよい。表・見出し・コードの囲みは使わない。"
-              "「@画面」の指示は書かない。")
+              "長さは聞かれたことに合わせてよい。画面は Markdown を表示できるので、箇条書き（- ）・番号つきの手順（1. ）・表・"
+              "太字（**）・コードの囲み（```）・見出し（### ）を、読みやすくなるときだけ使ってよい。「@画面」の指示は書かない。"
+              + "最後の行に、相手が次に聞きそうな短い質問を2〜3個、「候補：質問｜質問｜質問」の形で書いてよい（無くてもよい）。")
 SPOKEN = "返事はそのまま日本語で読み上げられます。"
 WRITTEN = "返事はチャットの画面に文字で出ます（読み上げません）。"
 STYLE = threading.local()  # 今の作業の糸が、チャットから頼まれた分か（Assistant.chatting）
@@ -57,7 +58,37 @@ STYLE = threading.local()  # 今の作業の糸が、チャットから頼まれ
 
 # Claude の決まり（brain.py の VOICE_PROMPT）は会話の初めに渡すので、チャットの間は頼みの頭に添える
 CHAT_NOTE = ("（この頼みはチャットの画面から書かれました。今回は読み上げないので、話し方の決まりのうち文の数と記号の決まりは使わず、"
-             "読みやすい日本語で答えてください。箇条書きの「- 」は使ってよい。表と「@画面」の指示は書かない）\n")
+             "読みやすい日本語で答えてください。画面は Markdown を表示できるので、箇条書き・番号つきの手順・表・太字・コードの囲み・見出しを、"
+             "読みやすくなるときだけ使ってよい。「@画面」の指示は書かない。"
+             "最後の行に、相手が次に聞きそうな短い質問を2〜3個、「候補：質問｜質問｜質問」の形で書いてよい。"
+             "持ち主の予定・やることが関わる話は、今日のデイリー（{daily}）と Inbox.md を読んでから答える。"
+             "持ち主の好みや決めたことは Notes/Rayの覚え書き.md にある（関わる話なら読む）。「覚えて」と頼まれたら、"
+             "そこの「## 覚えていること」の下に「- {date} 内容」で書き足す）\n")
+
+
+def chat_note(now: datetime | None = None) -> str:
+    """Claude に添えるチャットの決まり（今日のデイリーの場所と、覚え書きの場所つき）"""
+    now = now or datetime.now()
+    return CHAT_NOTE.format(daily=now.strftime("%Y/%m/%d/デイリー.md"), date=now.strftime("%Y-%m-%d"))
+
+
+# 答えの最後の「候補：…｜…」の行（RayChat が、次に聞くことのボタンにする）
+SUGGEST_START_RE = re.compile(r"(?m)^\s*(?:\*\*)?(?:候補|次の候補|次に聞くこと)(?:\*\*)?\s*[:：]")
+SUGGEST_RE = re.compile(r"^\s*(?:\*\*)?(?:候補|次の候補|次に聞くこと)(?:\*\*)?\s*[:：]\s*(.+?)\s*$")
+
+
+def split_suggestions(text: str) -> tuple[str, list[str]]:
+    """答えの終わりの「候補：…」の行を取り出す（本文から消す）"""
+    lines = (text or "").rstrip().splitlines()
+    for k in range(len(lines) - 1, max(-1, len(lines) - 4), -1):  # 終わりの3行まで（空行をはさむことがある）
+        m = SUGGEST_RE.match(lines[k])
+        if m:
+            items = [re.sub(r"^[「『]|[」』]$", "", x.strip()) for x in re.split(r"[｜|／/]", m[1])]
+            items = [x[:40] for x in items if x][:3]
+            return "\n".join(lines[:k] + lines[k + 1:]).strip(), items
+    return text, []
+
+
 # チャットで選べる頭（RayChat の「答えるモデル」）。外の無料枠を選んでも、持ち主のデータの話は渡さない
 PICK_NAMES = {"auto": "おまかせ", "gemini": "Gemini", "claude": "Claude"}
 
@@ -1297,7 +1328,7 @@ class HybridBrain:
                     session = None  # 要約を渡して新しく始める（これまでの分を Claude に読み直させない）
                 print(f"（ローカルで依頼を変換しました：{rw.log['before_chars']}→{rw.log['after_chars']}字）")
         if chatting():
-            prompt = CHAT_NOTE + prompt  # 変換のあとに添える（変換で消えないように）
+            prompt = chat_note() + prompt  # 変換のあとに添える（変換で消えないように）
         started = time.monotonic()
         res = self.claude.ask(prompt, on_text, session_id=session, confirmed=confirmed)
         if is_limit(res) and not self.cut.is_set():

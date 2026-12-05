@@ -29,7 +29,8 @@ def parse(line: str) -> dict | None:
         try:
             d = json.loads(line[1:].strip())
             return {"kind": "answer", "text": str(d.get("text") or ""), "by": str(d.get("by") or ""),
-                    "note": str(d.get("note") or "")}
+                    "note": str(d.get("note") or ""),
+                    "suggest": [str(x)[:40] for x in d.get("suggest") or [] if isinstance(x, str)][:3]}
         except (ValueError, AttributeError):
             return None
     for mark, kind in (("🎙", "you"), ("🔊", "ray"), ("📨", "notice")):
