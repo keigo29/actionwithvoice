@@ -1011,6 +1011,16 @@ class HybridBrain:
         self.pick = ""       # チャットで選んだ頭（auto・groq などの無料枠の名前・gemini・claude）。Assistant.chatting が入れる
         self.pick_note = ""  # 選んだ頭で答えなかった理由（チャットの吹き出しの下に出す）
 
+    def conv_state(self) -> dict:
+        """会話の続き（RayChat のチャットごとに入れかえる）"""
+        return {"conv": self.conv, "claude_session": self.claude_session,
+                "history": [list(h) for h in self.history], "unseen": [list(u) for u in self.unseen]}
+
+    def set_conv_state(self, d: dict) -> None:
+        self.conv, self.claude_session = d.get("conv"), d.get("claude_session")
+        self.history = [tuple(h) for h in d.get("history", []) if len(h) == 3]
+        self.unseen = [tuple(u) for u in d.get("unseen", []) if len(u) == 2]
+
     def choices(self) -> list[dict]:
         """チャットで選べる頭。おまかせ・速い無料枠（free.first）・Gemini・Claude。使えないものは ready=False"""
         out = [{"id": "auto", "name": PICK_NAMES["auto"], "ready": True}]

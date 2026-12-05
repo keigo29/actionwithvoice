@@ -159,27 +159,32 @@ class RemoteRay:
         self.worker: threading.Thread | None = None
         self.lock = threading.Lock()
 
-    def ask(self, text: str, quiet: bool = False, chat: bool = False, pick: str = "") -> None:
-        """chat：チャットの画面（RayChat）からの頼み。quiet なら声にせず、文字だけで答える。pick は選んだ頭"""
-        self._start(text, quiet, chat, pick)
+    chats = None  # RayChat のチャット（chats.Chats）。thread を指定した頼みは、そのチャットの中で答える
+
+    def ask(self, text: str, quiet: bool = False, chat: bool = False, pick: str = "", thread: str = "") -> None:
+        """chat：チャットの画面（RayChat）からの頼み。quiet なら声にせず、文字だけで答える。pick は選んだ頭
+        thread：RayChat のチャットの番号。空なら声の Ray と同じ会話"""
+        self._start(text, quiet, chat, pick, thread)
 
     def audio(self, frames: bytes) -> None:
         """iPhone の音声認識が使えないとき：録った声を、ここの Whisper で文字にする"""
         self._start(frames)
 
-    def _start(self, what: str | bytes, quiet: bool = False, chat: bool = False, pick: str = "") -> None:
+    def _start(self, what: str | bytes, quiet: bool = False, chat: bool = False, pick: str = "", thread: str = "") -> None:
         with self.lock:
             if self.worker and self.worker.is_alive():
                 self.a.interrupt()
                 self.worker.join(timeout=5)
-            self.worker = threading.Thread(target=self._run, args=(what, quiet, chat, pick), daemon=True)
+            self.worker = threading.Thread(target=self._run, args=(what, quiet, chat, pick, thread), daemon=True)
             self.worker.start()
 
-    def _run(self, what: str | bytes, quiet: bool = False, chat: bool = False, pick: str = "") -> None:
+    def _run(self, what: str | bytes, quiet: bool = False, chat: bool = False, pick: str = "", thread: str = "") -> None:
         self.a.busy.set()
         try:
             if isinstance(what, bytes):
                 self.a.handle_audio(what)
+            elif chat and thread and self.chats is not None:
+                self._in_thread(what, quiet, pick, thread)
             elif chat:
                 with self.a.chatting(quiet=quiet, pick=pick):
                     self.a.handle_text(what)
@@ -194,6 +199,25 @@ class RemoteRay:
         finally:
             self.a.busy.clear()
 
+    def _in_thread(self, text: str, quiet: bool, pick: str, thread: str) -> None:
+        """RayChat のチャット1つの中で答えて、やり取りと会話の続きを、そのチャットに残す"""
+        state = self.chats.state(thread)
+        if state is None:
+            print("そのチャットは見つかりませんでした（消されたかもしれません）")
+            self.a.hub.set(state="idle", text="")
+            return
+        self.chats.add(thread, "you", text)
+        self.a.hub.set(thread=thread)  # 画面は、このチャットにだけ「考えています」を出す
+        answer = None
+        try:
+            with self.a.chatting(quiet=quiet, pick=pick), self.a.thread(state):
+                answer = self.a.handle_text(text)
+        finally:
+            r = self.a.last_reply or {"text": answer or "", "by": "ray" if answer else ""}
+            self.chats.add(thread, "ray", r.get("text") or "（止めました）", state=self.a.thread_state,
+                           by=r.get("by"), note=r.get("note"))
+            self.a.hub.set(thread="", chats=time.time())  # 画面に、チャットが変わったことを知らせる
+
     def stop(self) -> None:
         self.a.interrupt()
         self.a.hub.set(state="idle", text="")
@@ -202,7 +226,7 @@ class RemoteRay:
 class TypedRay(RemoteRay):
     """机の Ray の入力欄からの頼み。声の頼みと同時に動かないよう、同じ作業の糸を使う"""
 
-    def ask(self, text: str, quiet: bool = False, chat: bool = False, pick: str = "") -> None:
+    def ask(self, text: str, quiet: bool = False, chat: bool = False, pick: str = "", thread: str = "") -> None:
         with self.lock:
             if self.a.busy.is_set() or (self.a.worker and self.a.worker.is_alive()):
                 self.a.interrupt()
@@ -210,7 +234,7 @@ class TypedRay(RemoteRay):
                     self.a.worker.join(timeout=5)
             else:
                 self.a.speaker.stop()
-            self.a.worker = threading.Thread(target=self._run, args=(text, quiet, chat, pick), daemon=True)
+            self.a.worker = threading.Thread(target=self._run, args=(text, quiet, chat, pick, thread), daemon=True)
             self.a.worker.start()
 
 
@@ -278,6 +302,8 @@ def run(cfg: dict) -> None:
     sounds = sfx.Sfx(cfg)  # ここでは鳴らさない。iPhone に渡す音のファイルを作るだけ
     assistant = Assistant(cfg, brain, RemoteSpeaker(hub, voice), hub)
     remote = RemoteRay(assistant)
+    from .chats import Chats
+    remote.chats = Chats(cfg["ui"].get("chats_dir", "~/.ray/chats"))  # RayChat のチャット（机の Ray と同じ場所）
     if cfg["ui"].get("usage", True):
         from .usage import UsageWatcher
         UsageWatcher(hub, gemini=getattr(brain, "gemini", None), search=getattr(brain, "search", None),
@@ -285,7 +311,7 @@ def run(cfg: dict) -> None:
     serve(hub, s["port"], host=s["listen"],
           on_notify=assistant.notify if cfg["notify"]["enabled"] else None, notify_cfg=cfg["notify"],
           remote={"token": s["token"], "ask": remote.ask, "stop": remote.stop, "audio": remote.audio,
-                  "log": talk.since, "brains": getattr(brain, "choices", None),
+                  "log": talk.since, "brains": getattr(brain, "choices", None), "chats": remote.chats,
                   "voice": voice.get if voice else None, "sfx": lambda name: sounds.paths.get(name), "volume": sounds.volume},
           chat=cfg["ui"].get("chat_dir"))
     print(f"Ray（サーバー）を起動しました：http://{s['listen']}:{s['port']}/  （iPhone では tailscale serve の https のアドレスで開く）")

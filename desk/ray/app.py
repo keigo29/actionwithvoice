@@ -103,6 +103,8 @@ class Assistant:
         self.vision = None  # 見つける枠の準備（vision.Vision）。手で操作するモードにも使う
         self.gesture_id = 0
         self.announce_lock = threading.Lock()  # 知らせと声かけが重ならないように
+        self.last_reply: dict | None = None  # 直前の答えの全文と、答えた頭（RayChat のチャットに残す）
+        self.thread_state: dict | None = None  # RayChat のチャットで答え終わった時の、会話の続き
         self.quiet = 0  # チャットの画面からの頼みを、文字だけで答えている数（quietly）
         self.quiet_lock = threading.Lock()
         self.loud = None
@@ -142,6 +144,34 @@ class Assistant:
                 local.STYLE.chat = False
                 if hasattr(self.brain, "pick"):
                     self.brain.pick = ""
+
+    def conv_state(self) -> dict:
+        """会話の続き（チャットごとに入れかえる）：Claude などのセッションと、頭が持っているやり取り"""
+        d = {"session_id": self.session_id, "awaiting_confirm": self.awaiting_confirm}
+        if hasattr(self.brain, "conv_state"):
+            d["brain"] = self.brain.conv_state()
+        return d
+
+    def set_conv_state(self, d: dict) -> None:
+        self.session_id = d.get("session_id")
+        self.awaiting_confirm = bool(d.get("awaiting_confirm"))
+        if hasattr(self.brain, "set_conv_state"):
+            self.brain.set_conv_state(d.get("brain") or {})
+
+    @contextlib.contextmanager
+    def thread(self, state: dict):
+        """RayChat のチャット1つの中で答える。終わったら、声の Ray の会話の続きに戻す
+        チャットは時間がたっても続きとして扱う（声は conversation_timeout で新しい話になる）。終わった時の続きは thread_state に残す"""
+        saved, last = self.conv_state(), self.last
+        self.set_conv_state(state or {})
+        self.last = self.clock() if (state or {}).get("session_id") else -1e9
+        self.thread_state = None
+        try:
+            yield
+        finally:
+            self.thread_state = self.conv_state()
+            self.set_conv_state(saved)
+            self.last = last
 
     # --- 割り込み（キーを押した・呼ばれた） ---
     def interrupt(self) -> None:
@@ -307,6 +337,7 @@ class Assistant:
             self.hub.set(state="idle", text="")
             return None
         print(f"🎙 {question}")
+        self.last_reply = None
 
         self.cut.clear()
         if RESET_RE.match(question):
@@ -424,8 +455,11 @@ class Assistant:
                         "action": done.log if done else None})
         # チャットの画面（RayChat）用：書き方を残した答えの全文と、答えた頭。声で聞いた分も出す
         # 読み上げ用に直す前（改行・箇条書き・英字を残す）。画面の指示の行だけ消す
-        print("💬 " + json.dumps({"text": (scenes.strip_directives(raw) or "").strip() or res.answer, "by": getattr(res, "by", "") or "",
-                                  "note": getattr(self.brain, "pick_note", "") or ""}, ensure_ascii=False))
+        # 改行は残す（strip_directives は読み上げ用に1つの文へつなぐので使わない）
+        kept = "\n".join(l for l in scenes.normalize(raw or "").splitlines() if not scenes.DIRECTIVE_RE.match(l)).strip()
+        self.last_reply = {"text": kept or res.answer, "by": getattr(res, "by", "") or "",
+                           "note": getattr(self.brain, "pick_note", "") or ""}
+        print("💬 " + json.dumps(self.last_reply, ensure_ascii=False))
         self.speaker.wait(timeout=120)
         extra = {}
         if self.awaiting_confirm:

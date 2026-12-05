@@ -193,3 +193,85 @@ class AnswerLineTest(unittest.TestCase):
         self.assertIn("- 二行目", item["text"])
         from ray import local
         self.assertFalse(local.STYLE.chat)  # 終わったら声の書き方に戻す
+
+
+class ChatsTest(unittest.TestCase):
+    """RayChat のチャット（ChatGPT のように話ごとに分ける）"""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        from ray.chats import Chats
+        self.chats = Chats(Path(self.dir.name) / "chats")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_store(self):
+        c = self.chats.create()
+        self.assertEqual(c["title"], "新しいチャット")
+        self.chats.add(c["id"], "you", "添付画像を確認して、質問に答えてください。画像の場所：/x.png。質問：この花の名前は？")
+        self.chats.add(c["id"], "ray", "ツバキです。", state={"session_id": "s1"}, by="gemini", note="")
+        got = self.chats.get(c["id"])
+        self.assertEqual(got["title"], "この花の名前は？")  # 最初の頼みが題になる
+        self.assertEqual([m["role"] for m in got["messages"]], ["you", "ray"])
+        self.assertEqual(got["messages"][1]["by"], "gemini")
+        self.assertNotIn("note", got["messages"][1])
+        self.assertEqual(self.chats.state(c["id"]), {"session_id": "s1"})
+        self.assertTrue(self.chats.rename(c["id"], "花"))
+        self.assertEqual(self.chats.list()[0]["title"], "花")
+        self.assertIsNone(self.chats.get("../../etc"))
+        self.assertTrue(self.chats.delete(c["id"]))
+        self.assertEqual(self.chats.list(), [])
+
+    def test_each_chat_keeps_its_own_conversation(self):
+        hub, sp = StateHub(), FakeSpeaker()
+        b = FakeBrain(["一つ目。", "二つ目。", "三つ目。", "四つ目。"])
+        a = Assistant(cfg(), b, sp, hub, log=lambda *x, **k: None)
+        ray = server.RemoteRay(a)
+        ray.chats = self.chats
+        x, y = self.chats.create()["id"], self.chats.create()["id"]
+        ray._run("声の話", quiet=False)                     # 声の Ray の会話
+        ray._run("Xの話", quiet=True, chat=True, thread=x)  # 新しいチャット：前の会話を持ち込まない
+        self.assertIsNone(b.calls[1]["session_id"])
+        ray._run("Xの続き", quiet=True, chat=True, thread=x)
+        self.assertEqual(b.calls[2]["session_id"], "sess")  # 同じチャットの続き
+        ray._run("Yの話", quiet=True, chat=True, thread=y)
+        self.assertIsNone(b.calls[3]["session_id"])
+        self.assertEqual(a.session_id, "sess")              # 声の Ray の会話の続きは、そのまま
+        msgs = self.chats.get(x)["messages"]
+        self.assertEqual([(m["role"], m["text"]) for m in msgs],
+                         [("you", "Xの話"), ("ray", "二つ目。"), ("you", "Xの続き"), ("ray", "三つ目。")])
+        self.assertEqual(sp.said, ["一つ目。"])             # チャットは声にしない
+        self.assertEqual(hub.state["thread"], "")
+
+    def test_api(self):
+        srv = serve(StateHub(), 0, local={"ask": lambda *a, **k: None, "stop": None, "chats": self.chats})
+        base = f"http://localhost:{srv.server_address[1]}"
+        h = {"X-Ray": "1", "Content-Type": "application/json"}
+        try:
+            code, body = get(base, "/api/chats", b"{}", h)
+            cid = json.loads(body)["id"]
+            self.assertEqual(json.loads(get(base, "/api/chats", headers=h)[1])["chats"][0]["id"], cid)
+            self.assertEqual(get(base, f"/api/chats/{cid}/rename", json.dumps({"title": "買い物"}).encode(), h)[0], 200)
+            self.assertEqual(json.loads(get(base, f"/api/chats/{cid}", headers=h)[1])["title"], "買い物")
+            self.assertEqual(get(base, "/api/chats/xyz", headers=h)[0], 404)
+            self.assertEqual(get(base, "/api/chats")[0], 403)  # 決まったヘッダーが要る
+            self.assertEqual(get(base, "/api/ask", json.dumps({"text": "a", "chat": True, "thread": "../x"}).encode(), h)[0], 400)
+            self.assertEqual(get(base, f"/api/chats/{cid}/delete", b"{}", h)[0], 200)
+            self.assertEqual(get(base, f"/api/chats/{cid}", headers=h)[0], 404)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_phone_can_add_icon_before_login(self):
+        srv = serve(StateHub(), 0, chat=self.dir.name, remote={"token": TOKEN, "ask": None, "stop": None, "chats": self.chats})
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        try:
+            code, body = get(base, "/chat/icon-512.png")  # RayChat のアイコンが無ければ Ray のアイコン
+            self.assertEqual((code, body[:4]), (200, b"\x89PNG"))
+            self.assertEqual(get(base, "/api/chats", headers={"X-Ray": "1"})[0], 401)
+            m = json.loads(get(base, "/chat.webmanifest")[1])
+            self.assertIn("/chat/icon-512.png", m["icons"][-1]["src"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
