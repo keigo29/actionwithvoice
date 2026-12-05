@@ -46,6 +46,40 @@ WEEKDAYS = "月火水木金土日"
 
 SPEAK_RULES = "話し方：言葉づかいは「です・ます」の丁寧語。タメ口や「〜わ」「〜のよ」「〜だね」のようなくだけた語尾は使わない。日本語だけ。全部で3文まで。1文は40字くらいまで。記号は「、」「。」「？」だけ。アルファベット、箇条書き、Markdown は使わない。"
 
+# チャットの画面（RayChat）から書いて頼まれた間は、読み上げ用の決まりの代わりに、こちらを使う（2026-12-05 決定）
+CHAT_RULES = ("書き方：言葉づかいは「です・ます」の丁寧語。日本語で、チャットの画面で読みやすく答える。"
+              "長さは聞かれたことに合わせてよい。手順や並べるものは「- 」の箇条書きにしてよい。表・見出し・コードの囲みは使わない。"
+              "「@画面」の指示は書かない。")
+SPOKEN = "返事はそのまま日本語で読み上げられます。"
+WRITTEN = "返事はチャットの画面に文字で出ます（読み上げません）。"
+STYLE = threading.local()  # 今の作業の糸が、チャットから頼まれた分か（Assistant.chatting）
+
+
+# Claude の決まり（brain.py の VOICE_PROMPT）は会話の初めに渡すので、チャットの間は頼みの頭に添える
+CHAT_NOTE = ("（この頼みはチャットの画面から書かれました。今回は読み上げないので、話し方の決まりのうち文の数と記号の決まりは使わず、"
+             "読みやすい日本語で答えてください。箇条書きの「- 」は使ってよい。表と「@画面」の指示は書かない）\n")
+# チャットで選べる頭（RayChat の「答えるモデル」）。外の無料枠を選んでも、持ち主のデータの話は渡さない
+PICK_NAMES = {"auto": "おまかせ", "gemini": "Gemini", "claude": "Claude"}
+
+
+def chatting() -> bool:
+    return bool(getattr(STYLE, "chat", False))
+
+
+def speak_rules() -> str:
+    return CHAT_RULES if chatting() else SPEAK_RULES
+
+
+def for_chat(system: str) -> str:
+    """チャットの間は「読み上げられます」を「文字で出ます」に置きかえる"""
+    return system.replace(SPOKEN, WRITTEN) if chatting() else system
+
+
+def screen_lite(cfg: dict, data: str = "") -> str:
+    """説明や手順に画面（手順・表・図）をつける決まり。チャットの間は、画面が無いのでつけない"""
+    return SCREEN_LITE if (not data and not chatting() and cfg.get("ui", {}).get("enabled", True)) else ""
+
+
 LOCAL_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま日本語で読み上げられます。
 今は{now}です。
 あなたが自分で答えてよいのは、あいさつ、お礼、ひとことの雑談、日付や時刻{data_ok}だけです。
@@ -815,13 +849,12 @@ class GeminiBrain(_Cancelable):
             contents += [{"role": "user", "parts": [{"text": q}]}, {"role": "model", "parts": [{"text": a}]}]
         contents.append({"role": "user", "parts": [{"text": text}]})
         if search:
-            system = GEMINI_SEARCH_PROMPT.format(now=_now_text(self.now()), rules=SPEAK_RULES)
+            system = GEMINI_SEARCH_PROMPT.format(now=_now_text(self.now()), rules=speak_rules())
         else:
-            system = GEMINI_PROMPT.format(now=_now_text(self.now()), rules=SPEAK_RULES, data=(
+            system = GEMINI_PROMPT.format(now=_now_text(self.now()), rules=speak_rules(), data=(
                 f"\n持ち主の体調・健康の記録（これを元に答える。聞かれた期間だけの話をする。数は書いてあるものをそのまま使い、自分で計算しない。無いことは無いと言う）：\n{data}" if data else ""))
-            if not data and self.cfg.get("ui", {}).get("enabled", True):
-                system += SCREEN_LITE  # 説明や手順には、画面（手順・表・図）をつける
-        return self._run(system, contents, on_text, search)
+            system += screen_lite(self.cfg, data)  # 説明や手順には、画面（手順・表・図）をつける
+        return self._run(for_chat(system), contents, on_text, search)
 
     def summarize(self, system: str, history: list[tuple[str, str]], text: str,
                   on_text: Callable[[str], None]) -> str | None:
@@ -942,6 +975,39 @@ class HybridBrain:
         self.history: list[tuple[str, str, str]] = []  # (質問, 答え, 答えた頭脳)
         self.unseen: list[tuple[str, str]] = []         # Claude がまだ知らない、ほかで答えたやり取り
         self.cut = threading.Event()
+        self.pick = ""       # チャットで選んだ頭（auto・groq などの無料枠の名前・gemini・claude）。Assistant.chatting が入れる
+        self.pick_note = ""  # 選んだ頭で答えなかった理由（チャットの吹き出しの下に出す）
+
+    def choices(self) -> list[dict]:
+        """チャットで選べる頭。おまかせ・速い無料枠（free.first）・Gemini・Claude。使えないものは ready=False"""
+        out = [{"id": "auto", "name": PICK_NAMES["auto"], "ready": True}]
+        ready = {t["name"] for t in self.free.available()}
+        for name in list(self.free.c.get("first") or [])[:1]:
+            out.append({"id": name, "name": name.capitalize() if name.islower() else name, "ready": name in ready})
+        out.append({"id": "gemini", "name": "Gemini", "ready": bool(self.gemini.available())})
+        out.append({"id": "claude", "name": "Claude", "ready": True})
+        return out
+
+    def _picked(self, text: str, outside_ok: list[tuple[str, str]], on_text: Callable[[str], None]) -> Result | None:
+        """チャットで外の頭（無料枠・Gemini）を選んだとき。持ち主のデータの話は渡さず、いつもの振り分けに戻す"""
+        pick = self.pick
+        name = PICK_NAMES.get(pick) or (pick.capitalize() if pick.islower() else pick)
+        if (needs_claude(text) or health_kinds(text) or owns(text, self.cfg["cmd_dir"]) or needs_search(text)
+                or text.startswith("添付画像") or recall.wants(text) or continues_claude(self.history, text)):
+            self.pick_note = f"持ち主の記録や調べものが要る話なので、{name}ではなく、いつもの振り分けで答えました"
+            return None
+        if pick == "gemini":
+            answer = self.gemini.ask(outside_ok, text, on_text) if self.gemini.available() else None
+            by = "gemini"
+        else:
+            answer = self.free.ask(outside_ok, text, on_text, max_tiers=1, cut=self.cut, only=[pick],
+                                   timeout=self.cfg.get("free", {}).get("chat_timeout", 10))
+            by = self.free.last_by
+        if answer and by:
+            return self._done(text, answer, by)
+        if not self.cut.is_set():
+            self.pick_note = f"{name}が使えなかったので、いつもの振り分けで答えました"
+        return None
 
     def warm(self, block: bool = False) -> None:
         if self.use_local:
@@ -955,10 +1021,14 @@ class HybridBrain:
                  data: str = "") -> Result | None:
         """free.first の段（Groq）→ Gemini 無料枠 → ほかの無料枠。合わせて voice_max_tiers 段まで。だめなら None（Claude へ）"""
         budget = self.cfg.get("free", {}).get("voice_max_tiers", 2)
+        timeout = None
+        if chatting():  # チャットは少し待てるので、無料枠をぜんぶ試してから Claude へ（Claude を使う回数を減らす）
+            budget = len(self.free.tiers()) + 1
+            timeout = self.cfg.get("free", {}).get("chat_timeout", 10)
         first = list(self.free.c.get("first") or [])
         if first and budget > 0:
             # 速い段（Groq）を Gemini より先に。答えなければ、いつもの順（Gemini → 残りの段）
-            answer = self.free.ask(history, text, on_text, max_tiers=1, data=data, cut=self.cut, only=first)
+            answer = self.free.ask(history, text, on_text, max_tiers=1, data=data, cut=self.cut, only=first, timeout=timeout)
             if answer and self.free.last_by:
                 return self._done(text, answer, self.free.last_by)
             if self.free.tried:
@@ -976,7 +1046,7 @@ class HybridBrain:
                 return None  # 自分では無理（持ち主のデータ・作業がいる）と返した：ほかの無料枠でも同じなので Claude へ
         if self.cut.is_set() or budget <= 0:
             return None
-        answer = self.free.ask(history, text, on_text, max_tiers=budget, data=data, cut=self.cut, skip=first)
+        answer = self.free.ask(history, text, on_text, max_tiers=budget, data=data, cut=self.cut, skip=first, timeout=timeout)
         if answer and self.free.last_by:
             return self._done(text, answer, self.free.last_by)
         return None
@@ -1011,11 +1081,20 @@ class HybridBrain:
         # 外（Gemini・無料枠）に渡すのは、Claude と Cmd の Codex が答えたもの（お金・予定などを含みうる）を除いたやり取りだけ
         outside_ok = [(q, a) for q, a, by in self.history if by not in ("claude", "codex_cmd")]
         tried_cmd = False  # Codex（Cmd）をもう試したか
+        self.pick_note = ""
+        pick = self.pick if chatting() else ""
+        if pick and pick not in ("auto", "claude") and not confirmed:
+            res = self._picked(text, outside_ok, on_text)
+            if res:
+                return res
+            if self.cut.is_set():
+                return Result(answer="", session_id=self.conv, is_error=True, by=pick)
 
         # 「先ほどの話」：保存してある会話を読み直して、Claude にだけ渡す
         past = recall.recent(self.cfg) if not confirmed and recall.wants(text) else []
         # 添付画像は、画像を読める Claude に回す
         reply = not confirmed and (bool(past) or text.startswith("添付画像") or continues_claude(self.history, text))
+        reply = reply or (pick == "claude" and not confirmed)  # チャットで Claude を選んだ：ほかの段を飛ばして Claude へ
         # コードの話（と、Codex の問いかけへの返事）は、Claude より先に Codex へ。だめなら下で Claude
         if self.use_codex and not confirmed and not reply and (
                 is_code(text) or continues_claude(self.history, text, by="codex")):
@@ -1165,6 +1244,8 @@ class HybridBrain:
                 if rw.fresh:
                     session = None  # 要約を渡して新しく始める（これまでの分を Claude に読み直させない）
                 print(f"（ローカルで依頼を変換しました：{rw.log['before_chars']}→{rw.log['after_chars']}字）")
+        if chatting():
+            prompt = CHAT_NOTE + prompt  # 変換のあとに添える（変換で消えないように）
         started = time.monotonic()
         res = self.claude.ask(prompt, on_text, session_id=session, confirmed=confirmed)
         if is_limit(res) and not self.cut.is_set():

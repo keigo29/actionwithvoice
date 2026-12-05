@@ -112,3 +112,84 @@ class ChatPageTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChatRouteTest(unittest.TestCase):
+    """チャットの間だけの振り分け：無料枠をぜんぶ試す・チャット用の書き方・選んだ頭"""
+
+    def setUp(self):
+        from ray import local
+        self.local = local
+        local.STYLE.chat = True
+
+    def tearDown(self):
+        self.local.STYLE.chat = False
+
+    def test_chat_tries_every_free_tier_before_claude(self):
+        from tests.test_freetier import FakeGeminiHttp, FakeHttp, hybrid
+        http = FakeHttp({"groq": [500], "mistral": [500], "cloudflare": [["クラウドフレアです。"]]})
+        h, claude = hybrid(FakeGeminiHttp([503]), http)
+        res = h.ask("フランスの首都は？", lambda t: None)
+        self.assertEqual(res.by, "cloudflare")  # 声なら2段で Claude（test_voice_answers_try_at_most_two_tiers）
+        self.assertEqual(claude.calls, [])
+        system = http.calls[0][1]["messages"][0]["content"]
+        self.assertIn("チャットの画面", system)
+        self.assertNotIn("読み上げられます", system)
+        self.assertNotIn("@画面", system.split("書き方")[0])
+
+    def test_pick_claude_skips_free_tiers(self):
+        from tests.test_freetier import FakeGeminiHttp, FakeHttp, hybrid
+        http = FakeHttp({"groq": [["来ません。"]]})
+        h, claude = hybrid(FakeGeminiHttp([["来ません。"]]), http)
+        h.pick = "claude"
+        self.assertEqual(h.ask("フランスの首都は？", lambda t: None).by, "claude")
+        self.assertEqual(http.calls, [])
+        self.assertIn("チャットの画面から", claude.calls[0]["text"] if isinstance(claude.calls[0], dict) else str(claude.calls[0]))
+
+    def test_pick_gemini_goes_first(self):
+        from tests.test_freetier import FakeGeminiHttp, FakeHttp, hybrid
+        http = FakeHttp({"groq": [["来ません。"]]})
+        h, claude = hybrid(FakeGeminiHttp([["パリです。"]]), http)
+        h.pick = "gemini"
+        self.assertEqual(h.ask("フランスの首都は？", lambda t: None).by, "gemini")
+        self.assertEqual(http.calls, [])
+        self.assertEqual(h.pick_note, "")
+
+    def test_picked_outside_never_gets_private_talk(self):
+        from tests.test_freetier import FakeGeminiHttp, FakeHttp, hybrid
+        http = FakeHttp({"groq": [["来ません。"]]})
+        h, claude = hybrid(FakeGeminiHttp([["来ません。"]]), http)
+        h.pick = "groq"
+        res = h.ask("今月の家計の残高は？", lambda t: None)
+        self.assertEqual(res.by, "claude")
+        self.assertEqual(http.calls, [])
+        self.assertIn("いつもの振り分け", h.pick_note)
+
+    def test_choices(self):
+        from tests.test_freetier import FakeGeminiHttp, FakeHttp, hybrid
+        h, _ = hybrid(FakeGeminiHttp([]), FakeHttp({}))
+        ids = [c["id"] for c in h.choices()]
+        self.assertEqual(ids, ["auto", "groq", "gemini", "claude"])
+
+    def test_voice_is_unchanged_outside_chat(self):
+        self.local.STYLE.chat = False
+        self.assertIn("読み上げ", self.local.for_chat(self.local.GEMINI_PROMPT))
+        self.assertEqual(self.local.speak_rules(), self.local.SPEAK_RULES)
+
+
+class AnswerLineTest(unittest.TestCase):
+    def test_full_answer_with_brain_reaches_the_chat(self):
+        import contextlib
+        import io
+        from ray.talklog import parse
+        out = io.StringIO()
+        a = Assistant(cfg(), FakeBrain(["一行目です。\n- 二行目"]), FakeSpeaker(), StateHub(), log=lambda *x, **k: None)
+        with contextlib.redirect_stdout(out):
+            with a.chatting(quiet=True, pick="claude"):
+                a.handle_text("教えて")
+        line = next(ln for ln in out.getvalue().splitlines() if ln.startswith("💬"))
+        item = parse(line)
+        self.assertEqual(item["kind"], "answer")
+        self.assertIn("- 二行目", item["text"])
+        from ray import local
+        self.assertFalse(local.STYLE.chat)  # 終わったら声の書き方に戻す

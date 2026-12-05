@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 import time
@@ -24,6 +25,13 @@ def parse(line: str) -> dict | None:
     line = line.strip()
     if not line or _SKIP_RE.search(line):
         return None
+    if line.startswith("💬"):  # 答えの全文（チャットの画面が、1文ずつの吹き出しを置きかえる）
+        try:
+            d = json.loads(line[1:].strip())
+            return {"kind": "answer", "text": str(d.get("text") or ""), "by": str(d.get("by") or ""),
+                    "note": str(d.get("note") or "")}
+        except (ValueError, AttributeError):
+            return None
     for mark, kind in (("🎙", "you"), ("🔊", "ray"), ("📨", "notice")):
         if line.startswith(mark):
             text = line[len(mark):].strip()

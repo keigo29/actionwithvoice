@@ -103,6 +103,7 @@ DEFAULTS: dict = {
         "voice_max_tiers": 2,    # 3段だと、だめなときに Claude まで最大20秒待った（2026-12-05 に2段へ）
         "health_outside": False,
         "timeout": 4,            # つながって返事が始まるまでの上限（秒）。だめな段で長く待たない
+        "chat_timeout": 10,      # チャット（RayChat）のときの上限（秒）。チャットは段をぜんぶ試す（voice_max_tiers は使わない）
         # Gemini より先に試す段（検索のいらない、ふつうの話だけ）。Groq は出だし約0.5秒（Gemini は1〜6秒。2026-12-05 に測定）
         "first": ["groq"],
         "history": 6,
