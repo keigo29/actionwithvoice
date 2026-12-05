@@ -29,6 +29,7 @@ jobs:
       - name: Ray（desk）のテスト
         working-directory: desk
         run: |
+          pip install cryptography  # RayChat の知らせ（ray/push.py）の暗号
           git config --global user.name test
           git config --global user.email test@example.com
           python3 -m unittest discover -s tests -t . -v

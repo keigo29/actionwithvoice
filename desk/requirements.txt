@@ -10,3 +10,5 @@ mlx-whisper; sys_platform == "darwin" and platform_machine == "arm64"
 # openwakeword
 # ウェブページの写真（入れたあと playwright install chromium）
 playwright
+# RayChat の知らせ（Web Push の暗号）
+cryptography

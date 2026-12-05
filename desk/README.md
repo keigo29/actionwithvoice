@@ -135,6 +135,16 @@ Siri と Siri アプリのように、同じ Ray を文字で使うチャット�
   - 受け口：`GET /api/chats`（一覧）・`GET /api/chats/<id>`・`POST /api/chats`（作る）・`POST /api/chats/<id>/rename`・`POST /api/chats/<id>/delete`。頼むときは `POST /api/ask` に `"thread": "<id>"`
   - チャットの中身はこの Mac だけに残る（Cmd の `Data/ray/` の記録は、これまでどおり1回ずつ残る）
 - **ホーム画面のアプリ（PWA）**：`/chat.webmanifest`（名前「Ray チャット」・アイコンは RayChat の `icon-*.png`）と、Service Worker `/chat-sw.js`（RayChat の `sw.js`。働く範囲は `/chat`）。アイコンと Service Worker は、ホーム画面に置くときにログインの前でも読める（秘密は無い）
+- **チャットに足したもの**（2026-12-05 決定）
+  - 少しずつ出す：チャットの中では、届いた文を状態の `partial` で画面に送り、答え終わったら全文に置きかえる
+  - 答えの書き方：チャットの間は Markdown（箇条書き・番号・表・太字・コードの囲み・見出し）を使ってよい。最後の行の「候補：…｜…」は、本文と読み上げから外して、次に聞くことのボタンにする（`local.split_suggestions`）
+  - 作り直す・直して送る：`/api/ask` に `"redo": true`。そのチャットの最後の頼みと答えを消し、頼む前の会話の続き（最後の頼みにだけ `before` で持つ）に戻してから頼み直す（`Chats.rewind`）
+  - 探す：`GET /api/chats?q=言葉`（題とやり取り）
+  - 覚えておく：Claude に添える決まりで、今日のデイリーと Inbox を読むこと、`Notes/Rayの覚え書き.md` を読み書きすることを伝える（Claude だけ。外の無料枠には渡さない）
+  - 知らせ（`ray/push.py`）：チャットの答えができたら、Web Push で端末に知らせる。中身は端末の鍵で暗号にする（RFC 8291。付録 A の見本どおりになることをテストで確かめた）。鍵と送り先は `~/.ray/push-key.pem`・`~/.ray/push.json`（自分だけ読める）。画面を見ている端末には送らない。**`pip install cryptography` が要る**（`requirements.txt`）
+- **タブ**（`ray/views.py`）：RayChat の予定・やること・記録（お金・筋トレ）。Cmd のクローンを読むだけで、AI は呼ばない。読む前に裏で `git pull`（1分に1回まで）
+  - `GET /api/view/calendar?month=YYYY-MM`・`/todos`・`/money?month=`・`/workout`。書き方の見本（README・AGENTS・CLAUDE・`Design/`・`Templates/`、コードの囲みの中）は、やること・予定に出さない
+  - 書くのは2つだけ：`POST /api/view/todo`（`[ ]`↔`[x]`。読んだ時から行が変わっていたら書かない）と `/api/view/todo/add`（Inbox.md の最後に足す）。書いたら Ray がそのファイルだけコミットする
 - チャットのとき（`"chat": true`）だけの振り分け（2026-12-05 決定。`Assistant.chatting`・`local.STYLE`）
   - 無料枠を段の数の上限なしで試してから Claude へ。1段の待ちは `[free] chat_timeout`（既定10秒。声は2段・4秒）
   - 話し方の決まりを `CHAT_RULES` に（長さ自由・箇条書き可・画面の指示なし）。Claude には頼みの頭に `CHAT_NOTE` を添える

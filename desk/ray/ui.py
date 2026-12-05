@@ -269,7 +269,8 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 return
             if body is None:  # GET
                 if not cid:
-                    self._json(200, {"chats": chats.list()})
+                    q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("q", [""])[0][:100]
+                    self._json(200, {"chats": chats.search(q)} if q.strip() else {"chats": chats.list()})
                     return
                 got = chats.get(cid)
                 self._json(200, got) if got else self._json(404, {"error": "そのチャットはありません"})
@@ -291,9 +292,77 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             else:
                 self._json(404, {"error": "使えません"})
 
+        def _views(self, to: dict, path: str, body: bytes | None) -> None:
+            """RayChat のタブ：GET /api/view/<calendar|todos|money|workout>?month=YYYY-MM
+            POST /api/view/todo {"source","line","raw","done"}（終わりにする・戻す）・/api/view/todo/add {"text","due"}"""
+            views = to.get("views")
+            if views is None:
+                self._json(404, {"error": "タブは使えません（Ray を新しくしてください）"})
+                return
+            kind = path[len("/api/view/"):]
+            if body is None:
+                q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).items()}
+                got = views.get(kind, q)
+                self._json(200, got) if got is not None else self._json(404, {"error": "そのタブはありません"})
+                return
+            try:
+                d = json.loads(body.decode("utf-8") or "{}")
+            except (UnicodeDecodeError, ValueError):
+                d = {}
+            d = d if isinstance(d, dict) else {}
+            if kind == "todo":
+                ok, msg = views.toggle(str(d.get("source") or ""), d.get("line") if isinstance(d.get("line"), int) else 0,
+                                       str(d.get("raw") or ""), d.get("done") is True)
+            elif kind == "todo/add":
+                ok, msg = views.add(str(d.get("text") or ""), str(d.get("due") or ""))
+            else:
+                self._json(404, {"error": "使えません"})
+                return
+            self._json(200 if ok else 409, {"ok": ok, "line": msg} if ok else {"ok": False, "error": msg})
+
+        def _push(self, to: dict, path: str, body: bytes | None) -> None:
+            """RayChat の知らせ：GET /api/push（使えるか・鍵）、POST /api/push/subscribe {"sub"}・unsubscribe・seen {"endpoint","visible"}"""
+            push = to.get("push")
+            if push is None:
+                self._json(200, {"enabled": False, "why": "この Ray では、知らせは使えません（Ray を新しくしてください）"})
+                return
+            if body is None:
+                q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                ep = q.get("endpoint", [""])[0]
+                self._json(200, {"enabled": push.ready, "why": push.why_not(), "key": push.public_key() if push.ready else "",
+                                 "subscribed": push.has(ep) if ep else False})
+                return
+            try:
+                d = json.loads(body.decode("utf-8") or "{}")
+            except (UnicodeDecodeError, ValueError):
+                d = {}
+            d = d if isinstance(d, dict) else {}
+            act = path[len("/api/push/"):]
+            if act == "subscribe":
+                ok = push.subscribe(d.get("sub") if isinstance(d.get("sub"), dict) else {})
+                self._json(200 if ok else 400, {"ok": ok} if ok else {"ok": False, "error": push.why_not() or "知らせの登録を確かめてください"})
+            elif act == "unsubscribe":
+                self._json(200, {"ok": push.unsubscribe(str(d.get("endpoint") or ""))})
+            elif act == "seen":
+                ep = str(d.get("endpoint") or "")
+                if push.has(ep):
+                    push.visible(ep, d.get("visible") is True)
+                self._json(200, {"ok": True})
+            elif act == "test":
+                n = push.notify("Ray チャット", "知らせが届くようになりました", "/chat", tag="test") if push.ready else 0
+                self._json(200 if n else 409, {"ok": bool(n), "sent": n} if n else {"ok": False, "error": "送れませんでした。もう一度オンにしてください"})
+            else:
+                self._json(404, {"error": "使えません"})
+
         def _command(self, path: str, to: dict, body: bytes) -> None:
             if path == "/api/chats" or path.startswith("/api/chats/"):
                 self._chats(to, path, body)
+                return
+            if path.startswith("/api/view/"):
+                self._views(to, path, body)
+                return
+            if path.startswith("/api/push/"):
+                self._push(to, path, body)
                 return
             if path == "/api/gesture":  # 手で操作するモードの入り切り（画面の G キー・手が見えなくなったとき）
                 try:
@@ -369,15 +438,18 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 quiet = d.get("quiet") is True  # 声にせず、文字だけで答える
                 pick = str(d.get("pick") or "")
                 thread = str(d.get("thread") or "")  # RayChat のチャットの番号（空なら声の Ray と同じ会話）
+                redo = d.get("redo") is True  # そのチャットの最後の頼みと答えを消して、頼み直す
             except (UnicodeDecodeError, ValueError, AttributeError):
-                text, chat, quiet, pick, thread = "", False, False, "", ""
+                text, chat, quiet, pick, thread, redo = "", False, False, "", "", False
             if not text:
                 self._json(400, {"error": "text が空です"})
                 return
             if not re.fullmatch(r"[a-z0-9_-]{0,32}", pick) or (thread and not CHAT_ID_RE.fullmatch(thread)):
                 self._json(400, {"error": "選んだ頭かチャットの番号を確認してください"})
                 return
-            if chat and thread:
+            if chat and thread and redo:
+                to["ask"](coarse_location(text)[:2000], quiet=quiet, chat=True, pick=pick, thread=thread, redo=True)
+            elif chat and thread:
                 to["ask"](coarse_location(text)[:2000], quiet=quiet, chat=True, pick=pick, thread=thread)
             elif chat:
                 to["ask"](coarse_location(text)[:2000], quiet=quiet, chat=True, pick=pick)
@@ -391,7 +463,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             path = self.path.split("?", 1)[0]
             live_paths = ("/api/live/token", "/api/live/memo", "/api/live/end", "/api/live/say") if local and local.get("live") else ()
             live_paths += ("/api/gesture",) if local and local.get("gesture") else ()
-            chats_path = path == "/api/chats" or path.startswith("/api/chats/")
+            chats_path = (path == "/api/chats" or path.startswith(("/api/chats/", "/api/view/", "/api/push/")))
             if local and not remote and (chats_path or path in ("/api/ask", "/api/stop", "/api/image", "/api/restart", "/api/quit") + live_paths):
                 self._local_post(path)
                 return
@@ -470,6 +542,11 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                     self._json(401, {"error": "ログインしてください"})
                 elif remote or self._from_screen():
                     self._chats(remote or local, path, None)
+            elif (path.startswith("/api/view/") or path == "/api/push") and (remote or local):  # RayChat のタブ・知らせ
+                if remote and self.headers.get("X-Ray") != "1":
+                    self._json(401, {"error": "ログインしてください"})
+                elif remote or self._from_screen():
+                    (self._views if path.startswith("/api/view/") else self._push)(remote or local, path, None)
             elif path == "/api/brains" and (remote or local):  # チャットで選べる頭
                 to = remote or local
                 if remote and self.headers.get("X-Ray") != "1":
