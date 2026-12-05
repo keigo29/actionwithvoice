@@ -1786,7 +1786,8 @@ async function send(text) {
     post("/api/ask", { text: `添付画像を確認して、質問に答えてください。画像の場所：${result.path}。質問：${text}` });
     return;
   }
-  if (/現在地|今いる場所|ここはどこ|ここから近い|近くの/.test(text)) {
+  // 現在地を使う言い方。近場の天気や施設検索も位置情報を付ける
+  if (/現在地|今いる場所|ここはどこ|ここから近い|近くの|周辺|この辺|このあたり|近所/.test(text)) {
     if (!navigator.geolocation) {
       post("/api/ask", { text: `${text}（この画面では位置情報を取得できません）` });
       return;
