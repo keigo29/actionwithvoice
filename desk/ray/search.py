@@ -187,8 +187,9 @@ class SearchBrain:
             log["error"] = "no_results"
             return Found(log=log)
         self.previous = query
-        system = SUMMARY_PROMPT.format(now=_now_text(self.now()), rules=self._rules(),
-                                       results=results_text(results, self.c["summary_results"]))
+        from .local import for_chat
+        system = for_chat(SUMMARY_PROMPT.format(now=_now_text(self.now()), rules=self._rules(),
+                                                results=results_text(results, self.c["summary_results"])))
         sources = [{"title": r["title"] or r["site"], "url": r["url"], "site": r["site"]}
                    for r in results[: self.cfg["gemini"].get("max_sources", 5)]]
         # 要約：Gemini 無料枠。だめなら Claude
@@ -202,8 +203,8 @@ class SearchBrain:
         return Found(log=log, to_claude=True)
 
     def _rules(self) -> str:
-        from .local import SPEAK_RULES
-        return SPEAK_RULES
+        from .local import speak_rules
+        return speak_rules()
 
     def _found(self, answer, by, log, sources, on_text) -> Found:
         on_text(_panel(sources))  # 調べたページの一覧を画面に出す（読み上げはしない）

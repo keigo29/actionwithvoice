@@ -130,6 +130,11 @@ Siri と Siri アプリのように、同じ Ray を文字で使うチャット�
 - RayChat を `~/RayChat` にクローンする（別の場所なら `config.toml` の `[ui] chat_dir`）と、Ray が `/chat` で出します。机の Ray は http://localhost:8765/chat 、iPhone はサーバーの Ray の `/chat`
 - チャットからの頼み（`POST /api/ask` に `"quiet": true`）は、声・効果音・あとで聞くのをやめて、文字だけで答えます（`Assistant.quietly`）。RayChat の「声でも答える」を入れると、ふだんどおり話します
 - 会話は `GET /api/log`（声で話した分も、知らせも出る）。サーバーの Ray でも、ログインした人だけに出します
+- 答えの全文と答えた頭は、ターミナルとログに `💬 {"text", "by", "note"}` の1行で出します（チャットが吹き出しの下に出す）
+- チャットのとき（`"chat": true`）だけの振り分け（2026-12-05 決定。`Assistant.chatting`・`local.STYLE`）
+  - 無料枠を段の数の上限なしで試してから Claude へ。1段の待ちは `[free] chat_timeout`（既定10秒。声は2段・4秒）
+  - 話し方の決まりを `CHAT_RULES` に（長さ自由・箇条書き可・画面の指示なし）。Claude には頼みの頭に `CHAT_NOTE` を添える
+  - 答える頭を選べる（`"pick"`：auto・`[free] first` の段・gemini・claude。選べるものは `GET /api/brains`）。外の頭を選んでも、持ち主のデータ・調べもの・画像・Claude との話の続きは渡さず、いつもの振り分けにして理由を `note` に残す。claude を選ぶと、ほかの段を飛ばす
 
 ## Ray から声をかける（朝・予定の前・夜）
 

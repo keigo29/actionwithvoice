@@ -135,18 +135,18 @@ class FreeTierBrain:
         return bool(self.tried) and self.tried[-1]["result"] == "handoff"
 
     def ask(self, history: list[tuple[str, str]], text: str, on_text: Callable[[str], None],
-            max_tiers: int | None = None, data: str = "", cut=None, only=None, skip=None) -> str | None:
-        """答えた文をつないで返す。どの段も答えなければ None（まだ何も話していない）"""
-        from .brain import SCREEN_LITE
-        from .local import GEMINI_PROMPT, SPEAK_RULES, _now_text
+            max_tiers: int | None = None, data: str = "", cut=None, only=None, skip=None,
+            timeout: float | None = None) -> str | None:
+        """答えた文をつないで返す。どの段も答えなければ None（まだ何も話していない）
+        timeout：返事が始まるまで待つ秒数（段ごとの timeout が無いとき。チャットは声より長く待つ）"""
+        from .local import GEMINI_PROMPT, _now_text, for_chat, screen_lite, speak_rules
 
         self.last_by, self.last_usage, self.tried = None, None, []
-        system = GEMINI_PROMPT.format(now=_now_text(self.now()), rules=SPEAK_RULES, data=(
+        system = GEMINI_PROMPT.format(now=_now_text(self.now()), rules=speak_rules(), data=(
             f"\n持ち主の記録（これを元に答える。数は書いてあるものをそのまま使い、自分で計算しない。無いことは無いと言う）：\n{data}"
             if data else ""))
-        if not data and self.cfg.get("ui", {}).get("enabled", True):
-            system += SCREEN_LITE  # Gemini と同じく、説明や手順には画面（手順・表・図）をつける
-        messages = [{"role": "system", "content": system}]
+        system += screen_lite(self.cfg, data)  # Gemini と同じく、説明や手順には画面（手順・表・図）をつける
+        messages = [{"role": "system", "content": for_chat(system)}]
         for q, a in history[-self.c.get("history", 6):]:
             messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
         messages.append({"role": "user", "content": text})
@@ -155,7 +155,7 @@ class FreeTierBrain:
         for tier in tiers[: max_tiers if max_tiers is not None else None]:
             if cut is not None and cut.is_set():
                 break
-            answer = self._run(tier, messages, on_text)
+            answer = self._run(tier, messages, on_text, timeout)
             self.tried.append({"name": tier["name"], "result": "ok" if answer else self._last_result})
             if answer:
                 self.last_by = tier["name"]
@@ -164,7 +164,8 @@ class FreeTierBrain:
                 return None  # 途中まで話したら、次の段で言い直さない
         return None
 
-    def _run(self, tier: dict, messages: list[dict], on_text: Callable[[str], None]) -> str | None:
+    def _run(self, tier: dict, messages: list[dict], on_text: Callable[[str], None],
+             timeout: float | None = None) -> str | None:
         from .local import _read_stream, _Sentences
 
         self._last_result, self._spoke = "error", False
@@ -180,7 +181,7 @@ class FreeTierBrain:
         headers.update(tier.get("headers", {}))
         req = urllib.request.Request(self.url(tier), json.dumps(body).encode(), headers=headers)
         try:
-            resp = self.urlopen(req, timeout=tier.get("timeout", self.c.get("timeout", 10)))
+            resp = self.urlopen(req, timeout=tier.get("timeout", timeout or self.c.get("timeout", 10)))
         except urllib.error.HTTPError as e:
             wait = retry_after(e)
             if e.code == 429 and wait is not None and wait <= SHORT_REST:

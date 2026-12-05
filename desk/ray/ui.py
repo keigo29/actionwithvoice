@@ -306,13 +306,20 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             try:
                 d = json.loads(body.decode("utf-8"))
                 text = str(d.get("text") or "").strip()
-                quiet = d.get("quiet") is True  # チャットの画面から：声にせず、文字だけで答える
+                chat = d.get("chat") is True    # チャットの画面（RayChat）から：チャット用の書き方・振り分け
+                quiet = d.get("quiet") is True  # 声にせず、文字だけで答える
+                pick = str(d.get("pick") or "")
             except (UnicodeDecodeError, ValueError, AttributeError):
-                text, quiet = "", False
+                text, chat, quiet, pick = "", False, False, ""
             if not text:
                 self._json(400, {"error": "text が空です"})
                 return
-            if quiet:
+            if not re.fullmatch(r"[a-z0-9_-]{0,32}", pick):
+                self._json(400, {"error": "選んだ頭の名前を確認してください"})
+                return
+            if chat:
+                to["ask"](coarse_location(text)[:2000], quiet=quiet, chat=True, pick=pick)
+            elif quiet:
                 to["ask"](coarse_location(text)[:2000], quiet=True)
             else:
                 to["ask"](coarse_location(text)[:2000])
@@ -386,6 +393,13 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                     self.send_error(404)
                     return
                 self._file(kind, f.read_bytes())
+            elif path == "/api/brains" and (remote or local):  # チャットで選べる頭
+                to = remote or local
+                if remote and self.headers.get("X-Ray") != "1":
+                    self._json(401, {"error": "ログインしてください"})
+                elif remote or self._from_screen():
+                    pick = to.get("brains")
+                    self._json(200, {"brains": pick() if pick else [{"id": "auto", "name": "おまかせ", "ready": True}]})
             elif path == "/api/log" and remote and remote.get("log"):  # チャットの画面の会話（サーバーの Ray）
                 if self.headers.get("X-Ray") != "1":
                     self._json(401, {"error": "ログインしてください"})

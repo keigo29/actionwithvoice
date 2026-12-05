@@ -63,6 +63,7 @@ daily_limit = 450            # 無料枠（1日500回）より少し手前で止
 [free]
 enabled = true               # Gemini のあとに、ほかの無料枠を順に試す（ray/freetier.py）。だめなら Claude
 voice_max_tiers = 2          # 声の即答で試す段の数（Gemini を含む）
+chat_timeout = 10            # チャット（RayChat）のとき、1段で返事が始まるまで待つ秒数。チャットは段をぜんぶ試す
 timeout = 4                  # 1段ごとに、返事が始まるまで待つ秒数
 first = ["groq"]             # Gemini より先に試す段（速い）。[] で Gemini が先
 health_outside = false       # 体調の記録を無料枠に渡さない（2026-12-04 決定）

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import queue
 import tempfile
 import threading
@@ -123,6 +124,24 @@ class Assistant:
                 self.quiet -= 1
                 if not self.quiet:
                     self.speaker, self.sfx, self.follow = self.loud
+
+    @contextlib.contextmanager
+    def chatting(self, quiet: bool = True, pick: str = ""):
+        """チャットの画面（RayChat）からの頼み：チャット用の書き方・振り分けにする。quiet なら声にもしない
+        pick：選んだ頭（auto・groq など・gemini・claude）。持ち主のデータの話は、選んでも外に渡さない（local.HybridBrain）"""
+        from . import local
+        with contextlib.ExitStack() as stack:
+            if quiet:
+                stack.enter_context(self.quietly())
+            local.STYLE.chat = True  # この作業の糸だけ（声の頼みは、別の糸で動く）
+            if hasattr(self.brain, "pick"):
+                self.brain.pick = pick
+            try:
+                yield
+            finally:
+                local.STYLE.chat = False
+                if hasattr(self.brain, "pick"):
+                    self.brain.pick = ""
 
     # --- 割り込み（キーを押した・呼ばれた） ---
     def interrupt(self) -> None:
@@ -403,6 +422,10 @@ class Assistant:
                         "brain": getattr(res, "by", ""), "rewrite": getattr(res, "rewrite", None),
                         "search": getattr(res, "search", None), "usage": getattr(res, "usage", None),
                         "action": done.log if done else None})
+        # チャットの画面（RayChat）用：書き方を残した答えの全文と、答えた頭。声で聞いた分も出す
+        # 読み上げ用に直す前（改行・箇条書き・英字を残す）。画面の指示の行だけ消す
+        print("💬 " + json.dumps({"text": (scenes.strip_directives(raw) or "").strip() or res.answer, "by": getattr(res, "by", "") or "",
+                                  "note": getattr(self.brain, "pick_note", "") or ""}, ensure_ascii=False))
         self.speaker.wait(timeout=120)
         extra = {}
         if self.awaiting_confirm:

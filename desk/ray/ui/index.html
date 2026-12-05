@@ -1750,6 +1750,7 @@ function addTalk(items) {
   const T = $("talk"), atEnd = talkAtEnd() || !talkBoot;  // 上を読んでいるときは、勝手に下へ動かさない
   T.querySelector(".none")?.remove();
   for (const i of items) {
+    if (i.kind === "answer") continue;  // 答えの全文はチャット（RayChat）用。ここでは1文ずつの行を出している
     const [name] = TALK_ICON[i.kind] || TALK_ICON.info;
     const sign = { you: "$", ray: ">", notice: "*", warn: "!" }[i.kind] || "-";
     const ln = document.createElement("div");
