@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .brain import SCREEN_CMD, SCREEN_LITE, Result, clean_env, self_dir
+from .brain import FILES_PROMPT, SCREEN_CMD, SCREEN_LITE, Result, clean_env, extra_dirs, self_dir
 
 CODEX_PROMPT = """\
 あなたは、机の前にいる持ち主の音声アシスタント「レイ」の、コードの係です。返事はそのまま読み上げられます。
@@ -53,6 +53,16 @@ CODEX_CMD_PROMPT = """\
 - ファイル名は表記がゆれる（引っ越しと引越し、頭痛アプリと頭痛予報など）。言葉の一部や言いかえでも探す。見つからなければ、見つからないと言う
 - 頼まれていないファイルは書き換えない。読むだけで答えられる質問なら、何も書き換えない
 - 書き換えたら、何をどこに書いたかを一言で伝える
+"""
+
+# Cmd で動くときに足す、Ray 自身を直すための決まり（[self_improve] が有効なときだけ）
+# （2026-12-06：「チャットの続きの機能を消して」が Cmd の Codex に回り、「書き込めるのはこのフォルダだけ」と断った）
+CODEX_SELF_NOTE = """レイ自身の改善
+- レイ（あなた自身）のソースコードは {dir} にあり、書き換えてよい（本体は desk/ray/、画面は desk/ray/ui/、説明は desk/README.md）
+- レイの機能・画面・話し方・振り分けを変える頼みは、Cmd ではなく、そのフォルダのファイルを直す
+- desk/config.toml には鍵が入っているので、読まない・書かない
+- 直したら、そのフォルダで python3 -m unittest discover -s desk/tests を流して確かめる。レイのフォルダのコミットと push はしない
+- 直した内容が反映されるのは、レイを起動し直したとき。そのことを最後に一言伝える
 """
 
 # 読むだけの質問（Cmd）：Ray が先に読んだファイルを渡し、探す・決まりのファイルを読む往復を省く
@@ -118,6 +128,12 @@ def build_command(cfg: dict, where: str = "self", read_only: bool = False) -> li
         cmd.append("--ignore-user-config")
     if me:
         cmd += ["-C", str(me)]
+    me_self = self_dir(cfg)
+    if where == "cmd" and not read_only and me_self and me_self != me:
+        cmd += ["--add-dir", str(me_self)]  # Cmd のほかに、Ray 自身のフォルダにも書き込める（自分を直す頼みのため）
+    if where == "cmd" and not read_only:
+        for d in extra_dirs(cfg):
+            cmd += ["--add-dir", str(d)]  # 持ち主が許した PC のフォルダ（デスクトップ・ダウンロードなど）
     if c.get("model"):
         cmd += ["-m", c["model"]]
     if c.get("effort"):
@@ -245,6 +261,10 @@ class CodexBrain:
             screen = SCREEN_LITE + (SCREEN_CMD if where == "cmd" else "")  # Cmd ではノート・予定などの画面も使える
         question = where == "cmd" and files is not None  # 読むだけの質問（Ray が先にファイルを読んで渡す）
         head = CODEX_CMD_ASK_PROMPT if question else CODEX_CMD_PROMPT if where == "cmd" else CODEX_PROMPT
+        if where == "cmd" and not question and self_dir(self.cfg):
+            head += CODEX_SELF_NOTE.format(dir=self_dir(self.cfg))
+        if where == "cmd" and not question and extra_dirs(self.cfg):
+            head += FILES_PROMPT.format(dirs="、".join(map(str, extra_dirs(self.cfg)))).lstrip("\n")
         if question:
             head += "".join(f"\n（レイが先に読んだファイル：{rel}）\n{body}\n" for rel, body in files.items()) or \
                 "\n（レイが先に読んだファイルはありません。必要なものを探して読む）\n"

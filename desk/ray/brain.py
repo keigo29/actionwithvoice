@@ -157,6 +157,24 @@ def self_dir(cfg: dict) -> Path | None:
     return Path(s.get("dir") or SELF_DIR).expanduser().resolve()
 
 
+def extra_dirs(cfg: dict) -> list[Path]:
+    """Cmd と Ray のほかに書き込んでよい PC のフォルダ（[files] dirs）。あるものだけ"""
+    out: list[Path] = []
+    for d in cfg.get("files", {}).get("dirs", []) or []:
+        p = Path(d).expanduser().resolve()
+        if p.is_dir() and p not in out:
+            out.append(p)
+    return out
+
+
+FILES_PROMPT = """
+PC のフォルダ
+- Cmd とレイのフォルダのほかに、次のフォルダも読み書きしてよい：{dirs}
+- ここは Git で戻せない。すでにあるファイルを消す・動かす・名前を変える・上書きするときは、作業せずに「確認です。」で始めて、何をどうするか言い、してよいか聞く。新しく作るだけなら確認しない
+- 鍵やパスワードが入っていそうなファイルは開かない
+"""
+
+
 def build_command(cfg: dict, session_id: str | None = None, confirmed: bool = False) -> list[str]:
     c = cfg["claude"]
     me = self_dir(cfg)
@@ -164,6 +182,9 @@ def build_command(cfg: dict, session_id: str | None = None, confirmed: bool = Fa
     deny = list(ALWAYS_DENY)
     if me:
         prompt += SELF_PROMPT.format(dir=me)
+    extra = extra_dirs(cfg)
+    if extra:
+        prompt += FILES_PROMPT.format(dirs="、".join(map(str, extra)))
     for home in dict.fromkeys(p for p in (me, SELF_DIR) if p):  # 自己改善を切っていても、鍵と合言葉は読ませない
         secret = home / "desk" / "config.toml"
         deny += [f"Read(/{secret})", f"Edit(/{secret})", f"Write(/{secret})"]  # 「//」で始めると絶対パス
@@ -180,6 +201,8 @@ def build_command(cfg: dict, session_id: str | None = None, confirmed: bool = Fa
         cmd += ["--tools", ",".join(c["tools"])]  # 載せる道具を絞る（毎回読む道具の説明が減る）
     if me:
         cmd += ["--add-dir", str(me)]  # Cmd のほかに、自分のフォルダにも書き込める
+    for d in extra:
+        cmd += ["--add-dir", str(d)]  # 持ち主が許した PC のフォルダ（デスクトップ・ダウンロードなど）
     if session_id:
         cmd += ["--resume", session_id]
     if c.get("model"):
