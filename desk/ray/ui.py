@@ -26,6 +26,9 @@ from typing import Callable
 from . import shots
 
 PAGE = Path(__file__).resolve().parent / "ui" / "index.html"
+# チャットの Ray（RayChat リポジトリ。同じ頭・同じ会話を、文字で使う画面）は、[ui] chat_dir のクローンから出す
+CHAT_FILES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+              ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json"}
 FONTS = Path(__file__).resolve().parent / "ui" / "fonts"
 VENDOR = Path(__file__).resolve().parent / "ui" / "vendor"  # Workstation から写した図を描く部分（ray/wsdiagram.py）
 FONT_TYPES = {".otf": "font/otf", ".ttf": "font/ttf", ".woff": "font/woff", ".woff2": "font/woff2"}
@@ -101,7 +104,12 @@ APP_HEAD = """<link rel="manifest" href="/manifest.webmanifest"><link rel="apple
 MANIFEST = {"name": "Ray", "short_name": "Ray", "id": "/", "start_url": "/", "scope": "/", "display": "standalone",
             "background_color": "#e8eef0", "theme_color": "#e8eef0", "lang": "ja",
             "icons": [{"src": f"/icon-{n}.png?v=2", "sizes": f"{n}x{n}", "type": "image/png"} for n in (180, 512)]}
-APP_FILES = ("/manifest.webmanifest", "/icon-180.png", "/icon-512.png")
+# チャットの Ray も、ホーム画面に別のアプリとして置けるようにする（声の Ray と、アイコンは同じ・名前と開く画面が違う）
+CHAT_HEAD = (APP_HEAD.replace("/manifest.webmanifest", "/chat.webmanifest")
+             .replace('content="Ray"', 'content="Ray チャット"').replace("#e8eef0", "#f3f4f5"))
+CHAT_MANIFEST = {**MANIFEST, "name": "Ray チャット", "short_name": "Ray チャット", "id": "/chat", "start_url": "/chat",
+                 "background_color": "#f3f4f5", "theme_color": "#f3f4f5"}
+APP_FILES = ("/manifest.webmanifest", "/chat.webmanifest", "/icon-180.png", "/icon-512.png")
 LOGIN_PAGE = """<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Ray</title>
 """ + APP_HEAD + """<style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#e8eef0;color:#1d2a2f;font-family:-apple-system,"Hiragino Sans",sans-serif}
@@ -138,16 +146,19 @@ def cookies(headers) -> dict:
 
 def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None = None,
           notify_cfg: dict | None = None, host: str = "127.0.0.1", notify_only: bool = False,
-          remote: dict | None = None, local: dict | None = None, vision=None) -> ThreadingHTTPServer:
+          remote: dict | None = None, local: dict | None = None, vision=None,
+          chat: Path | str | None = None) -> ThreadingHTTPServer:
     """状態の画面と知らせの受け口。notify_only なら POST /notify だけ受ける（Mac の外に開くとき用）
 
     remote（サーバーの Ray。iPhone から使う）：{"token", "ask"(文), "stop"()}。
     画面も含めて、合言葉でログインした人だけに見せる。POST /api/ask {"text"} で頼み、POST /api/stop で止める
+    chat：RayChat（チャットの Ray）のクローンの場所。/chat で出す。無ければ出さない
     local（机の Ray の入力欄）：{"ask"(文), "stop"(), "restart"(), "quit"(), "log"(番号)}。この Mac の画面からだけ受ける
     （restart・quit は Ray の再起動と停止。サーバーの Ray では受けない）
     """
     notify_cfg =notify_cfg or {}
     want = session_value(remote["token"]) if remote else ""
+    chat_dir = Path(chat).expanduser() if chat else None
     boot = secrets.token_hex(8)  # 起動ごとの印。画面が、起動し直したことを見分ける
 
     class Handler(BaseHTTPRequestHandler):
@@ -293,13 +304,18 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 self._json(202, {"ok": True, "path": str(path)})
                 return
             try:
-                text = str(json.loads(body.decode("utf-8")).get("text") or "").strip()
+                d = json.loads(body.decode("utf-8"))
+                text = str(d.get("text") or "").strip()
+                quiet = d.get("quiet") is True  # チャットの画面から：声にせず、文字だけで答える
             except (UnicodeDecodeError, ValueError, AttributeError):
-                text = ""
+                text, quiet = "", False
             if not text:
                 self._json(400, {"error": "text が空です"})
                 return
-            to["ask"](coarse_location(text)[:2000])
+            if quiet:
+                to["ask"](coarse_location(text)[:2000], quiet=True)
+            else:
+                to["ask"](coarse_location(text)[:2000])
             self._json(202, {"ok": True})
 
         def do_POST(self):
@@ -335,9 +351,12 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 if path.endswith(".png"):
                     self._file("image/png", (PAGE.parent / path[1:]).read_bytes(), 86400)
                 else:
-                    self._file("application/manifest+json", json.dumps(MANIFEST).encode())
+                    made = CHAT_MANIFEST if path == "/chat.webmanifest" else MANIFEST
+                    self._file("application/manifest+json", json.dumps(made, ensure_ascii=False).encode())
             elif remote and path in ("/", "/login") and not self._authed():
                 self._html(200, (LOGIN_PAGE % "").encode())  # 別のアドレスへ移らない（アプリの外と見なされないように）
+            elif remote and path == "/chat" and not self._authed():
+                self._html(200, (LOGIN_PAGE % "").replace(APP_HEAD, CHAT_HEAD).encode())
             elif remote and not self._authed() and not path.startswith("/fonts/"):
                 self.send_error(401)
             elif path == "/" or (remote and path == "/login"):  # 「/?theme=blueprint」のように見た目を選べる
@@ -348,6 +367,31 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 elif local:  # 机の Ray：書いて頼む入力欄を出す
                     body = body.replace(b"</head>", f'<script>window.RAY_TYPING = true; window.RAY_BOOT = "{boot}";</script>\n</head>'.encode(), 1)
                 self._html(200, body)
+            elif path == "/chat" and (remote or local):  # チャットの Ray（声の Ray と同じ頭・同じ会話）
+                page = chat_dir / "index.html" if chat_dir else None
+                if not page or not page.is_file():
+                    self._html(404, "<p>RayChat が見つかりません。config.toml の [ui] chat_dir に、RayChat のクローンの場所を書いてください</p>".encode())
+                    return
+                body = page.read_bytes()
+                if remote:
+                    head = f'<script>window.RAY_REMOTE = true; window.RAY_BOOT = "{boot}";</script>\n{CHAT_HEAD}'
+                else:
+                    head = f'<script>window.RAY_BOOT = "{boot}";</script>\n'
+                self._html(200, body.replace(b"</head>", f"{head}</head>".encode(), 1))
+            elif path.startswith("/chat/") and (remote or local) and chat_dir:  # RayChat の部品（同じフォルダのファイルだけ）
+                name = path[len("/chat/"):]
+                f = chat_dir / name
+                kind = CHAT_FILES.get(Path(name).suffix.lower())
+                if not name or "/" in name or ".." in name or name.startswith(".") or not kind or not f.is_file():
+                    self.send_error(404)
+                    return
+                self._file(kind, f.read_bytes())
+            elif path == "/api/log" and remote and remote.get("log"):  # チャットの画面の会話（サーバーの Ray）
+                if self.headers.get("X-Ray") != "1":
+                    self._json(401, {"error": "ログインしてください"})
+                else:
+                    after = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("after", ["0"])[0]
+                    self._json(200, {"boot": boot, **remote["log"](int(after) if after.isdecimal() else 0)})
             elif remote and path.startswith("/voice/"):  # 文の声（できあがるまで待つ）。無ければ iPhone の声で読む
                 made = remote["voice"](path[len("/voice/"):]) if remote.get("voice") else None
                 self._file(*made) if made else self._file("", b"", code=404)

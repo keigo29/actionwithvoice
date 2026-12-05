@@ -168,7 +168,8 @@ DEFAULTS: dict = {
     # usage：Claude（Pro の枠）と Gemini（無料枠）の残りを画面の隅に出す
     # theme：画面の見た目。neon（暗い背景・オレンジの光）／blueprint（明るい設計図風）
     # browser：起動時に画面を開くブラウザ（Mac のアプリ名。"Safari"・"Google Chrome" など）。"" ならふだん使うブラウザ
-    "ui": {"enabled": True, "port": 8765, "open_browser": True, "usage": True, "theme": "blueprint", "browser": "Safari"},
+    "ui": {"enabled": True, "port": 8765, "open_browser": True, "usage": True, "theme": "blueprint", "browser": "Safari",
+           "chat_dir": "~/RayChat"},  # チャットの Ray（RayChat のクローン）。/chat で出す
     # 天気の場所（open-meteo）
     "weather": {"place": "横浜", "latitude": 35.44, "longitude": 139.64},
     # 会話の記録。Data/voice/ にすると Cmd の Actions がデイリーに書き足すので、別の場所に置く

@@ -123,6 +123,14 @@ Ray の頭をサーバー（Oracle の無料枠など）に置くと、Mac を�
 python -m ray --server     # サーバーで。手順は server/README.md（setup.sh で常駐まで）
 ```
 
+## 文字で使う（RayChat・チャット版）
+
+Siri と Siri アプリのように、同じ Ray を文字で使うチャットアプリ [RayChat](https://github.com/keigo29/RayChat) があります。頭も会話の続きも記録も、声の Ray と同じです。
+
+- RayChat を `~/RayChat` にクローンする（別の場所なら `config.toml` の `[ui] chat_dir`）と、Ray が `/chat` で出します。机の Ray は http://localhost:8765/chat 、iPhone はサーバーの Ray の `/chat`
+- チャットからの頼み（`POST /api/ask` に `"quiet": true`）は、声・効果音・あとで聞くのをやめて、文字だけで答えます（`Assistant.quietly`）。RayChat の「声でも答える」を入れると、ふだんどおり話します
+- 会話は `GET /api/log`（声で話した分も、知らせも出る）。サーバーの Ray でも、ログインした人だけに出します
+
 ## Ray から声をかける（朝・予定の前・夜）
 
 話しかけなくても、毎日かならず通る場面で Ray のほうから話します（`ray/routine.py`）。どれも Claude を呼ばず、コードだけで作ります。

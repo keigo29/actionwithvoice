@@ -388,7 +388,7 @@ def run(cfg: dict, use_ui: bool) -> None:
             assistant.vision = vision
             local["gesture"] = lambda on: assistant.set_gesture(on, quiet=True)
         serve(hub, cfg["ui"]["port"], on_notify=assistant.notify if notify else None, notify_cfg=cfg["notify"],
-              local=local, vision=vision if show else None)
+              local=local, vision=vision if show else None, chat=cfg["ui"].get("chat_dir") if show else None)
     if notify:
         print(f"n8n からの知らせを受けます：POST http://127.0.0.1:{cfg['ui']['port']}/notify")
         listen = cfg["notify"].get("listen", "")
