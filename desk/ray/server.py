@@ -159,26 +159,30 @@ class RemoteRay:
         self.worker: threading.Thread | None = None
         self.lock = threading.Lock()
 
-    def ask(self, text: str) -> None:
-        self._start(text)
+    def ask(self, text: str, quiet: bool = False) -> None:
+        """quiet：チャットの画面からの頼み。声にせず、文字だけで答える"""
+        self._start(text, quiet)
 
     def audio(self, frames: bytes) -> None:
         """iPhone の音声認識が使えないとき：録った声を、ここの Whisper で文字にする"""
         self._start(frames)
 
-    def _start(self, what: str | bytes) -> None:
+    def _start(self, what: str | bytes, quiet: bool = False) -> None:
         with self.lock:
             if self.worker and self.worker.is_alive():
                 self.a.interrupt()
                 self.worker.join(timeout=5)
-            self.worker = threading.Thread(target=self._run, args=(what,), daemon=True)
+            self.worker = threading.Thread(target=self._run, args=(what, quiet), daemon=True)
             self.worker.start()
 
-    def _run(self, what: str | bytes) -> None:
+    def _run(self, what: str | bytes, quiet: bool = False) -> None:
         self.a.busy.set()
         try:
             if isinstance(what, bytes):
                 self.a.handle_audio(what)
+            elif quiet:
+                with self.a.quietly():
+                    self.a.handle_text(what)
             else:
                 self.a.handle_text(what)
         except Exception as e:  # noqa: BLE001 1つの失敗で、受け口ごと止めない
@@ -195,7 +199,7 @@ class RemoteRay:
 class TypedRay(RemoteRay):
     """机の Ray の入力欄からの頼み。声の頼みと同時に動かないよう、同じ作業の糸を使う"""
 
-    def ask(self, text: str) -> None:
+    def ask(self, text: str, quiet: bool = False) -> None:
         with self.lock:
             if self.a.busy.is_set() or (self.a.worker and self.a.worker.is_alive()):
                 self.a.interrupt()
@@ -203,7 +207,7 @@ class TypedRay(RemoteRay):
                     self.a.worker.join(timeout=5)
             else:
                 self.a.speaker.stop()
-            self.a.worker = threading.Thread(target=self._run, args=(text,), daemon=True)
+            self.a.worker = threading.Thread(target=self._run, args=(text, quiet), daemon=True)
             self.a.worker.start()
 
 
@@ -228,8 +232,27 @@ class Stamped:
         return getattr(self.stream, name)
 
 
-def stamp_output() -> None:
+class Heard:
+    """出す内容を、チャットの画面の会話ログ（talklog.TalkLog）にも渡す"""
+
+    def __init__(self, stream, talk):
+        self.stream, self.talk = stream, talk
+
+    def write(self, s: str) -> int:
+        self.talk.write(s)
+        return self.stream.write(s)
+
+    def flush(self) -> None:
+        self.stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
+def stamp_output(talk=None) -> None:
     sys.stdout, sys.stderr = Stamped(sys.stdout), Stamped(sys.stderr)
+    if talk is not None:
+        sys.stdout = Heard(sys.stdout, talk)
 
 
 def run(cfg: dict) -> None:
@@ -239,7 +262,9 @@ def run(cfg: dict) -> None:
     if len(s.get("token") or "") < 16:
         sys.exit("config.toml の [server] token に、16文字以上の合言葉を書いてください"
                  "（python3 -c 'import secrets; print(secrets.token_urlsafe(24))' で作れる）")
-    stamp_output()
+    from .talklog import TalkLog
+    talk = TalkLog()  # チャットの画面に出す会話
+    stamp_output(talk)
     cfg["self_improve"]["enabled"] = False  # iPhone からは、Ray のコードを書きかえさせない（Codex も動かない）
     cfg["log"]["via"] = "iphone"
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -257,6 +282,8 @@ def run(cfg: dict) -> None:
     serve(hub, s["port"], host=s["listen"],
           on_notify=assistant.notify if cfg["notify"]["enabled"] else None, notify_cfg=cfg["notify"],
           remote={"token": s["token"], "ask": remote.ask, "stop": remote.stop, "audio": remote.audio,
-                  "voice": voice.get if voice else None, "sfx": lambda name: sounds.paths.get(name), "volume": sounds.volume})
+                  "log": talk.since,
+                  "voice": voice.get if voice else None, "sfx": lambda name: sounds.paths.get(name), "volume": sounds.volume},
+          chat=cfg["ui"].get("chat_dir"))
     print(f"Ray（サーバー）を起動しました：http://{s['listen']}:{s['port']}/  （iPhone では tailscale serve の https のアドレスで開く）")
     threading.Event().wait()

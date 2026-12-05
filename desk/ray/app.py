@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import queue
 import tempfile
 import threading
@@ -47,6 +48,23 @@ class _NoSfx:
         pass
 
 
+class _Mute:
+    """チャットの画面からの頼み：声に出さない（画面の状態は変える）。止めるのは、いつもの声にも届ける"""
+
+    def __init__(self, speaker):
+        self.speaker = speaker
+
+    def say(self, text: str, on_start=None) -> None:
+        if on_start:
+            on_start()
+
+    def stop(self) -> None:
+        self.speaker.stop()
+
+    def wait(self, timeout=None) -> bool:
+        return True
+
+
 class Assistant:
     def __init__(self, cfg, brain, speaker, hub, log=cmdlog.log_async, transcribe=stt.transcribe,
                  clock=time.monotonic, sfx=None):
@@ -84,7 +102,27 @@ class Assistant:
         self.vision = None  # 見つける枠の準備（vision.Vision）。手で操作するモードにも使う
         self.gesture_id = 0
         self.announce_lock = threading.Lock()  # 知らせと声かけが重ならないように
+        self.quiet = 0  # チャットの画面からの頼みを、文字だけで答えている数（quietly）
+        self.quiet_lock = threading.Lock()
+        self.loud = None
         cmdlog.SYNC.busy = lambda: self.busy.is_set() or self.hub.state.get("state") not in ("idle", "confirm")
+
+    @contextlib.contextmanager
+    def quietly(self):
+        """チャットの画面から書いて頼んだとき：声・効果音・ボタンなしで聞くのを止めて、文字だけで答える"""
+        # 前の頼みの片づけが終わる前に、次の頼みが来ることがある：いちばん外側だけが入れ替えて、戻す
+        with self.quiet_lock:
+            if not self.quiet:
+                self.loud = (self.speaker, self.sfx, self.follow)
+                self.speaker, self.sfx, self.follow = _Mute(self.speaker), _NoSfx(), None
+            self.quiet += 1
+        try:
+            yield
+        finally:
+            with self.quiet_lock:
+                self.quiet -= 1
+                if not self.quiet:
+                    self.speaker, self.sfx, self.follow = self.loud
 
     # --- 割り込み（キーを押した・呼ばれた） ---
     def interrupt(self) -> None:
