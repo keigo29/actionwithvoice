@@ -76,6 +76,14 @@ class RouteTest(unittest.TestCase):
         self.assertTrue(local.is_sensitive("まとめて", ["Data/kakei.json"]))
         self.assertFalse(local.is_sensitive("牛乳を追加して", ["Inbox.md"]))
 
+    def test_questions_and_money_tagged_notes_skip_aider(self):
+        # 質問は Aider に渡さない。お金のタグのノート（引越し貯金.md）は、書き換えでも渡さない（Groq に送っていた）
+        (self.root / "Projects" / "引越し貯金.md").write_text("---\ntags: [プライベート, お金]\n---\n", encoding="utf-8")
+        h = self.make()
+        self.assertEqual(h.ask("インボックスには何がある？", lambda t: None).by, "codex_cmd")
+        self.assertEqual(h.ask("引越し貯金のノートにメモを追加して", lambda t: None).by, "codex_cmd")
+        self.assertEqual(self.ai.calls, [])
+
     def test_no_target_files_goes_to_codex(self):
         h = self.make()
         self.assertEqual(h.ask("このあいだのメモを整理して", lambda t: None).by, "codex_cmd")

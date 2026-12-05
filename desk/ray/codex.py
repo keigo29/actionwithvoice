@@ -55,6 +55,40 @@ CODEX_CMD_PROMPT = """\
 - 書き換えたら、何をどこに書いたかを一言で伝える
 """
 
+# 読むだけの質問（Cmd）：Ray が先に読んだファイルを渡し、探す・決まりのファイルを読む往復を省く
+# （2026-12-05：1往復約3秒で、探す・AGENTS.md などを読む・答えるの4往復、12秒かかっていた）
+CODEX_CMD_ASK_PROMPT = """\
+あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま読み上げられます。
+話し方の決まり（いちばん大事。ほかの指示より優先する）
+- 言葉づかいは「です・ます」の丁寧語。話すのは3文まで。1文は40字くらいまで。数字は1文に2つまで
+- 記号は「、」「。」「？」だけ。かっこ、コロン、矢印、スラッシュ、箇条書き、Markdown、URL は書かない
+- 日本語だけで話す。アルファベットは書かない。名前はカタカナで言う
+- できなかったことを、できたように言わない。分からないことは分からないと言う
+答え方
+- 今のフォルダは持ち主の Cmd リポジトリ。これは読むだけの質問なので、ファイルは書き換えない。git も使わない
+- 下に、レイが先に読んだファイルを渡す。それで答えられるなら、コマンドを使わずに、すぐ答える
+- 足りないときだけ、Projects/・Notes/・Design/ とデイリーを探して読む。AGENTS.md・CLAUDE.md・README.md は読まなくてよい
+- ファイル名は表記がゆれる（引っ越しと引越し など）。一般論で答えない
+"""
+FILES_MAX = 8000   # 渡すファイル1つの字数の上限
+FILES_COUNT = 3
+
+
+def read_refs(root: Path, refs: list[str]) -> dict[str, str]:
+    """先に見るファイルの中身（Cmd の中の相対パス → 中身。長いものは切る）"""
+    out: dict[str, str] = {}
+    for rel in refs[:FILES_COUNT]:
+        p = (root / rel).resolve()
+        if root.resolve() not in p.parents or not p.is_file():
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        out[rel] = text[:FILES_MAX] + ("\n（ここで切りました）" if len(text) > FILES_MAX else "")
+    return out
+
+
 # 上限（5時間・週）に当たったときの返事。英語のまま返ってくる。Claude と Codex の両方で使う
 LIMIT_RE = re.compile(r"limit reached|hit your limit|usage limit|rate.?limit|out of (?:extra )?usage|上限に達", re.I)
 
@@ -74,11 +108,11 @@ def work_dir(cfg: dict, where: str = "self") -> Path | None:
     return self_dir(cfg)
 
 
-def build_command(cfg: dict, where: str = "self") -> list[str]:
+def build_command(cfg: dict, where: str = "self", read_only: bool = False) -> list[str]:
     c = cfg["codex"]
     me = work_dir(cfg, where)
     cmd = [c["bin"], "exec", "--skip-git-repo-check", "--color", "never", "--ephemeral",
-           "-s", c.get("sandbox", "workspace-write")]
+           "-s", "read-only" if read_only else c.get("sandbox", "workspace-write")]
     if not c.get("user_config", False):
         # ~/.codex/config.toml を読まない（ほかの用途の既定モデルや MCP を持ち込まない。起動も速い）
         cmd.append("--ignore-user-config")
@@ -200,7 +234,7 @@ class CodexBrain:
         self.wrote: list[str] = []  # 最後に Cmd に書いたファイル（ログ用）
 
     def ask(self, text: str, on_text: Callable[[str], None], history: list[tuple[str, str]] | None = None,
-            where: str = "self", data: str = "") -> Result:
+            where: str = "self", data: str = "", files: dict[str, str] | None = None) -> Result:
         self.limited, self.wrote = False, []
         me = work_dir(self.cfg, where)
         if not me:  # 作業してよいフォルダが無い
@@ -209,12 +243,16 @@ class CodexBrain:
         screen = ""
         if self.cfg.get("ui", {}).get("enabled", True):
             screen = SCREEN_LITE + (SCREEN_CMD if where == "cmd" else "")  # Cmd ではノート・予定などの画面も使える
-        head = CODEX_CMD_PROMPT if where == "cmd" else CODEX_PROMPT
+        question = where == "cmd" and files is not None  # 読むだけの質問（Ray が先にファイルを読んで渡す）
+        head = CODEX_CMD_ASK_PROMPT if question else CODEX_CMD_PROMPT if where == "cmd" else CODEX_PROMPT
+        if question:
+            head += "".join(f"\n（レイが先に読んだファイル：{rel}）\n{body}\n" for rel, body in files.items()) or \
+                "\n（レイが先に読んだファイルはありません。必要なものを探して読む）\n"
         if data:
             head += f"\n持ち主の記録（レイが Cmd から読んだもの。これを元に答える。数は書いてあるものをそのまま使う）：\n{data}\n"
         prompt = head + screen + (f"\n（ここまでのやり取り）\n{lines}\n" if lines else "") + f"\n（今の頼み）\n{text}\n"
         before: set[str] = set()
-        if where == "cmd":
+        if where == "cmd" and not question:  # 読むだけの質問では、最新にする（git pull）往復も省く
             if self.pull is None:
                 from .actions import pull_first
                 self.pull = pull_first
@@ -222,7 +260,7 @@ class CodexBrain:
             before = changed(me, run=self.run)
         started = time.monotonic()
         try:
-            proc = self.popen(build_command(self.cfg, where), cwd=str(me),
+            proc = self.popen(build_command(self.cfg, where, read_only=question), cwd=str(me),
                               env=clean_env(), text=True,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:

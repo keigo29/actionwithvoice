@@ -22,7 +22,10 @@ VENDOR = Path(__file__).resolve().parent / "ui" / "vendor"
 DRAW_SRC = Path("src/renderer/diagram-draw.js")
 ICONS_SRC = Path("src/renderer/icons.js")
 # Mermaid も Workstation が同梱しているものを使う（Workstation の .mmd と同じ見た目になり、ネットから読まずに済む）
-COPY = {Path("src/renderer/vendor/mermaid.min.js"): "mermaid.min.js", Path("src/renderer/vendor/LICENSE-mermaid"): "LICENSE-mermaid"}
+COPY = {Path("src/renderer/vendor/mermaid.min.js"): "mermaid.min.js", Path("src/renderer/vendor/LICENSE-mermaid"): "LICENSE-mermaid",
+        # ノート（note の画面）を Workstation の読む画面と同じように出す：Markdown → HTML（marked）、安全にする（DOMPurify）
+        Path("src/renderer/vendor/marked.js"): "marked.js", Path("src/renderer/vendor/LICENSE-marked.md"): "LICENSE-marked.md",
+        Path("src/renderer/vendor/purify.js"): "purify.js", Path("src/renderer/vendor/LICENSE-dompurify"): "LICENSE-dompurify"}
 
 # 図の「アイコンつきの箱」で選べる名前（Workstation の docs と同じ）と、画像の代わりに出すもの
 ICON_NAMES = ["user", "users", "globe", "smartphone", "monitor", "network", "server", "container", "zap", "webhook",

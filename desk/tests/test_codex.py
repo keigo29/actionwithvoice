@@ -17,8 +17,8 @@ class FakeCodex:
         self.limit_next = limited
         self.limited = False
 
-    def ask(self, text, on_text, history=None, where="self", data=""):
-        self.calls.append({"text": text, "history": history, "where": where, "data": data})
+    def ask(self, text, on_text, history=None, where="self", data="", files=None):
+        self.calls.append({"text": text, "history": history, "where": where, "data": data, "files": files})
         self.limited = self.limit_next
         if self.fail:
             return brain.Result(answer="", is_error=True, by="codex")
@@ -293,3 +293,46 @@ class ShortSceneTest(unittest.TestCase):
         out = local._Sentences(lambda t: None)
         self.assertEqual(out.feed("@ク"), "go")
         self.assertEqual(out.feed("ロード"), "handoff")
+
+
+class QuestionFastPathTest(unittest.TestCase):
+    """読むだけの質問は、Ray が先にファイル・予定を読んで渡し、Codex の探す往復と git pull を省く（12秒 → 5〜7秒）"""
+
+    def test_question_prompt_has_files_and_is_read_only(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            c = cfg()
+            c["cmd_dir"] = d
+            proc = FakeProc(out="はい。")
+            pulled = []
+            b = codex.CodexBrain(c, popen=lambda cmd, **kw: (pulled.append(cmd) or proc),
+                                 run=lambda *a, **kw: mock.Mock(stdout="", returncode=0),
+                                 pull=lambda *a, **kw: pulled.append("pull"), save=lambda *a, **kw: None)
+            b.ask("引っ越しの計画は？", lambda t: None, where="cmd", files={"Projects/引越し貯金.md": "2027年8月に引っ越す"})
+            self.assertIn("2027年8月に引っ越す", proc.stdin_text)
+            self.assertIn(codex.CODEX_CMD_ASK_PROMPT, proc.stdin_text)
+            self.assertNotIn("pull", pulled)
+            self.assertIn("read-only", pulled[0])
+
+    def test_gathered_schedule_and_todos(self):
+        from ray import local
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "Inbox.md").write_text(f"- [ ] 牛乳を買う 📅 {local.visuals.today().isoformat()}\n", encoding="utf-8")
+            c = cfg()
+            c["cmd_dir"] = d
+            g = local.gathered(c, "今週の予定とやることは？")
+            self.assertEqual(len(g), 2)
+            self.assertTrue(all("牛乳を買う" in v for v in g.values()))
+            self.assertEqual(local.gathered(c, "フランスの首都は？"), {})
+
+
+class LooseDirectiveTest(unittest.TestCase):
+    def test_claude_mark_with_kind_is_a_scene_and_not_spoken(self):
+        # Codex が「@クロード workout {…}。話す文」と書いた。画面の指示に直し、読み上げには混ぜない
+        from ray import scenes
+        t = '@画面 chart {"title":"a"}\n@クロード workout {"days":90}。直近四週は増えています。'
+        self.assertEqual([(s.kind, s.speech) for s in scenes.parse(t)], [("chart", ""), ("workout", "直近四週は増えています。")])
+        self.assertEqual(scenes.strip_directives(t), "直近四週は増えています。")
+        self.assertEqual(scenes.normalize("@クロード"), "@クロード")  # ただの回す合図はそのまま

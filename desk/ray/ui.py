@@ -45,9 +45,20 @@ def coarse_location(text: str) -> str:
     return _COORD_RE.sub(lambda m: f"{m[1]}{float(m[2]):.2f}", text)
 
 
+def page_version() -> str:
+    """画面（index.html）の版。Ray を起動し直して画面が変わっていたら、開いている画面が自分で読み込み直す
+    （つなぎ直すだけだと古い画面のまま動き、ノートの Markdown が描かれなかった）"""
+    import hashlib
+    try:
+        return hashlib.sha1((Path(__file__).resolve().parent / "ui" / "index.html").read_bytes()).hexdigest()[:12]
+    except OSError:
+        return ""
+
+
 class StateHub:
     def __init__(self):
-        self.state = {"state": "idle", "text": "", "question": "", "answer": "", "scene": None, "zoom": False}
+        self.state = {"state": "idle", "text": "", "question": "", "answer": "", "scene": None, "zoom": False,
+                      "page": page_version()}
         self.listeners: list[queue.Queue] = []
         self.lock = threading.Lock()
 

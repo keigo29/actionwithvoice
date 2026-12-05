@@ -153,6 +153,142 @@
   .lines { font-family: var(--font-mono); font-size: .92em; line-height: 1.6; }
   .lines div { padding: 1px 10px; white-space: pre-wrap; display: grid; grid-template-columns: 3em 1fr; gap: 10px; }
   .lines .n { color: var(--muted); text-align: right; }
+  /* 数のグラフ・家計：Workstation の「統計」（src/renderer/style.css の .kpis・.vchart・.hbars）を .ws の中だけで使う
+     色は Ray のテーマに置きかえ（--card→--panel、--soft→--panel2、--text→--fg、--sub→--muted） */
+  .ws { --ws-card: var(--panel); --ws-soft: var(--panel2); --ws-text: var(--fg); --ws-sub: var(--muted);
+    --gloss: radial-gradient(111% 112% at 23% 0%, rgba(255,255,255,.28) 0%, rgba(255,255,255,0) 100%); --gloss-line: inset 0 0 0 1px rgba(255,255,255,.3); }
+  .ws .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .ws .kpi { background: var(--ws-card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+  .ws .kpi .label { font-size: 12px; font-weight: 600; color: var(--ws-sub); }
+  .ws .kpi .value { font-size: 32px; font-weight: 700; letter-spacing: -.04em; margin: 6px 0 2px; font-variant-numeric: tabular-nums; }
+  .ws .kpi .value small { font-size: 14px; color: var(--ws-sub); letter-spacing: 0; margin-left: 2px; }
+  .ws .kpi .note { font-size: 12px; color: var(--ws-sub); }
+  .ws .vchart { display: grid; grid-template-columns: 56px 1fr; padding-top: 22px; }
+  .ws .yaxis { position: relative; height: 200px; }
+  .ws .yaxis span { position: absolute; right: 8px; transform: translateY(50%); font-size: 11px; color: var(--ws-sub); font-variant-numeric: tabular-nums; }
+  .ws .plot { position: relative; height: 200px; display: grid; gap: 3px; align-items: end; border-bottom: 1px solid var(--line); }
+  .ws .gl { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--line); pointer-events: none; }
+  .ws .col { position: relative; height: 100%; display: flex; align-items: flex-end; justify-content: center; border-radius: 8px 8px 0 0; }
+  .ws .col .vbar { width: 100%; max-width: 34px; border-radius: 99px 99px 4px 4px; background: var(--gloss), var(--c, color-mix(in srgb, var(--ws-text) 30%, var(--ws-card))); box-shadow: var(--gloss-line); }
+  .ws .col .vlabel { position: absolute; font-size: 12px; font-weight: 700; transform: translateY(-125%); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .ws .xaxis { grid-column: 2; display: grid; gap: 3px; margin-top: 6px; }
+  .ws .xaxis span { font-size: 12px; color: var(--ws-sub); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ws .hbars { display: grid; grid-template-columns: minmax(70px, 160px) 1fr 90px; gap: 12px 10px; align-items: center; }
+  .ws .hbars .name { font-size: 14px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ws .htrack { height: 12px; border-radius: 99px; background: var(--ws-soft); overflow: hidden; }
+  .ws .htrack span { display: block; height: 100%; border-radius: 99px; background: var(--gloss), var(--c, var(--hi)); box-shadow: var(--gloss-line); }
+  .ws .hbars .val { font-size: 14px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+  .ws .hbars .hl { outline: none; background: none !important; }
+  .ws .hbars .name.hl, .ws .hbars .val.hl { color: var(--hi); }
+  .ws .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; font-size: 13px; color: var(--ws-sub); }
+  .ws .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--c); margin-right: 6px; vertical-align: -1px; }
+  body.remote .ws .hbars { grid-template-columns: minmax(0, 6em) 1fr auto; }
+  /* 習慣：Workstation の「習慣」（hb- で始まるクラス。今日の輪 .hb-ring・週のチェック表 .hb-grid） */
+  .ws .hb-panel { background: var(--ws-card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; min-width: 0; }
+  .ws .hb-todayTop { display: flex; align-items: center; gap: 16px; padding-bottom: 14px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .ws .hb-ring { position: relative; width: 64px; height: 64px; flex-shrink: 0; }
+  .ws .hb-ring > svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ws .hb-ring circle { fill: none; stroke-width: 7; }
+  .ws .hb-ring .bgc { stroke: var(--ws-soft); }
+  .ws .hb-ring .fgc { stroke: var(--good); stroke-linecap: round; }
+  .ws .hb-ring b { position: absolute; inset: 0; display: grid; place-items: center; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .ws .hb-todayText .date { font-size: 18px; font-weight: 700; letter-spacing: -.02em; }
+  .ws .hb-todayText .msg { font-size: 13px; color: var(--ws-sub); margin-top: 3px; }
+  .ws .hb-todayTop.all .msg { color: var(--good); font-weight: 600; }
+  .ws .hb-gridWrap { overflow-x: auto; }
+  .ws .hb-grid { display: grid; align-items: center; gap: 8px 6px; }
+  .ws .hb-grid .gh { font-size: 12px; color: var(--ws-sub); text-align: center; line-height: 1.35; padding: 4px 0; border-radius: 12px; font-weight: 500; }
+  .ws .hb-grid .gh .wd { display: block; font-weight: 700; }
+  .ws .hb-grid .gh .md { font-variant-numeric: tabular-nums; }
+  .ws .hb-grid .gh.is-today { color: var(--ws-text); }
+  .ws .hb-grid .gh.is-today .md { display: inline-block; background: var(--gloss), var(--ws-text); color: var(--ws-card); border-radius: 99px; padding: 0 7px; font-weight: 700; box-shadow: var(--gloss-line); }
+  .ws .hb-grid .gh.sat .wd, .ws .hb-grid .gh.sun .wd { color: var(--muted); opacity: .75; }
+  .ws .hb-grid .gh.rest { background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--ws-text) 5%, transparent) 5px 7px); }
+  .ws .hb-grid .gh .restTag { display: block; margin: 2px auto 0; width: max-content; max-width: 100%; font-size: 10px; font-weight: 700; padding: 0 6px; border-radius: 99px; background: color-mix(in srgb, var(--hi) 18%, transparent); color: var(--hi); }
+  .ws .hb-grid .hname { display: flex; align-items: center; gap: 10px; min-width: 0; font-weight: 600; font-size: 14px; padding: 4px 6px; border-radius: 99px; }
+  .ws .hb-grid .hname .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ws .hb-grid .hname.hl { outline: 2px solid var(--hi); }
+  .ws .hb-icon { width: 28px; height: 28px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--c) 16%, var(--ws-card)); }
+  .ws .hb-icon i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+  .ws .hb-grid .cell { aspect-ratio: 1; width: 100%; max-width: 40px; min-width: 0; justify-self: center; border-radius: 50%;
+    border: 2px solid var(--line); background: transparent; color: #fff; display: grid; place-items: center; padding: 0; }
+  .ws .hb-grid .cell.done { border: 0; background: var(--gloss), var(--c); box-shadow: var(--gloss-line); }
+  .ws .hb-grid .cell.done svg { width: 48%; height: 48%; }
+  .ws .hb-grid .cell.miss { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
+  .ws .hb-grid .cell.off { border-style: dashed; opacity: .5; }
+  .ws .hb-grid .cell.rest { border-style: dotted; border-color: var(--hi); opacity: .55; }
+  .ws .hb-grid .wrate { font-size: 13px; font-weight: 600; color: var(--ws-sub); text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .ws .hb-grid .wrate.full { color: var(--good); }
+  .ws .hb-grid.many { gap: 6px 2px; }
+  .ws .hb-grid.many .gh { font-size: 10px; padding: 2px 0; }
+  .ws .hb-grid.many .cell { border-width: 1.5px; }
+  /* カレンダー：Workstation のカレンダー（月の表示 .cal-month・予定の帯 .cal-bar） */
+  .ws .cal-month { background: var(--ws-card); border: 1px solid var(--line); border-radius: 14px; padding: 8px 10px 10px; }
+  .ws .cal-wd { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 4px 0 6px; }
+  .ws .cal-wd span { font-size: 12px; font-weight: 700; color: var(--ws-sub); text-align: center; }
+  .ws .cal-wd span.we { opacity: .7; }
+  .ws .cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); min-height: 132px; border-top: 1px solid var(--line); }
+  .ws .cal-month.wk .cal-week { min-height: 300px; }
+  .ws .cal-day { min-width: 0; border-left: 1px solid var(--line); padding: 4px 4px 6px; display: flex; flex-direction: column; gap: 3px; }
+  .ws .cal-day:first-child { border-left: 0; }
+  .ws .cal-day.we { background: color-mix(in srgb, var(--ws-soft) 35%, transparent); }
+  .ws .cal-day.out .cal-dnum { opacity: .45; }
+  .ws .cal-day.hl { outline: 2px solid var(--hi); outline-offset: -2px; border-radius: 6px; }
+  .ws .cal-dtop { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 2px; }
+  .ws .cal-dnum { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 24px; height: 22px; display: inline-grid; place-items: center; border-radius: 99px; padding: 0 4px; }
+  .ws .cal-dow { font-size: 11px; color: var(--ws-sub); }
+  .ws .cal-day.today .cal-dnum { background: var(--gloss), var(--ws-text); color: var(--ws-card); box-shadow: var(--gloss-line); }
+  .ws .cal-bar { min-width: 0; min-height: 22px; border-radius: 7px; padding: 2px 8px; display: flex; align-items: center; gap: 4px;
+    background: color-mix(in srgb, var(--c) 18%, var(--ws-card)); color: var(--ws-text); font-size: 12px; font-weight: 700; box-shadow: inset 3px 0 0 var(--c); line-height: 1.35; }
+  .ws .cal-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ws .cal-bar .tm { flex-shrink: 0; color: color-mix(in srgb, var(--c) 70%, var(--ws-text)); font-variant-numeric: tabular-nums; }
+  .ws .cal-bar.done { opacity: .45; }
+  .ws .cal-bar.done span { text-decoration: line-through; }
+  .ws .cal-bar.late { box-shadow: inset 3px 0 0 var(--bad); color: var(--bad); }
+  .ws .cal-bar.ms { background: transparent; box-shadow: none; padding-left: 4px; }
+  .ws .cal-bar.hl { outline: 2px solid var(--hi); background: color-mix(in srgb, var(--hi) 22%, var(--ws-card)) !important; }
+  .ws .cal-month.mo .cal-week { min-height: 96px; }
+  .ws .cal-month.mo .cal-bar { font-size: 10.5px; min-height: 18px; padding: 1px 5px; }
+  .ws .cal-more { font-size: 11px; font-weight: 700; color: var(--ws-sub); padding: 0 6px; }
+  .ws .cal-list { display: flex; flex-direction: column; gap: 6px; }
+  .ws .cal-list .cal-bar { min-height: 32px; font-size: 14px; }
+  body.remote .ws .cal-month.wk .cal-wd { display: none; }
+  body.remote .ws .cal-month.wk .cal-week { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+  body.remote .ws .cal-month.wk .cal-day { border-left: 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 4px 8px; padding: 8px 4px; }
+  body.remote .ws .cal-month.wk .cal-dtop { grid-column: 1; grid-row: 1; flex-direction: column; align-items: flex-start; gap: 0; }
+  body.remote .ws .cal-month.wk .cal-bar { grid-column: 2; font-size: 15px; align-self: start; }
+  /* ノートの読む画面：Workstation の .nt-doc（src/renderer/style.css「ノート」）の決まりを、Ray の色に置きかえたもの */
+  .nt-doc { color: var(--fg); font-size: 15.5px; line-height: 1.8; word-wrap: break-word; max-height: 62vh; overflow: auto; }
+  .nt-doc > :first-child { margin-top: 0; }
+  .nt-doc h1, .nt-doc h2, .nt-doc h3, .nt-doc h4 { font-weight: 700; line-height: 1.4; }
+  .nt-doc h1 { margin: 18px 0 10px; padding-bottom: 8px; font-size: 23px; border-bottom: 1px solid var(--line); }
+  .nt-doc h2 { font-size: 20px; padding-top: 10px; margin: 0; line-height: 1.5; }
+  .nt-doc h2 + * { margin-top: 8px; }
+  .nt-doc h3 { font-size: 17px; margin: 14px 0 4px; }
+  .nt-doc h4, .nt-doc h5, .nt-doc h6 { font-size: 15.5px; margin: 12px 0 4px; }
+  .nt-doc p { margin: 0 0 10px; }
+  .nt-doc a { color: var(--fg); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--fg) 35%, transparent); text-underline-offset: 3px; }
+  .nt-doc .internal-link { font-weight: 600; }
+  .nt-doc .tag { display: inline-block; padding: 0 8px; border-radius: 99px; background: color-mix(in srgb, var(--fg) 9%, transparent); font-size: .88em; line-height: 1.7; }
+  .nt-doc mark { background: var(--fg); color: var(--panel); padding: 2px 4px; margin: 0 1px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .nt-doc strong, .nt-doc b, .nt-doc th { font-weight: 700; }
+  .nt-doc u { color: #f57220; }
+  .nt-doc blockquote { margin: 10px 0; padding: 2px 16px; border-left: 3px solid var(--line); color: var(--muted); }
+  .nt-doc hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+  .nt-doc ul, .nt-doc ol { padding-left: 1.5em; margin: 4px 0 10px; }
+  .nt-doc li { margin: 2px 0; }
+  .nt-doc li.task-list-item { list-style: none; margin-left: -1.3em; }
+  .nt-doc li.is-checked { color: var(--muted); text-decoration: line-through; }
+  .nt-doc .task-list-item-checkbox { width: 15px; height: 15px; margin: 0 8px 0 0; vertical-align: -2px; accent-color: var(--fg); }
+  .nt-doc table { border-collapse: collapse; margin: 10px 0; font-size: 14px; display: block; overflow-x: auto; }
+  .nt-doc th, .nt-doc td { border: 1px solid var(--line); padding: 6px 12px; }
+  .nt-doc th { background: color-mix(in srgb, var(--line) 45%, transparent); }
+  .nt-doc img { max-width: 100%; border-radius: 6px; }
+  .nt-doc code { font-family: var(--font-mono); font-size: .88em; background: color-mix(in srgb, var(--line) 60%, transparent); padding: 1px 5px; border-radius: 4px; }
+  .nt-doc pre { background: linear-gradient(135deg, #1E1E1E 0%, #2D2D2D 100%); border: 1px solid #333; border-radius: 6px; padding: 12px 14px; overflow-x: auto; font-size: 13px; line-height: 1.65; }
+  .nt-doc pre code { color: rgb(230, 230, 230); background: none; padding: 0; font-size: 13px; }
+  .nt-doc .hl { outline-offset: 2px; border-radius: 4px; }
+  .nt-doc pre.hl { background: linear-gradient(135deg, #1E1E1E 0%, #2D2D2D 100%) !important; }  /* コードは暗いまま、枠だけ光らせる */
   .diff .add { background: rgba(47, 211, 138, .14); }
   .diff .del { background: rgba(255, 90, 90, .14); }
   .diff .hunk { color: var(--idle); }
@@ -594,6 +730,9 @@
   <p id="powermsg"></p>
   <div class="btns"><button type="button" id="powerno">やめる</button><button type="button" id="poweryes"></button></div>
 </dialog>
+<!-- ノートの Markdown を描く（Workstation から写した marked と DOMPurify。python -m ray --sync-workstation で写し直す） -->
+<script src="/vendor/marked.js"></script>
+<script src="/vendor/purify.js"></script>
 <script>
 const LABELS = { idle: "待機中", listening: "聞いています", thinking: "考えています", speaking: "話しています", confirm: "確認待ち（はい／いいえ）" };
 const $ = (id) => document.getElementById(id);
@@ -605,32 +744,102 @@ const hits = (hl, ...keys) => (hl || []).some((h) => keys.some((k) => k && Strin
 /* ---------- 種類ごとの描き方 ---------- */
 const R = {};
 
+/* 予定：Workstation のカレンダー（月の表示 .cal-month と予定の帯 .cal-bar）の形で出す */
 R.calendar = (d) => {
   // 光らせる：「日付 時刻」がぴったり同じ予定か、名前が合う予定。日付だけなら、その日の枠
   const hl = (d.highlight || []).map(String);
   const evOn = (e) => hl.some((h) => (e.start && h === `${e.date} ${e.start}`) || (h.length >= 2 && !/^\d{4}-\d{2}-\d{2}/.test(h) && e.title.includes(h)));
   const dayOn = (date) => hl.includes(date);
-  const evHtml = (e) => {
-    const tag = e.kind === "due" ? '<span class="pill">期限</span>' : e.kind === "milestone" ? '<span class="pill ms">節目</span>' : "";
-    return `<div class="ev ${e.kind} ${e.done ? "done" : ""} ${evOn(e) ? "hl" : ""}"><span class="t">${esc(e.start)}${e.end ? "–" + esc(e.end) : ""}</span>${esc(e.title)}${tag}</div>`;
+  const color = (e) => (e.kind === "due" ? "var(--hi)" : e.kind === "milestone" ? "var(--bad)" : "var(--good)");
+  const bar = (e) => {
+    const late = e.kind === "due" && !e.done && e.date < d.today;
+    const tag = e.kind === "due" ? "期限 " : e.kind === "milestone" ? "◆ " : "";
+    return `<div class="cal-bar ${e.kind === "milestone" ? "ms" : ""} ${e.done ? "done" : ""} ${late ? "late" : ""} ${evOn(e) ? "hl" : ""}" style="--c:${color(e)}"
+      title="${esc(e.title)}">${e.start ? `<span class="tm">${esc(e.start)}${e.end ? "–" + esc(e.end) : ""}</span>` : ""}<span>${tag}${esc(e.title)}</span></div>`;
   };
   const by = {}; d.events.forEach((e) => (by[e.date] ||= []).push(e));
   if (d.range === "day") {
     const evs = by[d.start] || [];
-    return `<h2 class="ttl">${esc(d.title)}</h2>` + (evs.length
-      ? `<div class="tl">${evs.map((e) => `<div class="t">${esc(e.start || "終日")}</div>${evHtml(e)}`).join("")}</div>`
-      : `<p class="muted">予定はありません</p>`);
+    return `<h2 class="ttl">${esc(d.title)}</h2><div class="ws"><div class="cal-month">` + (evs.length
+      ? `<div class="cal-list">${evs.map(bar).join("")}</div>` : `<p class="muted">予定はありません</p>`) + "</div></div>";
   }
-  let pad = "";
-  if (d.range === "month") { const first = new Date(d.start + "T00:00"); pad = '<div></div>'.repeat((first.getDay() + 6) % 7); }
-  const head = d.range === "month" ? "月火水木金土日".split("").map((w) => `<div class="muted" style="text-align:center">${w}</div>`).join("") : "";
-  return `<h2 class="ttl">${esc(d.title)}</h2><div class="week ${d.range === "month" ? "month" : ""}">${head}${pad}${d.days.map((x) =>
-    `<div class="day ${x.date === d.today ? "today" : ""} ${dayOn(x.date) ? "hl" : ""}">
-      <div class="dh"><b>${+x.date.slice(8)}</b>${x.dow}</div>${(by[x.date] || []).map(evHtml).join("")}</div>`).join("")}</div>`;
+  const month = d.range === "month", MAX = month ? 3 : 8;
+  const days = d.days.slice();
+  if (month) {  // 月曜はじまりの週にそろえる（前後の月の日は空欄）
+    const lead = (new Date(d.start + "T00:00").getDay() + 6) % 7;
+    for (let k = 0; k < lead; k++) days.unshift(null);
+    while (days.length % 7) days.push(null);
+  }
+  const weeks = [];
+  for (let k = 0; k < days.length; k += 7) weeks.push(days.slice(k, k + 7));
+  const cell = (x, col) => {
+    if (!x) return `<div class="cal-day out ${col >= 5 ? "we" : ""}"></div>`;
+    const evs = by[x.date] || [];
+    return `<div class="cal-day ${col >= 5 ? "we" : ""} ${x.date === d.today ? "today" : ""} ${dayOn(x.date) ? "hl" : ""}">
+      <div class="cal-dtop"><span class="cal-dnum">${+x.date.slice(8)}</span>${month ? "" : `<span class="cal-dow">${x.dow}</span>`}</div>
+      ${evs.slice(0, MAX).map(bar).join("")}${evs.length > MAX ? `<div class="cal-more">ほか${evs.length - MAX}件</div>` : ""}</div>`;
+  };
+  return `<h2 class="ttl">${esc(d.title)}</h2><div class="ws"><div class="cal-month ${month ? "mo" : "wk"}">
+    <div class="cal-wd">${"月火水木金土日".split("").map((w, k) => `<span class="${k >= 5 ? "we" : ""}">${w}</span>`).join("")}</div>
+    ${weeks.map((w) => `<div class="cal-week">${w.map(cell).join("")}</div>`).join("")}</div></div>`;
 };
 
-R.note = (d) => `<h2 class="ttl">${esc(d.title)} <span class="pill">${esc(d.path)}</span></h2>
-  <div class="card lines">${d.lines.map((l) => `<div class="${l.hit ? "hl" : ""}"><span class="n">${l.n}</span><span>${esc(l.text) || "&nbsp;"}</span></div>`).join("")}</div>`;
+/* ノート：Workstation の読む画面（.nt-doc）と同じく、Markdown を描いて出す。根拠の行は光らせる
+   marked と DOMPurify が読めないときは、これまでの行番号つきの表示 */
+let mdReady = false;
+function setupMd() {
+  if (mdReady || !window.marked) return !!window.marked;
+  mdReady = true;
+  window.marked.use({ gfm: true, breaks: true, extensions: [
+    { name: "wikilink", level: "inline",  // [[リンク]]・[[リンク|別名]]（Ray では押せない。文字だけ）
+      start: (src) => { const i = src.indexOf("[["); return i < 0 ? undefined : (src[i - 1] === "!" ? i - 1 : i); },
+      tokenizer(src) { const m = /^(!?)\[\[([^\]\n]+?)\]\]/.exec(src); if (!m) return;
+        const [target, alias] = m[2].split("|"); return { type: "wikilink", raw: m[0], target: target.trim(), alias: (alias || "").trim() }; },
+      renderer: (t) => `<span class="internal-link">${esc(t.alias || t.target.replace(/#/, " › "))}</span>` },
+    { name: "cmt", level: "inline",  // %%コメント%% は出さない
+      start: (src) => { const i = src.indexOf("%%"); return i < 0 ? undefined : i; },
+      tokenizer(src) { const m = /^%%[\s\S]*?%%/.exec(src); if (m) return { type: "cmt", raw: m[0] }; },
+      renderer: () => "" },
+    { name: "mark", level: "inline",  // ==ハイライト==
+      start: (src) => { const i = src.indexOf("=="); return i < 0 ? undefined : i; },
+      tokenizer(src) { const m = /^==(?=\S)([^\n]*?\S)==/.exec(src); if (m) return { type: "mark", raw: m[0], tokens: this.lexer.inlineTokens(m[1]) }; },
+      renderer(t) { return `<mark>${this.parser.parseInline(t.tokens)}</mark>`; } },
+    { name: "tag", level: "inline",  // #タグ
+      start: (src) => { const m = /(^|[\s(（「、。])#[^\s#]/.exec(src); return m ? m.index + m[1].length : undefined; },
+      tokenizer(src) { const m = /^#([^\s#.,;:!?()[\]{}"'`、。「」（）<>]+)/.exec(src); if (m && !/^\d+$/.test(m[1])) return { type: "tag", raw: m[0], tag: m[1] }; },
+      renderer: (t) => `<span class="tag">#${esc(t.tag)}</span>` },
+  ] });
+  return true;
+}
+const mdPlain = (s) => String(s || "").replace(/^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s*)?/, "").replace(/^#+\s*/, "").replace(/^>\s*/, "")
+  .replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, "$2").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`~=]|📅|🛫|✅/g, "").replace(/\s+/g, "");
+function mdHtml(md, hits) {
+  if (!setupMd() || !window.DOMPurify) return null;
+  let html = "";
+  try { html = window.marked.parse(md); } catch (e) { return null; }
+  const tpl = document.createElement("template");
+  tpl.innerHTML = window.DOMPurify.sanitize(html);
+  tpl.content.querySelectorAll('input[type="checkbox"]').forEach((cb) => {  // やること（- [ ]）は Workstation と同じ形に
+    cb.classList.add("task-list-item-checkbox"); cb.disabled = true;
+    const li = cb.closest("li"); if (li) { li.classList.add("task-list-item"); if (cb.checked) li.classList.add("is-checked"); }
+  });
+  tpl.content.querySelectorAll("a").forEach((a) => { a.target = "_blank"; a.rel = "noopener"; });
+  const want = (hits || []).map(mdPlain).filter((h) => h.length >= 2).map((h) => h.slice(0, 24));
+  if (want.length) {  // 根拠の行：いちばん内側のまとまり（項目・段落・見出し・表のます）を光らせる
+    const blocks = [...tpl.content.querySelectorAll("li, p, h1, h2, h3, h4, h5, h6, td, th, blockquote, pre")];
+    const own = (el) => { const c = el.cloneNode(true); c.querySelectorAll("ul, ol").forEach((x) => x.remove()); return c.textContent.replace(/\s+/g, ""); };
+    blocks.filter((el) => want.some((w) => own(el).includes(w))).forEach((el) => el.classList.add("hl"));
+  }
+  const box = document.createElement("div");
+  box.appendChild(tpl.content);
+  return box.innerHTML;
+}
+R.note = (d) => {
+  const body = d.md != null ? mdHtml(d.md, d.hits) : null;
+  return `<h2 class="ttl">${esc(d.title)} <span class="pill">${esc(d.path)}</span>${(d.tags || []).map((t) => `<span class="pill">#${esc(t)}</span>`).join("")}</h2>
+  ${body != null ? `<div class="card nt-doc">${body}</div>`
+    : `<div class="card lines">${d.lines.map((l) => `<div class="${l.hit ? "hl" : ""}"><span class="n">${l.n}</span><span>${esc(l.text) || "&nbsp;"}</span></div>`).join("")}</div>`}`;
+};
 
 R.todos = (d) => `<h2 class="ttl">${esc(d.title)}</h2>
   <div class="list">${d.items.length ? d.items.map((i) => `<div class="row ${i.done ? "done" : ""} ${i.overdue ? "overdue" : ""} ${hits(d.highlight, i.title) ? "hl" : ""}">
@@ -639,31 +848,54 @@ R.todos = (d) => `<h2 class="ttl">${esc(d.title)}</h2>
   ${d.projects.length ? `<div class="bars">${d.projects.map((p) => `<div class="bar2"><span>${esc(p.name)}</span>
     <div class="track"><div class="fill" style="width:${p.total ? (100 * p.done / p.total) : 0}%"></div></div><span class="muted">${p.done} / ${p.total}</span></div>`).join("")}</div>` : ""}`;
 
+/* 習慣：Workstation の「習慣」の形（今日の輪 .hb-ring と、週のチェック表 .hb-grid）で出す */
+const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
 R.habits = (d) => {
-  const n = d.days.length;
-  const cols = `var(--habit, 12em) repeat(${n}, minmax(var(--cell, 18px), ${n > 10 ? "1fr" : "54px"})) var(--streak, 7em)`;
-  return `<h2 class="ttl">${esc(d.title)}</h2><div class="grid" style="grid-template-columns:${cols}">
-    <div></div>${d.days.map((x) => `<div class="muted" style="text-align:center;font-size:.75em" title="${esc(x.rest)}">${n > 10 ? +x.date.slice(8) : md(x.date) + "<br>" + x.dow}</div>`).join("")}<div></div>
-    ${d.habits.map((h) => `<div class="${hits(d.highlight, h.name) ? "hl" : ""}" style="padding:4px 6px">${esc(h.name)}</div>
-      ${h.cells.map((c) => `<div class="cell ${c.state}" style="--c:${esc(h.color)}"></div>`).join("")}
-      <div class="muted" style="font-size:.85em">${h.done}/${h.due}・${h.streak}日連続</div>`).join("")}</div>`;
+  const n = d.days.length, many = n > 10, last = d.days[n - 1];
+  const today = d.habits.map((h) => h.cells[n - 1]).filter((c) => c && c.state !== "off");
+  const got = today.filter((c) => c.state === "done").length, rate = today.length ? got / today.length : 0;
+  const C = 2 * Math.PI * 26;
+  const top = `<div class="hb-todayTop ${today.length && got === today.length ? "all" : ""}">
+    <div class="hb-ring"><svg viewBox="0 0 64 64"><circle class="bgc" cx="32" cy="32" r="26"/><circle class="fgc" cx="32" cy="32" r="26"
+      stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - rate)}"/></svg><b>${got}/${today.length}</b></div>
+    <div class="hb-todayText"><div class="date">${md(last.date)}（${last.dow}）</div>
+      <div class="msg">${!today.length ? "今日の習慣はありません" : got === today.length ? "今日の習慣はすべてできました" : `あと${today.length - got}つ`}</div></div></div>`;
+  const cols = `minmax(110px, 200px) repeat(${n}, minmax(${many ? "12px" : "34px"}, ${many ? "1fr" : "52px"})) 64px`;
+  const we = (x) => (x.dow === "土" ? "sat" : x.dow === "日" ? "sun" : "");
+  const head = `<div></div>${d.days.map((x) => `<div class="gh ${we(x)} ${x.date === last.date ? "is-today" : ""} ${x.rest ? "rest" : ""}" title="${esc(x.rest)}">
+      ${many ? `<span class="md">${+x.date.slice(8)}</span>` : `<span class="wd">${x.dow}</span><span class="md">${md(x.date)}</span>`}${x.rest && !many ? `<span class="restTag">${esc(x.rest)}</span>` : ""}</div>`).join("")}<div></div>`;
+  const rows = d.habits.map((h) => `<div class="hname ${hits(d.highlight, h.name) ? "hl" : ""}" style="--c:${esc(h.color)}"><span class="hb-icon"><i></i></span><span class="nm">${esc(h.name)}</span></div>
+    ${h.cells.map((c) => `<div class="cell ${c.state}" style="--c:${esc(h.color)}" title="${esc(c.date)}">${c.state === "done" && !many ? CHECK : ""}</div>`).join("")}
+    <div class="wrate ${h.due && h.done === h.due ? "full" : ""}" title="${h.streak}日連続">${h.done}/${h.due}${h.streak >= 2 ? `<br><small>${h.streak}日連続</small>` : ""}</div>`).join("");
+  return `<h2 class="ttl">${esc(d.title)}</h2><div class="ws"><div class="hb-panel">${top}
+    <div class="hb-gridWrap"><div class="hb-grid ${many ? "many" : ""}" style="grid-template-columns:${cols}">${head}${rows}</div></div></div></div>`;
 };
 
 function lineChart(series, opt = {}) {
-  const W = 900, H = 300, P = 44;
+  const W = 900, H = 300;
   const pts = series.flatMap((s) => s.points);
   if (!pts.length) return '<p class="muted">記録がありません</p>';
+
   const dates = [...new Set(pts.map((p) => p.date))].sort();
   const t0 = new Date(opt.start || dates[0]).getTime(), t1 = new Date(opt.end || dates[dates.length - 1]).getTime() || t0 + 1;
+  const cat = opt.labels;  // 日付でない横軸（年・月の名前など）：p.date は番号
   let lo = opt.min ?? Math.min(...pts.map((p) => p.value), ...(opt.target != null ? [opt.target] : []));
   let hi = opt.max ?? Math.max(...pts.map((p) => p.value), ...(opt.target != null ? [opt.target] : []));
   if (hi === lo) { hi += 1; lo -= 1; }
-  const x = (d) => P + (W - 2 * P) * ((new Date(d).getTime() - t0) / Math.max(1, t1 - t0));
+  // 左の目盛りの数が長い（12583.5 など）ときは、そのぶん余白を広げる（切れていた）
+  const P = Math.max(44, 14 + 9 * Math.max(...[lo, (lo + hi) / 2, hi].map((v) => String(Math.round(v * 10) / 10).length)));
+  const x = cat ? (i) => P + (W - 2 * P) * (cat.length > 1 ? i / (cat.length - 1) : .5)
+    : (d) => P + (W - 2 * P) * ((new Date(d).getTime() - t0) / Math.max(1, t1 - t0));
   const y = (v) => H - P - (H - 2 * P) * ((v - lo) / (hi - lo));
   const colors = ["#ff5ab4", "#00d1b2", "#ffae00", "#9fb1ff"];
   let g = `<line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="#283044"/>`;
   [lo, (lo + hi) / 2, hi].forEach((v) => (g += `<text x="${P - 8}" y="${y(v) + 4}" text-anchor="end">${Math.round(v * 10) / 10}</text>`));
-  [opt.start || dates[0], opt.end || dates[dates.length - 1]].forEach((d, i) => (g += `<text x="${x(d)}" y="${H - P + 18}" text-anchor="${i ? "end" : "start"}">${md(d)}</text>`));
+  if (cat) {
+    const every = Math.ceil(cat.length / 8);
+    cat.forEach((l, i) => { if (i % every === 0 || i === cat.length - 1) g += `<text x="${x(i)}" y="${H - P + 18}" text-anchor="${i === 0 ? "start" : i === cat.length - 1 ? "end" : "middle"}">${esc(String(l).slice(0, 8))}</text>`; });
+  } else {
+    [opt.start || dates[0], opt.end || dates[dates.length - 1]].forEach((d, i) => (g += `<text x="${x(d)}" y="${H - P + 18}" text-anchor="${i ? "end" : "start"}">${md(d)}</text>`));
+  }
   if (opt.target != null) g += `<line x1="${P}" x2="${W - P}" y1="${y(opt.target)}" y2="${y(opt.target)}" stroke="#ffd54a" stroke-dasharray="6 6"/><text x="${W - P}" y="${y(opt.target) - 6}" text-anchor="end" style="fill:#ffd54a">目標 ${opt.target}</text>`;
   series.forEach((s, i) => {
     const c = colors[i % colors.length];
@@ -680,17 +912,11 @@ R.body = (d) => `<h2 class="ttl">${esc(d.title)} <span class="pill">${md(d.start
     ${s.change != null ? `<span class="pill ${s.change > 0 && s.name === "体重" ? "bad" : ""}">${s.change > 0 ? "+" : ""}${s.change}${esc(s.unit)}</span>` : ""}</div>
     ${lineChart([s], { start: d.start, end: d.end, target: s.target, min: s.min, max: s.max })}</div>`).join("");
 
-R.kakei = (d) => {
-  const max = Math.max(1, ...d.categories.map((c) => c.amount));
-  return `<h2 class="ttl">${esc(d.title)}</h2>
-  <div style="display:flex;gap:28px;flex-wrap:wrap;margin-bottom:18px">
-    <div><div class="muted">支出</div><div class="big">${yen(d.expense)}</div></div>
-    <div><div class="muted">収入</div><div class="big" style="color:var(--good)">${yen(d.income)}</div></div>
-    ${d.budget ? `<div><div class="muted">予算の残り（あと${d.days_left}日）</div><div class="big" style="color:${d.remaining < 0 ? "var(--bad)" : "var(--hi)"}">${yen(d.remaining)}</div></div>` : ""}
-  </div>
-  <div class="bars">${d.categories.map((c) => `<div class="bar2 ${hits(d.highlight, c.name) ? "hl" : ""}"><span>${esc(c.name)}</span>
-    <div class="track"><div class="fill" style="width:${100 * c.amount / max}%"></div></div><span>${yen(c.amount)}</span></div>`).join("")}</div>`;
-};
+R.kakei = (d) => `<h2 class="ttl">${esc(d.title)}</h2><div class="ws">
+  <div class="kpis"><div class="kpi"><div class="label">支出</div><div class="value">${yen(d.expense)}</div></div>
+    <div class="kpi"><div class="label">収入</div><div class="value" style="color:var(--good)">${yen(d.income)}</div></div>
+    ${d.budget ? `<div class="kpi"><div class="label">予算の残り</div><div class="value" style="color:${d.remaining < 0 ? "var(--bad)" : "var(--hi)"}">${yen(d.remaining)}</div><div class="note">あと${d.days_left}日</div></div>` : ""}</div>
+  <div class="card">${wsHBars(d.categories.map((c) => ({ name: c.name, value: c.amount, hl: hits(d.highlight, c.name) })), yen)}</div></div>`;
 
 R.workout = (d) => `<h2 class="ttl">${esc(d.title)}</h2>
   ${d.menu && d.menu.length ? `<div class="card" style="margin-bottom:14px"><div class="muted">今日のメニュー</div><div class="list" style="margin-top:8px">${d.menu.map((m) => `<div class="row ${hits(d.highlight, m) ? "hl" : ""}"><span class="box"></span>${esc(m)}</div>`).join("")}</div></div>` : ""}
@@ -726,6 +952,50 @@ R.sources = (d) => {
 
 R.table = (d) => `<h2 class="ttl">${esc(d.title)}</h2><div class="card"><table><tr>${(d.columns || []).map((c) => `<th>${esc(c)}</th>`).join("")}</tr>
   ${(d.rows || []).map((r, i) => `<tr class="${(d.highlight || []).includes(i) ? "hl" : ""}">${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table></div>`;
+
+/* Workstation の「統計」の形（.vchart 縦棒・.hbars 横棒）を作る。色は Ray のテーマ */
+const WS_COLORS = ["var(--hi)", "var(--good)", "#9fb1ff", "#ff5ab4"];
+function wsVChart(labels, values, fmt, highlight) {
+  const nums = values.filter((v) => v != null);
+  const hi = Math.max(0, ...nums), lo = Math.min(0, ...nums), span = hi - lo || 1;
+  const n = labels.length, grid = `grid-template-columns:repeat(${n},minmax(0,1fr))`;
+  const ticks = [hi, (hi + lo) / 2, lo];
+  const num = (v) => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : Math.round(v * 10) / 10);  // 目盛りは数だけ（単位は題の札）
+  return `<div class="vchart"><div class="yaxis">${ticks.map((t) => `<span style="bottom:${100 * (t - lo) / span}%">${esc(num(t))}</span>`).join("")}</div>
+    <div class="plot" style="${grid}">${ticks.map((t) => `<div class="gl" style="bottom:${100 * (t - lo) / span}%"></div>`).join("")}
+    ${labels.map((l, i) => { const v = values[i]; if (v == null) return '<div class="col"></div>';
+      return `<div class="col" style="--c:${hits(highlight, l) ? "var(--hi)" : "var(--good)"}"><div class="vbar" style="height:${Math.max(1, 100 * Math.abs(v) / span)}%"></div>
+        <span class="vlabel" style="bottom:${100 * Math.abs(v) / span}%">${esc(fmt(v))}</span></div>`; }).join("")}</div>
+    <div class="xaxis" style="${grid}">${labels.map((l) => `<span title="${esc(l)}">${esc(l)}</span>`).join("")}</div></div>`;
+}
+function wsHBars(rows, fmt) {
+  const max = Math.max(1e-9, ...rows.map((r) => Math.abs(r.value)));
+  return `<div class="hbars">${rows.map((r) => `<span class="name ${r.hl ? "hl" : ""}" title="${esc(r.name)}">${esc(r.name)}</span>
+    <div class="htrack" style="--c:${r.c || "var(--hi)"}"><span style="width:${100 * Math.abs(r.value) / max}%"></span></div>
+    <span class="val ${r.hl ? "hl" : ""}">${esc(fmt(r.value))}</span>`).join("")}</div>`;
+}
+
+/* ふつうの数のグラフ。{"type":"line|bar","unit":"…","labels":[…],"series":[{"name":"…","values":[…]}]}
+   見た目は Ray にもうあるものを使う：折れ線は体重・筋トレと同じ lineChart、棒は家計と同じ横棒（.bars）
+   体重・家計・筋トレそのものは、それぞれの画面（body・kakei・workout）が Cmd の記録から描く */
+R.chart = (d) => {
+  const labels = (d.labels || []).map(String), unit = d.unit || "";
+  const series = (d.series || []).filter((s) => Array.isArray(s.values))
+    .map((s) => ({ name: String(s.name || ""), values: s.values.map((v) => (v === null || v === "" || isNaN(+v) ? null : +v)) }));
+  const head = `<h2 class="ttl">${esc(d.title || "")}${unit ? ` <span class="pill">${esc(unit)}</span>` : ""}</h2>`;
+  if (!series.some((s) => s.values.some((v) => v != null))) return head + '<p class="muted">数がありません</p>';
+  const fmt = (v) => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : Math.round(v * 10) / 10) + unit;
+  if (d.type === "bar") {
+    const cols = WS_COLORS;
+    const legend = series.length > 1 ? `<div class="legend">${series.map((s, k) => `<span style="--c:${cols[k % cols.length]}"><i></i>${esc(s.name)}</span>`).join("")}</div>` : "";
+    if (series.length === 1 && labels.length <= 12) return head + `<div class="card ws">${wsVChart(labels, series[0].values, fmt, d.highlight)}</div>`;
+    return head + `<div class="card ws">${legend}${wsHBars(labels.flatMap((l, i) => series.map((s, k) => s.values[i] == null ? null :
+      { name: series.length > 1 ? `${l}・${s.name}` : l, value: s.values[i], c: cols[k % cols.length], hl: hits(d.highlight, l) })).filter(Boolean), fmt)}</div>`;
+  }
+  const lines = series.map((s) => ({ name: s.name, unit, points: s.values.map((v, i) => (v == null ? null : { date: i, value: v })).filter(Boolean) }));
+  const legend = series.length > 1 ? `<div style="margin-bottom:6px">${series.map((s) => `<span class="pill">${esc(s.name)}</span>`).join(" ")}</div>` : "";
+  return head + `<div class="card">${legend}${lineChart(lines, { labels })}</div>`;
+};
 
 R.steps = (d) => `<h2 class="ttl">${esc(d.title)}</h2><div class="steps">${(d.steps || []).map((s, i) =>
   `<div class="step ${i === (d.current ?? -1) ? "now" : i < (d.current ?? -1) ? "past" : ""}"><span class="no">${i + 1}</span><span>${esc(s)}</span></div>`).join("")}</div>`;
@@ -2308,10 +2578,18 @@ document.addEventListener("keydown", (e) => {
 });
 window.__gesture = { G, gestureFeed };
 
+let pageVer = null;  // 最初に届いた画面の版（ray/ui.py の page_version）
 function connect() {
   if (!window.EventSource || location.protocol === "file:") return;
+  // Ray が新しい画面で起動し直したら、読み込み直す（話している途中・カメラモードの間は待つ）
+  const newPage = (d) => {
+    if (!d.page) return false;
+    if (pageVer === null) { pageVer = d.page; return false; }
+    if (d.page === pageVer || d.state !== "idle" || (typeof LIVE !== "undefined" && LIVE.on)) return false;
+    leaving = true; location.reload(); return true;
+  };
   const es = events = new EventSource("/events");
-  es.onmessage = (e) => { if (!leaving) (REMOTE ? onState : apply)(JSON.parse(e.data)); };
+  es.onmessage = (e) => { if (leaving) return; const d = JSON.parse(e.data); if (newPage(d)) return; (REMOTE ? onState : apply)(d); };
   es.onopen = () => { linked = true; if (REMOTE && latest) show(true); };
   es.onerror = () => { if (leaving) return; linked = false; if (REMOTE) micLine({ state: "idle" }); $("label").textContent = "つながっていません（Rayが止まっています）"; $("orb").dataset.state = "idle"; };
 }

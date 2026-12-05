@@ -174,18 +174,55 @@ def note(root: Path, params: dict) -> dict:
     quotes = params.get("quote") or params.get("quotes") or []
     if isinstance(quotes, str):
         quotes = [quotes]
-    norm = lambda s: re.sub(r"\s+", "", s)
-    hits = [i for i, line in enumerate(lines) if any(norm(q) and norm(q) in norm(line) for q in quotes)]
+    # 先頭のプロパティ（--- で囲まれた部分）は本文に出さない。tags だけ札にする
+    body0, tags = 0, []
+    if lines and lines[0].strip() == "---":
+        end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+        if end is not None:
+            body0 = end + 1
+            m = re.match(r"^tags:\s*\[(.*)\]", "\n".join(lines[1:end]), re.M)
+            if m:
+                tags = [t.strip().strip("\"'") for t in m.group(1).split(",") if t.strip()]
+    norm = lambda s: re.sub(r"\s+|\*\*|`", "", s)
+    hits = [i for i, line in enumerate(lines) if i >= body0 and any(norm(q) and norm(q) in norm(line) for q in quotes)]
     if params.get("line"):
         hits.append(int(params["line"]) - 1)
     ctx = int(params.get("context", 3))
+    # コードの中（``` の間）の行。「# コメント」を見出しと取り違えない・コードの途中で切らないため
+    inside, fence = set(), False
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith(("```", "~~~")):
+            inside.add(i)
+            fence = not fence
+        elif fence:
+            inside.add(i)
+    head = lambda i: lines[i].startswith("#") and i not in inside and re.match(r"^#{1,6}\s", lines[i])
     if hits:
-        lo, hi = max(0, min(hits) - ctx), min(len(lines), max(hits) + ctx + 1)
+        lo, hi = max(body0, min(hits) - ctx), min(len(lines), max(hits) + ctx + 1)
+        # Markdown として崩れないよう、根拠の行の上の見出しから、次の見出しの手前までを出す（それぞれ15行まで）
+        up = next((i for i in range(min(hits), max(body0, min(hits) - 15) - 1, -1) if head(i)), None)
+        if up is not None:
+            lo = up
+        down = next((i for i in range(max(hits) + 1, min(len(lines), max(hits) + 16)) if head(i)), None)
+        if down is not None:
+            hi = down
     else:
-        lo, hi = 0, min(len(lines), 14)
+        lo, hi = body0, min(len(lines), body0 + 14)
+    # 切れ目がコードの途中なら、コードの始まり・終わりまで広げる
+    while lo > body0 and lo in inside and not lines[lo].lstrip().startswith(("```", "~~~")):
+        lo -= 1
+    fences = sum(1 for i in range(lo, hi) if lines[i].lstrip().startswith(("```", "~~~")))
+    while fences % 2 and hi < len(lines):
+        if lines[hi].lstrip().startswith(("```", "~~~")):
+            fences += 1
+        hi += 1
+    while hi > lo and not lines[hi - 1].strip():
+        hi -= 1
     title = next((l[2:] for l in lines if l.startswith("# ")), p.stem)
     return {
-        "path": rel, "title": title,
+        "path": rel, "title": title, "tags": tags,
+        "md": "\n".join(lines[lo:hi]),  # 画面は Workstation の読む画面と同じく、Markdown を描いて出す
+        "hits": [lines[i] for i in hits if lo <= i < hi],
         "lines": [{"n": i + 1, "text": lines[i], "hit": i in hits} for i in range(lo, hi)],
     }
 
@@ -493,12 +530,12 @@ def diff(root: Path, params: dict, run=subprocess.run) -> dict:
 # ---------------------------------------------------------------- 入口
 
 # Claude が書いた中身をそのまま使うもの
-PASSTHROUGH = {"web", "sources", "table", "steps", "calc", "confirm", "text", "diagram"}
+PASSTHROUGH = {"web", "sources", "table", "steps", "calc", "confirm", "text", "diagram", "chart"}
 KINDS = {"calendar", "note", "todos", "habits", "body", "kakei", "workout", "weather", "diff"} | PASSTHROUGH
 ALIASES = {"予定": "calendar", "カレンダー": "calendar", "ノート": "note", "やること": "todos", "タスク": "todos",
            "習慣": "habits", "毎日確認": "habits", "体重": "body", "気分": "body", "家計": "kakei",
            "筋トレ": "workout", "天気": "weather", "変更": "diff", "ウェブ": "web", "出典": "sources",
-           "表": "table", "比較": "table", "手順": "steps", "計算": "calc", "確認": "confirm",
+           "表": "table", "比較": "table", "グラフ": "chart", "graph": "chart", "bar": "chart", "line": "chart", "手順": "steps", "計算": "calc", "確認": "confirm",
            "mermaid": "diagram", "マーメイド": "diagram", "図": "diagram", "フロー": "diagram",
            "図解": "diagram", "workstation": "diagram"}
 

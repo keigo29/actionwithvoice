@@ -35,7 +35,8 @@ SCREEN_PROMPT = """持ち主の前には画面があります。返事には毎�
 書き方：行の頭に「@画面 種類 {JSON}」（JSON は1行で）。その下の行が、その場面で話す文（1〜2文）。場面は多くて4つで、全部の場面で話す文を足して6文まで。
 どの種類を使うか：
 - ウェブで調べたら、元にしたページごとに web の場面を作る（画面にそのページの写真が出る）。最後に sources をつける
-- 一般知識や説明は、答えの形に合う種類で見せる（表ばかりにしない）。やり方・順番は steps、仕組み・関係・流れは diagram、計算は calc、比べるときや数字を並べるときは table
+- 一般知識や説明は、答えの形に合う種類で見せる（表ばかりにしない）。やり方・順番は steps、仕組み・関係・流れは diagram、計算は calc、数の推移や大きさの比べは chart、言葉で比べるときは table
+- 持ち主の筋トレ・体重・気分・家計の推移や傾向は、workout・body・kakei のグラフで見せる（図や表にしない）
 - 持ち主のデータの話は、calendar・todos・note などで、元にしたものを見せる
 話す中身のない場面は作らない。1週間の天気のように同じ種類が続くときは、場面を1つにして、全体をまとめて1文で言う。
 指示の行の JSON の中だけは、URL や記号を書いてかまいません。話す文のほうは、これまでどおり記号や URL を使わないこと。
@@ -56,6 +57,7 @@ SCREEN_PROMPT = """持ち主の前には画面があります。返事には毎�
 - table {"title":"…","columns":["…"],"rows":[["…"]],"highlight":[行番号]} 比較
 - steps {"title":"…","steps":["…"],"current":0} 手順（current は今話している番号、0 から）
 - calc {"expr":"式","steps":["途中の式"],"result":"答え"} 計算
+- chart {"title":"…","type":"line|bar","unit":"…","labels":["…"],"series":[{"name":"…","values":[数]}]} ふつうの数のグラフ（推移は line、比べは bar）
 - diagram {"title":"…","code":"Mermaid の記法（改行は \\n）","highlight":["ノードの id"]} 仕組み・流れ・関係・順番・つながりを説明するとき。flowchart / sequenceDiagram / mindmap / timeline / gantt など。ノードは短い日本語で。場面ごとに同じ図で highlight を変えると、話している所を光らせられる
 - diagram {"title":"…","nodes":[{"id":"a","t":"rect","text":"短い言葉","c":"blue"}],"edges":[{"a":"a","b":"b","text":"…"}],"highlight":["図形の id"]} Workstation の図解の形（図形と線）。構成図・アイコンの箱（"t":"icon","ic":"server" など）・データベース・枠（グループ）・ER図・クラス図を見せたいときは、Mermaid よりこちら。x・y は省けば自動で並ぶ（線のつながりにそって上から下へ）
   形 t：rect round ellipse diamond hexagon parallelogram terminal document cylinder（データベース） note（付箋） frame（枠。text は見出し。x・y・w・h を書くときだけ） icon（ic：user users globe smartphone monitor server container zap webhook database hard-drive mail cloud shield lock cpu router boxes） entity（ER図のテーブル。text は "users\\nPK id int\\nname text"） class。色 c：white gray blue green yellow orange red purple。線は "e":"arrow|open|triangle|none"・"dash":true・"r":"elbow|straight|curve"
@@ -66,12 +68,13 @@ SCREEN_PROMPT = """持ち主の前には画面があります。返事には毎�
 # Gemini・Codex 用の、短い画面の決まり（持ち主のデータを使わない種類だけ）
 SCREEN_LITE = """
 画面の決まり：持ち主の前には画面があります。持ち主は、答えを図や表で見たいと言っています。あいさつ、お礼、雑談、はい・いいえで済む答え以外は、最初の行に画面の指示を1行だけ書いてください。指示の行は読み上げられません。
-種類は、答えの形に合うものを選ぶ（表ばかりにしない）。やり方・コツ・順番は steps、仕組み・関係・流れ・原因と結果は diagram、計算や数の求め方は calc、2つ以上を比べる・数字を並べるときだけ table。
+種類は、答えの形に合うものを選ぶ（表ばかりにしない）。やり方・コツ・順番は steps、仕組み・関係・流れ・原因と結果は diagram、計算や数の求め方は calc、数の変化（推移・傾向）や数の大きさの比べは chart（グラフ）、言葉で比べる・項目を並べるときは table。
 書き方：行の頭に「@画面 種類 {JSON}」（JSON は1行。括弧の数を合わせ、最後は } で閉じる）。必ず改行して、その下に話す文を1〜3文書く（表だけで終わらない）。
 - steps {"title":"短い題","steps":["短い言葉","短い言葉"],"current":0} 理由ややり方をいくつか並べるとき
 - table {"title":"短い題","columns":["…","…"],"rows":[["…","…"]]} 比べるとき
 - diagram {"title":"短い題","code":"flowchart LR\\nA[短い言葉] --> B[短い言葉]"} 仕組みや流れ。Mermaid の flowchart で、改行は \\n
 - calc {"expr":"式","steps":["途中の式"],"result":"答え"} 計算や、数の求め方
+- chart {"title":"短い題","type":"line か bar","unit":"単位","labels":["…"],"series":[{"name":"…","values":[数,数]}]} 数の推移は line、数の比べは bar。values は数だけ（確かでない数は作らない）
 指示の行の JSON の中だけは、記号を使ってよい。話す文は、これまでの話し方の決まりのまま。
 あいさつ、お礼、雑談、ひとことで済む答えには、指示を書かないこと。
 「表を出して」「表で見せて」「図にして」のように見せ方を頼まれたら、それは画面の指示を書いて自分で答えること。レイを変える作業ではないので「@クロード」にしない（持ち主のデータが要るときだけ「@クロード」）。
@@ -83,7 +86,10 @@ SCREEN_CMD = """
 - note {"path":"Projects/○○.md","quote":"根拠にした文の一部をそのまま"} 計画・ノート・設計メモを元に答えるとき。path は Cmd の中の実際の1つのファイル（フォルダは書かない。いくつも並べる一覧は table）
 - calendar {"range":"day|week|month","date":"YYYY-MM-DD","highlight":["YYYY-MM-DD HH:MM" か 予定名]} 予定。予定はデイリーの「## 予定」と、やることの期限（📅）の両方。中身は Ray が集めて出すので、予定や期限を聞かれたら、自分で見つけきれなくても必ずこの画面を出し、見つけたものを話す
 - todos {"project":"プロジェクト名（任意）","due_within":7,"include_done":false,"highlight":["やることの一部"]} やること
-- habits {"range":"week|month"} 毎日確認。body {"metric":"weight|mood|both","days":30} 体重・気分。workout {"days":90} 筋トレ。kakei {"month":"YYYY-MM"} 家計
+- habits {"range":"week|month"} 毎日確認
+- 数の変化・推移・傾向・分析を聞かれたら、図（diagram）や表ではなく、記録から Ray が描くグラフを出す（数は書き写さなくてよい）：
+  workout {"exercise":"種目（任意）","days":90} 筋トレの重さの推移。body {"metric":"weight|mood|both","days":30,"target":目標} 体重・気分の推移。kakei {"month":"YYYY-MM"} 家計の内訳
+  いくつかの種目を見せるときは、workout の場面を種目ごとに分けてよい
 """
 
 # このリポジトリ（desk/ray/brain.py から3つ上）
