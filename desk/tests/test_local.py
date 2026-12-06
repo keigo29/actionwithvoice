@@ -135,6 +135,8 @@ class RuleTest(unittest.TestCase):
         self.assertTrue(local.needs_search("最新のニュースを調べて"))
         self.assertTrue(local.needs_search("新しいアイフォーンの値段はいくら？"))
         self.assertFalse(local.needs_search("フランスの首都は？"))
+        self.assertTrue(local.needs_search("ジムが使えるスパ施設を関東で見つけて"))
+        self.assertTrue(local.needs_deep_search("ジムが使えるスパ施設を関東で見つけて"))
         self.assertEqual(local.health_kinds("最近の体重と筋トレどう？"), ["body", "workout"])
         self.assertEqual(local.health_kinds("フランスの首都は？"), [])
 
