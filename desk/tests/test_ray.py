@@ -109,6 +109,16 @@ class BrainTest(unittest.TestCase):
         self.assertEqual(brain.classify_reply("いいえ"), "no")
         self.assertEqual(brain.classify_reply("それでお店はどこ？"), "other")
 
+    def test_chat_confirm_with_candidates_and_polite_yes(self):
+        # チャットの返事は最後に「候補：…」の行がつく。それでも確認待ちにする
+        ask = "確認です。3つをコミットして push します。よいですか？\n\n候補：はい｜いいえ"
+        self.assertTrue(brain.is_confirm(ask))
+        self.assertFalse(brain.is_confirm("できました。\n\n候補：次へ｜戻る"))
+        for q in ["3つともコミットして push してよい", "push してください", "進めていいよ"]:
+            self.assertEqual(brain.classify_reply(q), "yes", q)
+        for q in ["予定を確認して", "天気を調べて", "メモして"]:  # ふつうの頼みは、許可にしない
+            self.assertEqual(brain.classify_reply(q), "other", q)
+
     def test_brain_ask_with_fake_process(self):
         class FakeProc:
             def __init__(self, cmd, **kw):

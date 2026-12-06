@@ -131,7 +131,8 @@ ALWAYS_DENY = [
 ]
 
 YES_RE = re.compile(r"^(はい|うん|ええ|お願い|おねがい|いいよ|いいです|いいね|大丈夫|実行|やって|進めて|すすめて|許可|きょか"
-                    r"|頼む|たのむ|オッケー|オーケー|ok|okay|yes|どうぞ)", re.I)
+                    r"|頼む|たのむ|オッケー|オーケー|ok|okay|yes|どうぞ"
+                    r"|.{0,30}(?:して|進めて|すすめて)(?:よい|いい|ください|下さい)[。！!\s]*$)", re.I)  # 「3つともコミットして push してよい」
 NO_RE = re.compile(r"^(いいえ|いや|だめ|ダメ|やめ|ストップ|キャンセル|no|待って)", re.I)
 RESET_RE = re.compile(r"^(新しい話|リセット|話を変え)")
 # 返事の頭の言いよどみ（「え、いいよ」「あ、はい」）。読点などが続くときだけ外す（「ええ」は返事なので残す）
@@ -150,7 +151,7 @@ def classify_reply(text: str) -> str:
 
 def is_confirm(answer: str) -> bool:
     """確認の問いかけか。報告のあとに「確認です。…よいですか？」が続く返事も、確認として扱う"""
-    a = answer.strip()
+    a = re.sub(r"\n\s*候補[：:][^\n]*$", "", answer.strip()).strip()  # チャットの最後の「候補：…」の行は、問いかけの外
     if a.startswith(CONFIRM_PREFIX):
         return True
     return CONFIRM_PREFIX in a and a.rstrip("」』）) ").endswith(("よいですか？", "よいですか?", "いいですか？", "いいですか?"))
