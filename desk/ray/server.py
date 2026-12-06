@@ -224,7 +224,7 @@ class RemoteRay:
         finally:
             r = self.a.last_reply or {"text": answer or "", "by": "ray" if answer else ""}
             self.chats.add(thread, "ray", r.get("text") or "（止めました）", state=self.a.thread_state,
-                           by=r.get("by"), note=r.get("note"), suggest=r.get("suggest"))
+                           by=r.get("by"), note=r.get("note"), suggest=r.get("suggest"), scenes=r.get("scenes"), steps=r.get("steps"))
             self.a.hub.set(thread="", chats=time.time())  # 画面に、チャットが変わったことを知らせる
             if answer is not None:
                 self._notify((self.chats.get(thread) or {}).get("title") or "Ray", r, f"/chat?c={thread}", tag=thread)
@@ -302,6 +302,12 @@ def stamp_output(talk=None) -> None:
         sys.stdout = Heard(sys.stdout, talk)
 
 
+def limit_self_improve(cfg: dict) -> None:
+    """[server] self_improve = false なら、iPhone からは Ray のコードを書きかえさせない（Codex のコードの係も動かない）"""
+    if not cfg["server"].get("self_improve", True):
+        cfg["self_improve"]["enabled"] = False
+
+
 def run(cfg: dict) -> None:
     from .__main__ import make_brain
 
@@ -312,7 +318,7 @@ def run(cfg: dict) -> None:
     from .talklog import TalkLog
     talk = TalkLog()  # チャットの画面に出す会話
     stamp_output(talk)
-    cfg["self_improve"]["enabled"] = False  # iPhone からは、Ray のコードを書きかえさせない（Codex も動かない）
+    limit_self_improve(cfg)
     cfg["log"]["via"] = "iphone"
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     hub = StateHub()

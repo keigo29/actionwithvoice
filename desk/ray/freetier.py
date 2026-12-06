@@ -21,6 +21,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
+from . import progress
+
 JST_RESET_DEFAULT = 9
 USER_AGENT = "ray-desk-assistant/1.0"  # 多くの無料枠は UTC 0時（日本時間9時）に戻る
 
@@ -156,7 +158,10 @@ class FreeTierBrain:
         for tier in tiers[: max_tiers if max_tiers is not None else None]:
             if cut is not None and cut.is_set():
                 break
+            progress.step(f"{tier['name'].capitalize()} に聞いています")
             answer = self._run(tier, messages, on_text, timeout)
+            if not answer:
+                progress.step(f"{tier['name'].capitalize()} は答えられませんでした")
             self.tried.append({"name": tier["name"], "result": "ok" if answer else self._last_result})
             if answer:
                 self.last_by = tier["name"]

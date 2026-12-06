@@ -132,6 +132,12 @@ class AsksCmdTest(unittest.TestCase):
                   "このコードを直して", "フランスの首都は？", "貯金の計画は？", "アプリのボタンを押せるようにして"]:
             self.assertFalse(local.asks_cmd(q, "/nonexistent"), q)
 
+    def test_reflect_requests_are_edits_not_questions(self):
+        # 2026-12-06：読むだけの質問と見なされ、Codex が読み取り専用で「更新できない」と断った
+        for q in ["それを筋トレアプリのメニューに反映して", "メニューを更新して", "この計画を適用して"]:
+            self.assertTrue(local.EDIT_RE.search(q), q)
+            self.assertFalse(local.asks_cmd(q, "/nonexistent"), q)
+
     def test_routes_cmd_question_to_opencode_before_codex(self):
         class Fake:
             limited = False

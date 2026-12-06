@@ -20,7 +20,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .brain import FILES_PROMPT, SCREEN_CMD, SCREEN_LITE, Result, clean_env, extra_dirs, self_dir
+from .brain import FILES_PROMPT, SCREEN_CMD, SCREEN_LITE, Result, chat_code_dir, clean_env, extra_dirs, self_dir
+from . import progress
 
 CODEX_PROMPT = """\
 あなたは、机の前にいる持ち主の音声アシスタント「レイ」の、コードの係です。返事はそのまま読み上げられます。
@@ -65,6 +66,11 @@ CODEX_SELF_NOTE = """レイ自身の改善
 - 直した内容が反映されるのは、レイを起動し直したとき。そのことを最後に一言伝える
 """
 
+CODEX_CHAT_NOTE = """チャットの画面（RayChat）
+- チャットの画面のコードは {dir} にあり、書き換えてよい（画面は index.html の1つ、説明は README.md）。チャットやタブの見た目・動きを変える頼みは、ここを直す
+- 直したら、画面を開き直すだけで反映される（レイの起動し直しは要らない）。このフォルダのコミットと push はしない
+"""
+
 # 読むだけの質問（Cmd）：Ray が先に読んだファイルを渡し、探す・決まりのファイルを読む往復を省く
 # （2026-12-05：1往復約3秒で、探す・AGENTS.md などを読む・答えるの4往復、12秒かかっていた）
 CODEX_CMD_ASK_PROMPT = """\
@@ -79,6 +85,7 @@ CODEX_CMD_ASK_PROMPT = """\
 - 下に、レイが先に読んだファイルを渡す。それで答えられるなら、コマンドを使わずに、すぐ答える
 - 足りないときだけ、Projects/・Notes/・Design/ とデイリーを探して読む。AGENTS.md・CLAUDE.md・README.md は読まなくてよい
 - ファイル名は表記がゆれる（引っ越しと引越し など）。一般論で答えない
+- 頼みが書き換えを求めているときは、「連携先がない」「更新できない」と断らない。理由を作らず、「書き換えが必要な頼みでした。もう一度、書き換えの頼みとして受けます」とだけ答える
 """
 FILES_MAX = 8000   # 渡すファイル1つの字数の上限
 FILES_COUNT = 3
@@ -131,6 +138,9 @@ def build_command(cfg: dict, where: str = "self", read_only: bool = False) -> li
     me_self = self_dir(cfg)
     if where == "cmd" and not read_only and me_self and me_self != me:
         cmd += ["--add-dir", str(me_self)]  # Cmd のほかに、Ray 自身のフォルダにも書き込める（自分を直す頼みのため）
+    chat = chat_code_dir(cfg)
+    if not read_only and chat and chat != me:
+        cmd += ["--add-dir", str(chat)]  # チャットの画面（RayChat）も、Ray 自身の一部として直せる
     if where == "cmd" and not read_only:
         for d in extra_dirs(cfg):
             cmd += ["--add-dir", str(d)]  # 持ち主が許した PC のフォルダ（デスクトップ・ダウンロードなど）
@@ -263,6 +273,8 @@ class CodexBrain:
         head = CODEX_CMD_ASK_PROMPT if question else CODEX_CMD_PROMPT if where == "cmd" else CODEX_PROMPT
         if where == "cmd" and not question and self_dir(self.cfg):
             head += CODEX_SELF_NOTE.format(dir=self_dir(self.cfg))
+        if not question and chat_code_dir(self.cfg):
+            head += CODEX_CHAT_NOTE.format(dir=chat_code_dir(self.cfg))
         if where == "cmd" and not question and extra_dirs(self.cfg):
             head += FILES_PROMPT.format(dirs="、".join(map(str, extra_dirs(self.cfg)))).lstrip("\n")
         if question:
@@ -279,6 +291,7 @@ class CodexBrain:
             self.pull(me)
             before = changed(me, run=self.run)
         started = time.monotonic()
+        progress.step("Codex に頼みました" + ("（ファイルを見て作業します。終わるまで途中は見えません）" if where == "cmd" else ""))
         try:
             proc = self.popen(build_command(self.cfg, where, read_only=question), cwd=str(me),
                               env=clean_env(), text=True,

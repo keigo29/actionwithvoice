@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import recall, visuals
+from . import progress, recall, visuals
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .aider import AiderBrain
@@ -47,10 +47,18 @@ WEEKDAYS = "月火水木金土日"
 
 SPEAK_RULES = "話し方：言葉づかいは「です・ます」の丁寧語。タメ口や「〜わ」「〜のよ」「〜だね」のようなくだけた語尾は使わない。日本語だけ。全部で3文まで。1文は40字くらいまで。記号は「、」「。」「？」だけ。アルファベット、箇条書き、Markdown は使わない。"
 
+# チャットでは、図・表の下の本文は補足だけ（Groq が、手順のカードと同じ手順を本文にもう一度、しかも違う中身で書いていた）
+CHAT_LITE_BODY = ("必ず改行して、その下に本文を書く。本文には、図や表に書いたことをくり返さない。"
+                  "図や表で足りないこと（大事な注意・理由・まとめ）だけを、1〜3行で書く")
+# SCREEN_LITE の「話す文は1〜3文」（チャットでは本文の長さを決めない）
+LITE_SPEECH = "必ず改行して、その下に話す文を1〜3文書く（表だけで終わらない）"
+assert LITE_SPEECH in SCREEN_LITE
+# チャットでも、プレゼンテーションのように図・表・カードをつける（2026-12-06：前は「@画面」を書かせなかった）
+CHAT_SCREEN = ("説明・手順・比較・計算・数の推移・持ち主のデータ（予定・やること・家計・筋トレ）の答えには、プレゼンテーションのように、本文の前に「@画面 種類 {JSON}」の行を1つ（多くて2つ）書いてよい（種類と JSON の形は画面の決まりと同じ）。指示の行はチャットに図・表・カードとして出て、文字には出ない。図や表と同じ中身（同じ手順・同じ表）を本文でくり返さない。本文は図や表にない補足だけにする。あいさつ・お礼・雑談・短い答えには書かない。")
 # チャットの画面（RayChat）から書いて頼まれた間は、読み上げ用の決まりの代わりに、こちらを使う（2026-12-05 決定）
 CHAT_RULES = ("書き方：言葉づかいは「です・ます」の丁寧語。日本語で、チャットの画面で読みやすく答える。"
               "長さは聞かれたことに合わせてよい。画面は Markdown を表示できるので、箇条書き（- ）・番号つきの手順（1. ）・表・"
-              "太字（**）・コードの囲み（```）・見出し（### ）を、読みやすくなるときだけ使ってよい。「@画面」の指示は書かない。"
+              "太字（**）・コードの囲み（```）・見出し（### ）を、読みやすくなるときだけ使ってよい。" + CHAT_SCREEN
               + "最後の行に、相手が次に聞きそうな短い質問を2〜3個、「候補：質問｜質問｜質問」の形で書いてよい（無くてもよい）。")
 SPOKEN = "返事はそのまま日本語で読み上げられます。"
 WRITTEN = "返事はチャットの画面に文字で出ます（読み上げません）。"
@@ -60,7 +68,7 @@ STYLE = threading.local()  # 今の作業の糸が、チャットから頼まれ
 # Claude の決まり（brain.py の VOICE_PROMPT）は会話の初めに渡すので、チャットの間は頼みの頭に添える
 CHAT_NOTE = ("（この頼みはチャットの画面から書かれました。今回は読み上げないので、話し方の決まりのうち文の数と記号の決まりは使わず、"
              "読みやすい日本語で答えてください。画面は Markdown を表示できるので、箇条書き・番号つきの手順・表・太字・コードの囲み・見出しを、"
-             "読みやすくなるときだけ使ってよい。「@画面」の指示は書かない。"
+             "読みやすくなるときだけ使ってよい。" + CHAT_SCREEN.replace("{", "{{").replace("}", "}}") +
              "最後の行に、相手が次に聞きそうな短い質問を2〜3個、「候補：質問｜質問｜質問」の形で書いてよい。"
              "持ち主の予定・やることが関わる話は、今日のデイリー（{daily}）と Inbox.md を読んでから答える。"
              "持ち主の好みや決めたことは Notes/Rayの覚え書き.md にある（関わる話なら読む）。「覚えて」と頼まれたら、"
@@ -108,8 +116,10 @@ def for_chat(system: str) -> str:
 
 
 def screen_lite(cfg: dict, data: str = "") -> str:
-    """説明や手順に画面（手順・表・図）をつける決まり。チャットの間は、画面が無いのでつけない"""
-    return SCREEN_LITE if (not data and not chatting() and cfg.get("ui", {}).get("enabled", True)) else ""
+    """説明や手順に画面（手順・表・図）をつける決まり。チャットでは、図・表をチャットの中に出す（話す文の数の決まりは使わない）"""
+    if data or not cfg.get("ui", {}).get("enabled", True):
+        return ""
+    return SCREEN_LITE.replace(LITE_SPEECH, CHAT_LITE_BODY) if chatting() else SCREEN_LITE
 
 
 LOCAL_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま日本語で読み上げられます。
@@ -416,7 +426,9 @@ CMD_TOPIC_RE = re.compile(r"cmd|コマンド|プロジェクト|ノート|計画
 # 書き換え・作業の頼み（OpenCode は読むだけなので受けない。Aider・Codex へ）
 EDIT_RE = re.compile(
     r"追加|書いて|書き込|記載|記録|つけて|消して|削除|直して|直す|編集|変え|変更|保存|コミット|プッシュ|push|修正|書き換"
-    r"|作って|移して|まとめて書|足して|入れて|設定して|実装|ようにして|ようにしたい|るように(?!な)", re.I)
+    r"|作って|移して|まとめて書|足して|入れて|設定して|実装|ようにして|ようにしたい|るように(?!な)"
+    # 2026-12-06：「筋トレアプリのメニューに反映して」が読むだけの質問になり、Codex が「更新できない」と断った
+    r"|反映|更新して|アップデートして|適用|上書き|入れ替え|差し替え|置き換え|切り替えて|セットして|登録", re.I)
 
 
 SCHEDULE_RE = re.compile(r"予定|カレンダー|スケジュール|今日|明日|今週|来週|週末|何日")
@@ -504,6 +516,22 @@ def continues_claude(history: list[tuple[str, str, str]], text: str, by: str = "
     if OFFER_RE.search(last) and not ASKS_RE.search(OFFER_RE.sub("", last)):
         return bool(FOLLOW_RE.match(t) or POINT_RE.search(t) or TERMS_RE.search(t.rstrip("。！!"))) or (len(t) <= OFFER_REPLY_MAX and not t.endswith(("？", "?")))
     return True
+
+
+# 前の答えを広げてほしい言い方（「詳しく教えて」「もっと」「具体的には」）。主語がなく、前の話を知らないと答えられない
+MORE_RE = re.compile(r"詳しく|くわしく|もっと|具体|続き|つづき|他には|ほかには|ほかに|他に|やり方|方法|なぜ|どうして|理由|例えば|たとえば")
+FOLLOWUP_MAX = 20
+
+
+def is_followup(history: list[tuple[str, str, str]], text: str, by: str) -> bool:
+    """直前を by（claude・codex_cmd）が答えていて、今の発話が主語のない短い続きなら True
+    外の無料枠には、その答えを渡さない決まりなので、渡すと「何について？」と聞き返してしまう（2026-12-06）。同じ担当に回す"""
+    if not history or history[-1][2] != by:
+        return False
+    t = text.strip().lstrip("、。 ")
+    if len(t) > FOLLOWUP_MAX:
+        return False
+    return bool(FOLLOW_RE.match(t) or POINT_RE.search(t) or MORE_RE.search(t))
 
 
 def needs_search(text: str) -> bool:
@@ -612,6 +640,7 @@ class _Sentences:
     def __init__(self, on_text: Callable[[str], None]):
         self.on_text = on_text
         self.spoken: list[str] = []
+        self.breaks: list[str] = []  # その文のあとの区切り（空白・改行・空行）（チャットの箇条書き・表を、つなぎ直すときに崩さない）
         self.buf = ""
         self.scene: str | None = None  # 「@画面」の行。次の文と一緒に渡す（場面に話す文がつくように）
         self.wants_search = False  # 「@検索」と返した（今の情報を調べないと答えられない）
@@ -674,10 +703,16 @@ class _Sentences:
     def _emit(self, sentence: str) -> str:
         s = sentence.strip()
         if not s:
+            if self.breaks and "\n" in sentence:  # 空の行：前の文のあとを空行にする（段落・表の前）
+                self.breaks[-1] = "\n\n" if self.breaks[-1] == "\n" or sentence.count("\n") > 1 else "\n"
             return "go"
         if "@" in s:
             return "stop" if self.spoken else "handoff"
+        lead = sentence[:len(sentence) - len(sentence.lstrip())]
+        if self.breaks and "\n" in lead:
+            self.breaks[-1] = "\n\n" if (self.breaks[-1] + lead).count("\n") > 1 else "\n"
         self.spoken.append(s)
+        self.breaks.append("\n" if sentence.endswith("\n") else " ")
         if self.scene:
             s, self.scene = f"{self.scene}\n{s}", None
         self.on_text(s)
@@ -685,7 +720,11 @@ class _Sentences:
 
     @property
     def answer(self) -> str | None:
-        return " ".join(self.spoken) or None
+        # 改行のあった所は改行でつなぐ（前は空白でつないでいて、チャットの箇条書きや表が1行につぶれていた）
+        out = ""
+        for i, s in enumerate(self.spoken):
+            out += s if not i else self.breaks[i - 1] + s
+        return out or None
 
 
 def _read_stream(resp, out: _Sentences, piece_of: Callable[[str], str | None], who: str) -> str | None:
@@ -915,6 +954,7 @@ class GeminiBrain(_Cancelable):
         self._load()  # 別に動いている Ray（iPhone 用）が使った分も数える
         if not self.available() or (search and not self.search_available()):
             return None
+        progress.step("Gemini でウェブを調べています" if search else "Gemini に聞いています")
         self.count += 1
         if search:
             self.search_count += 1
@@ -1207,7 +1247,8 @@ class HybridBrain:
         # 「先ほどの話」：保存してある会話を読み直して、Claude にだけ渡す
         past = recall.recent(self.cfg) if not confirmed and recall.wants(text) else []
         # 添付画像は、画像を読める Claude に回す
-        reply = not confirmed and (bool(past) or text.startswith("添付画像") or continues_claude(self.history, text))
+        reply = not confirmed and (bool(past) or text.startswith("添付画像") or continues_claude(self.history, text)
+                                   or is_followup(self.history, text, "claude"))
         reply = reply or (pick == "claude" and not confirmed)  # チャットで Claude を選んだ：ほかの段を飛ばして Claude へ
         # コードの話（と、Codex の問いかけへの返事）は、Claude より先に Codex へ。だめなら下で Claude
         if self.use_codex and not confirmed and not reply and (
@@ -1219,7 +1260,7 @@ class HybridBrain:
                 return Result(answer="", session_id=self.conv, is_error=True, by="codex")
         # Cmd の Codex の問いかけへの返事（「はい」「それで」）は、続きとして Codex（Cmd）へ
         if (self._codex_cmd_ready() and not confirmed and not reply
-                and continues_claude(self.history, text, by="codex_cmd")):
+                and (continues_claude(self.history, text, by="codex_cmd") or is_followup(self.history, text, "codex_cmd"))):
             tried_cmd = True
             res = self._ask_codex(text, on_text, everything, why="continue", where="cmd")
             if res:

@@ -217,6 +217,16 @@ class FollowUpTest(unittest.TestCase):
         r = self.h.ask("画面に写真を出すコードを直して", lambda t: None)
         self.assertEqual(self.h.ask("ブラックホールって何？", lambda t: None, session_id=r.session_id).by, "gemini")
 
+    def test_followup_of_private_answer(self):
+        # 2026-12-06：Codex が答えた「連携できます」の次の「やり方を詳しく教えて」を Groq が受け、何についてか聞き返した
+        h = [("gmailと連携できる？", "はい、できます。", "codex_cmd")]
+        self.assertTrue(local.is_followup(h, "やり方を詳しく教えて", "codex_cmd"))
+        self.assertTrue(local.is_followup(h, "それはなぜ？", "codex_cmd"))
+        self.assertFalse(local.is_followup(h, "やり方を詳しく教えて", "claude"))
+        self.assertFalse(local.is_followup(h, "ブラックホールって何？", "codex_cmd"))
+        self.assertFalse(local.is_followup([("q", "答え", "groq")], "やり方を詳しく教えて", "codex_cmd"))
+        self.assertFalse(local.is_followup(h, "来週の旅行に持っていくものを全部まとめて詳しく教えてください", "codex_cmd"))
+
     def test_rules(self):
         self.assertFalse(local.continues_claude([], "はい"))
         self.assertFalse(local.continues_claude([("q", "どうしますか？", "gemini")], "はい"))

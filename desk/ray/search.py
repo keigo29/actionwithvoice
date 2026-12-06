@@ -25,6 +25,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 from urllib.parse import urlparse
 
+from . import progress
+
 JST = timezone(timedelta(hours=9))
 WEEKDAYS = "月火水木金土日"
 
@@ -161,6 +163,8 @@ class SearchBrain:
     def ask(self, text: str, history: list[tuple[str, str]], on_text: Callable[[str], None]) -> Found:
         self.cut.clear()
         log: dict = {"route": "", "provider": self.c.get("provider", "tavily")}
+        if self.available():
+            progress.step("ウェブで調べています")
         if not self.available():
             log["error"] = "search_unavailable"  # 鍵がない・止めてある・枠を使い切った
             return Found(log=log)

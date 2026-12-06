@@ -12,7 +12,7 @@ from pathlib import Path
 
 import re
 
-from . import actions, canned, cmdlog, guard, live, n8n, routine, scenes, shots, speech, stt, visuals
+from . import actions, canned, progress, cmdlog, guard, live, n8n, routine, scenes, shots, speech, stt, visuals
 from .audio import MIN_SEC, duration, save_wav
 from .brain import RESET_RE, Result, classify_reply, is_confirm
 
@@ -65,6 +65,65 @@ class _Mute:
     def wait(self, timeout=None) -> bool:
         return True
 
+
+
+STEP_MAX = 30  # 進み具合は、新しいほうから30行まで
+
+# チャットの画面（RayChat）にも、プレゼンテーションのように図・表・カードを出す（2026-12-06）
+CHAT_SCENE_MAX = 4
+
+
+def next_step(sc, speech: str | None = None):
+    """手順の画面で、まだ先の手順があれば、次の手順を光らせた場面（speech が None なら、あるかどうかだけ）"""
+    v = getattr(sc, "visual", None) or {}
+    data = v.get("data") or {}
+    steps = data.get("steps") if v.get("kind") == "steps" else None
+    cur = data.get("current")
+    cur = cur if isinstance(cur, int) else 0
+    if not isinstance(steps, list) or cur + 1 >= len(steps):
+        return None
+    if speech is None:
+        return True
+    return scenes.Scene(speech=speech, kind=sc.kind, params=sc.params,
+                        visual=dict(v, data=dict(data, current=cur + 1)))
+
+
+def spread_steps(deck: list) -> list:
+    """手順の画面の場面に文がいくつも入っていたら、2文目から1文ずつ次の手順を光らせた場面に分ける
+    文が手順より少ないとき（手順を1文でまとめて話す自己紹介など）は、どの文がどの手順か分からないので分けない"""
+    out = []
+    for sc in deck:
+        parts = [x for x in re.split(r"(?<=[。？！?!])", sc.speech or "") if x.strip()]
+        steps = ((getattr(sc, "visual", None) or {}).get("data") or {}).get("steps") or []
+        if len(parts) < 2 or len(parts) < len(steps) or not next_step(sc):
+            out.append(sc)
+            continue
+        sc.speech = parts.pop(0)
+        out.append(sc)
+        while parts:
+            if next_step(out[-1]):
+                out.append(next_step(out[-1], parts.pop(0)))
+            else:
+                out[-1].speech = guard.join([out[-1].speech, *parts])
+                parts = []
+    return out
+
+
+def chat_scenes(deck: list) -> list[dict]:
+    """場面の絵（visuals.build の結果）のうち、チャットに出せるもの。確認・作れなかった絵・写真の場所は渡さない"""
+    out = []
+    for sc in deck:
+        v = getattr(sc, "visual", None)
+        if not v or v.get("kind") in ("confirm", "text") or not isinstance(v.get("data"), dict) or v["data"].get("error"):
+            continue
+        data = {k: x for k, x in v["data"].items() if k not in ("shot", "shot_pending")}
+        if v["kind"] == "sources":
+            data["items"] = [{k: x for k, x in it.items() if k not in ("shot", "shot_pending")} for it in data.get("items") or []]
+        if (v["kind"] == "steps" and out and out[-1]["kind"] == "steps" and out[-1]["data"].get("steps") == data.get("steps")
+                and out[-1]["data"].get("current") != data.get("current")):
+            continue  # 手順を進めただけの場面（next_step）は、チャットでは1つにまとめる
+        out.append({"kind": v["kind"], "data": data})
+    return out[:CHAT_SCENE_MAX]
 
 class Assistant:
     def __init__(self, cfg, brain, speaker, hub, log=cmdlog.log_async, transcribe=stt.transcribe,
@@ -389,7 +448,7 @@ class Assistant:
 
         fresh = self.clock() - self.last < self.cfg["conversation_timeout"]
         session = self.session_id if (fresh or confirmed) else None
-        self.hub.set(state="thinking", question=question, text="考えています…", scene=None)
+        self.hub.set(state="thinking", question=question, text="考えています…", scene=None, steps=[])
         self.on_screen = None  # 新しい返事の画面は、同じ種類でも開く音を鳴らす
         new_deck: list[scenes.Scene] = []
         # 1つの返事で話すのは6文まで。auto_continue なら止めずに最後まで
@@ -429,6 +488,7 @@ class Assistant:
                 for sc in parsed:
                     sc.speech = guard.to_japanese(guard.drop_english(sc.speech))
                     self._prepare(sc)
+                parsed = spread_steps(parsed)  # 手順の画面：話す文に合わせて、光らせる手順を進める
                 new_deck.extend(parsed)
                 self.deck = new_deck
                 self._play(start, budget=budget)
@@ -436,11 +496,18 @@ class Assistant:
             said = budget.take(speech.clean_for_speech(guard.drop_english(t)))
             if not said:
                 return
+            if new_deck and next_step(new_deck[-1]):
+                # 手順の画面：続く文ごとに、次の手順を光らせる（2026-12-06：1番を光らせたまま、2番に進まなかった）
+                new_deck.append(next_step(new_deck[-1], said))
+                self.deck = new_deck
+                self._play(len(new_deck) - 1)
+                return
             print(f"🔊 {said}")
             if new_deck:  # 場面のあとに続いた文（文ごとに届く）：その場面の話す文に足す（「もう一回」で同じに話せるように）
                 new_deck[-1].speech = guard.join([new_deck[-1].speech, said])
             self._say_plain(said)
 
+        steps: list[dict] = []
         image = question.startswith("添付画像")  # 質問の中の言葉で、定番や決まった頼みごとにしない
         hit = None if (self.awaiting_confirm or confirmed or image) else canned.find(question, canned.dirs_for(self.cfg))
         done = None if (hit or self.awaiting_confirm or confirmed or image) else (self.actions.run(question) or self.n8n.run(question))
@@ -455,7 +522,22 @@ class Assistant:
             on_text(done.text)
             res = Result(answer=done.text, by="ray")
         else:
-            res = self.brain.ask(prompt, on_text, session_id=session, confirmed=confirmed)
+            # 進み具合：だれに聞いたか・どのファイルを読んだかを、画面に1行ずつ出す（答えにも残す）
+            t0 = time.monotonic()
+
+            def on_step(t: str) -> None:
+                if steps and steps[-1]["text"] == t:
+                    return
+                steps.append({"text": t, "sec": round(time.monotonic() - t0, 1)})
+                del steps[:-STEP_MAX]
+                self.hub.set(steps=list(steps))
+            progress.set_sink(on_step)
+            try:
+                res = self.brain.ask(prompt, on_text, session_id=session, confirmed=confirmed)
+            finally:
+                progress.set_sink(None)
+                if steps:
+                    steps.append({"text": "まとめました", "sec": round(time.monotonic() - t0, 1)})
         raw = res.answer
         if not res.is_error and not hit and not done:
             self.last_qa = (question, raw)
@@ -483,8 +565,11 @@ class Assistant:
         # 改行は残す（strip_directives は読み上げ用に1つの文へつなぐので使わない）
         kept = "\n".join(l for l in scenes.normalize(raw or "").splitlines() if not scenes.DIRECTIVE_RE.match(l)).strip()
         kept, suggest = local.split_suggestions(kept)
+        shown = chat_scenes(new_deck)
         self.last_reply = {"text": kept or res.answer, "by": getattr(res, "by", "") or "",
                            "note": getattr(self.brain, "pick_note", "") or "",
+                           **({"scenes": shown} if shown else {}),
+                           **({"steps": steps} if len(steps) > 2 else {}),
                            **({"suggest": suggest} if suggest and not self.awaiting_confirm else {})}
         if chat:
             self.hub.set(partial="")
@@ -494,7 +579,7 @@ class Assistant:
         if self.awaiting_confirm:
             extra["scene"] = {"kind": "confirm", "data": {"text": res.answer}, "index": 0, "total": 1}
             self._screen("confirm")
-        self.hub.set(state="confirm" if self.awaiting_confirm else "idle", answer=res.answer, text="", **extra)
+        self.hub.set(state="confirm" if self.awaiting_confirm else "idle", answer=res.answer, text="", steps=[], **extra)
         if not res.is_error and not self.cut.is_set() and (asks_more(res.answer) or budget.overflow):
             self._follow_up()
         return res.answer

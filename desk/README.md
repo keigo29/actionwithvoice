@@ -453,7 +453,8 @@ Cmd で作業するときの決まり
 - 書く前に Cmd を最新にします（`git pull`）
 
 ほかの決まり
-- 呼び方は `codex exec`（非対話）で、最終回答を標準出力から取ります。自己改善を切ってあるとき（iPhone 用の `--server`）は、コードの話の Codex は動かしません（Cmd の作業は動きます）
+- 呼び方は `codex exec`（非対話）で、最終回答を標準出力から取ります。自己改善を切ってあるとき（`[self_improve] enabled = false`、iPhone 用の `--server` では `[server] self_improve = false`）は、コードの話の Codex は動かしません（Cmd の作業は動きます）
+- 自分を直すときに書き込めるのは、このリポジトリと、チャットの画面（`[ui] chat_dir` の RayChat）。Claude にはそのフォルダの `git -C <フォルダ> status・diff・log・show・add・commit・pull` を確認なしで許し、push は「確認です」に「はい」と返してから
 - Ray のリポジトリで作業する Codex と、Gemini・無料枠には、Claude と Cmd の Codex が答えたやり取り（持ち主のデータを含みうる）を渡しません
 - 残りの枠は、画面の隅の表示に出ます。Codex の中で `/status` でも見られます
 - 返事は3文まで・記号なし・日本語だけ、と指示しています

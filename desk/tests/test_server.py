@@ -239,3 +239,16 @@ class StartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ServerSelfImproveTest(unittest.TestCase):
+    def test_iphone_can_edit_ray_unless_turned_off(self):
+        # iPhone のチャットからも Ray のコードを直せる（2026-12-06）。[server] self_improve = false で元どおり切れる
+        from ray import brain
+        c = cfg()
+        server.limit_self_improve(c)
+        self.assertIsNotNone(brain.self_dir(c))
+        c["server"]["self_improve"] = False
+        server.limit_self_improve(c)
+        self.assertIsNone(brain.self_dir(c))
+        self.assertEqual(brain.code_dirs(c), [])  # チャットの画面のフォルダも書かせない

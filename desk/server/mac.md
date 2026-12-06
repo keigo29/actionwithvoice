@@ -19,7 +19,7 @@
 - 声は、机の Ray と同じ VOICEVOX の声です（Mac で作って iPhone に送る）。VOICEVOX が止まっていれば自動で起動し、それまでは iPhone の声で読みます。効果音も鳴ります
 - 起動の音は、開いて最初に画面に触れたときに鳴ります（iPhone は、触れる前には音を鳴らせない）
 - 使える残りは、待機中に円の下に1行だけ出ます（Claude と Gemini。Codex と Tavily は残り2割を切ったとき）。押すと全部と、戻る時刻が開きます
-- iPhone からは Codex を使いません（自己改善を切ってあり、作業してよいフォルダが無いため）。コードの話は Claude か Gemini が答えます
+- iPhone からも、コードの話は Codex が受けます（自己改善が入っているとき。下の `self_improve`）
 - 会話の記録（`Data/ray/`）には `via: iphone` と残ります（机の Ray は `desk`）。`ray-server.log` には日付と時刻がつきます
 - 話すボタンは入力バーの中の右。準備中＝点線、聞いている間だけ緑。いまの状態は、ボタンの上の行に文字でも出ます
 - ホーム画面のアプリと、iPhone の音声認識が使えないときは、録音して Mac の Whisper で文字にします。マイクが断られたときは、アプリを完全に閉じて開き直し、許可してください（それでもだめなら、設定 → アプリ → Safari → マイク）。理由は Mac の `~/Library/Logs/ray-server.log` に「📱 mic」で残ります（Mac のメモリを使うのは、その機能を使ったときだけ）
@@ -27,6 +27,6 @@
 - 画面を新しくしたら、ホーム画面のアプリを一度完全に閉じて開き直す
 - RayChat の「チャット」（話ごとに分けたもの）は、机の Ray と同じ場所（`~/.ray/chats`）に残るので、Mac で始めたチャットの続きを iPhone で書けます。RayChat の「声の Ray と共有」は、この iPhone 用の Ray の会話です
 - 会話の続きは、机の Ray とは別です。Cmd への書き込みは、順番を待って1つずつ行います
-- iPhone からは、Ray のコードを書きかえられません
+- iPhone のチャットからも、Ray のコード（actionwithvoice と RayChat）を書きかえられます。push は「確認です」に「はい」と返してから。iPhone からは書きかえさせないときは、`config.toml` の `[server]` に `self_improve = false` と書いて起動し直す
 - コードを新しくしたら：`launchctl kickstart -k gui/$(id -u)/local.ray.server`
 - ようすを見る：`tail -f ~/Library/Logs/ray-server.log`。やめる：`bash desk/server/setup-mac.sh --remove`

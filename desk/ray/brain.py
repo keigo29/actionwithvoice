@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
+from . import progress
+
 VOICE_PROMPT = """\
 あなたは、机の前にいる持ち主の音声アシスタント「Ray（レイ）」です。返事はそのまま読み上げられます。
 話し方の決まり（いちばん大事。ほかの指示より優先する）
@@ -101,6 +103,11 @@ SELF_PROMPT = """
 - 直したら desk/tests のテストが通るか確かめる。直した内容が反映されるのは、Ray を起動し直したとき。そのことを最後に一言伝える
 - desk/config.toml には鍵が入っているので、読まない・書かない
 - 自分のフォルダのコミットと push は、確認してから行う
+- 作業場所は Cmd なので、自分のフォルダの git は「git -C <フォルダ> status」のように -C をつけて使う
+"""
+
+CHAT_SELF_PROMPT = """- チャットの画面（RayChat）のコードは {dir} にあります（画面は index.html の1つ、説明は README.md）。チャットやタブの見た目・動きを変える頼みは、ここを直す
+- チャットの画面を直したら、画面を開き直すだけで反映される（Ray の起動し直しは要らない）
 """
 
 CONFIRM_PREFIX = "確認です"
@@ -157,6 +164,30 @@ def self_dir(cfg: dict) -> Path | None:
     return Path(s.get("dir") or SELF_DIR).expanduser().resolve()
 
 
+def chat_code_dir(cfg: dict) -> Path | None:
+    """チャットの画面（RayChat。[ui] chat_dir のクローン）。Ray 自身の一部として直してよい。自己改善を切っていたら無し"""
+    if self_dir(cfg) is None:
+        return None
+    d = cfg.get("ui", {}).get("chat_dir")
+    if not d:
+        return None
+    p = Path(d).expanduser().resolve()
+    return p if p.is_dir() else None
+
+
+def code_dirs(cfg: dict) -> list[Path]:
+    """Ray が自分を直すときに書き込んでよいフォルダ（本体と、チャットの画面）"""
+    return list(dict.fromkeys(p for p in (self_dir(cfg), chat_code_dir(cfg)) if p))
+
+
+# 自分のフォルダでは、git -C で動かす（作業場所は Cmd なので「git commit」の形にならない）。push は確認してから
+GIT_SUBS = ("status", "diff", "log", "show", "add", "commit", "pull")
+
+
+def git_tools(dirs: list[Path]) -> list[str]:
+    return [f"Bash(git -C {d} {sub}:*)" for d in dirs for sub in GIT_SUBS]
+
+
 def extra_dirs(cfg: dict) -> list[Path]:
     """Cmd と Ray のほかに書き込んでよい PC のフォルダ（[files] dirs）。あるものだけ"""
     out: list[Path] = []
@@ -180,8 +211,11 @@ def build_command(cfg: dict, session_id: str | None = None, confirmed: bool = Fa
     me = self_dir(cfg)
     prompt = VOICE_PROMPT + (SCREEN_PROMPT if cfg.get("ui", {}).get("enabled", True) else "")
     deny = list(ALWAYS_DENY)
+    chat = chat_code_dir(cfg)
     if me:
         prompt += SELF_PROMPT.format(dir=me)
+    if chat:
+        prompt += CHAT_SELF_PROMPT.format(dir=chat)
     extra = extra_dirs(cfg)
     if extra:
         prompt += FILES_PROMPT.format(dirs="、".join(map(str, extra)))
@@ -194,13 +228,15 @@ def build_command(cfg: dict, session_id: str | None = None, confirmed: bool = Fa
         "--include-partial-messages",  # 文字を少しずつ受け取り、1文できたら話し始める（全部書き終わるのを待たない）
         "--append-system-prompt", prompt,
         "--permission-mode", "acceptEdits",
-        "--allowedTools", *(SAFE_TOOLS + (CONFIRMED_TOOLS if confirmed else [])),
+        "--allowedTools", *(SAFE_TOOLS + git_tools(code_dirs(cfg)) + (CONFIRMED_TOOLS if confirmed else [])),
         "--disallowedTools", *deny,
     ]
     if c.get("tools"):
         cmd += ["--tools", ",".join(c["tools"])]  # 載せる道具を絞る（毎回読む道具の説明が減る）
     if me:
         cmd += ["--add-dir", str(me)]  # Cmd のほかに、自分のフォルダにも書き込める
+    if chat and chat != me:
+        cmd += ["--add-dir", str(chat)]  # チャットの画面（RayChat）も、自分の一部として直せる
     for d in extra:
         cmd += ["--add-dir", str(d)]  # 持ち主が許した PC のフォルダ（デスクトップ・ダウンロードなど）
     if session_id:
@@ -323,6 +359,7 @@ def parse_stream(lines: Iterable[str], on_text: Callable[[str], None]) -> Result
             for block in ev.get("message", {}).get("content", []):
                 if block.get("type") == "tool_use":
                     tools.append(block.get("name", ""))
+                    progress.step(progress.tool(block.get("name", ""), block.get("input")))
                 if block.get("type") == "text" and block.get("text", "").strip():
                     text = block["text"].strip()
                     res.spoken.append(text)
@@ -365,6 +402,7 @@ class Brain:
     def ask(self, text: str, on_text: Callable[[str], None], session_id: str | None = None,
             confirmed: bool = False) -> Result:
         cmd = build_command(self.cfg, session_id=session_id, confirmed=confirmed)
+        progress.step("Claude に頼みました" + ("（続きから）" if session_id else ""))
         proc = self.popen(
             cmd, cwd=self.cfg["cmd_dir"], env=clean_env(), text=True,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,

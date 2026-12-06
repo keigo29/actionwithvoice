@@ -284,6 +284,7 @@ class ScreenTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             c = cfg()
             c["cmd_dir"] = d
+            c["ui"] = {**c["ui"], "chat_dir": ""}  # チャットの画面のフォルダは、下の test_chat_code_is_writable で見る
             me = str(brain.self_dir(c))
             cmd = codex.build_command(c, "cmd")
             self.assertEqual(cmd[cmd.index("--add-dir") + 1], me)
@@ -298,6 +299,36 @@ class ScreenTest(unittest.TestCase):
                 "チャットの続きの機能を消して", lambda t: None, where="cmd")
             self.assertIn(me, proc.stdin_text)
             self.assertIn("config.toml", proc.stdin_text)
+
+    def test_chat_code_is_writable(self):
+        # チャットの画面（RayChat）も Ray 自身の一部として直せる。git は -C の形で許す（2026-12-06）
+        import tempfile
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as chat:
+            c = cfg()
+            c["cmd_dir"] = d
+            c["ui"] = {**c["ui"], "chat_dir": chat}
+            here = str(Path(chat).resolve())
+            for where in ("cmd", "self"):
+                cmd = codex.build_command(c, where)
+                self.assertIn(here, [cmd[i + 1] for i, x in enumerate(cmd) if x == "--add-dir"])
+                self.assertNotIn(here, codex.build_command(c, where, read_only=True))
+            claude = brain.build_command(c)
+            self.assertIn(here, [claude[i + 1] for i, x in enumerate(claude) if x == "--add-dir"])
+            self.assertIn(f"Bash(git -C {here} commit:*)", claude)
+            self.assertIn(f"Bash(git -C {brain.self_dir(c)} commit:*)", claude)
+            self.assertFalse(any(x.startswith("Bash(git -C") and " push" in x for x in claude))  # push は確認してから
+            self.assertIn(here, claude[claude.index("--append-system-prompt") + 1])
+            proc = FakeProc(out="はい。")
+            codex.CodexBrain(c, popen=lambda cmd, **kw: proc, run=lambda *a, **kw: mock.Mock(stdout="", returncode=0),
+                             pull=lambda *a, **kw: None, save=lambda *a, **kw: None).ask(
+                "チャットのタブの色を変えて", lambda t: None, where="cmd")
+            self.assertIn(here, proc.stdin_text)
+            c["self_improve"] = {"enabled": False}  # 自己改善を切ったら、チャットの画面も直さない
+            self.assertNotIn(here, brain.build_command(c))
+            self.assertNotIn(here, codex.build_command(c, "cmd"))
+            c["self_improve"] = {"enabled": True, "dir": ""}
+            c["ui"]["chat_dir"] = d + "/無いフォルダ"
+            self.assertFalse(any("無いフォルダ" in x for x in brain.build_command(c)))  # 無いフォルダは渡さない
 
     def test_extra_dirs_are_writable_with_confirm(self):
         # [files] dirs のフォルダ（デスクトップ・ダウンロードなど）にも書ける。消す・動かすは先に確認（2026-12-06）

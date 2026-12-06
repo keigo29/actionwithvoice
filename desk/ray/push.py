@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover - Mac に入っていないとき
 SEEN_SEC = 45          # 画面を見ていると知らせてきてから、知らせを送らない時間
 TTL_SEC = 24 * 3600    # 届けられなかったら、これだけ待って捨ててもらう
 MAX_SUBS = 10
-CONTACT = "mailto:ray@localhost"  # 届ける側（Apple・Google）に渡す連絡先。持ち主の情報は入れない
+CONTACT = "mailto:ray@example.com"  # 届ける側（Apple・Google）に渡す連絡先。持ち主の情報は入れない
 
 
 def b64u(b: bytes) -> str:
