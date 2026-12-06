@@ -370,8 +370,10 @@ def run(cfg: dict, use_ui: bool) -> None:
             from .push import Push
             from .views import Views
             typed.push = Push(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent)  # RayChat の知らせ
+            from .tasks import Tasks
+            typed.tasks = Tasks(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent / "tasks")  # 頼みごとの記録
             local = {"ask": typed.ask, "stop": typed.stop, "log": talk.since, "brains": getattr(brain, "choices", None), "chats": typed.chats,
-                     "views": Views(cfg), "push": typed.push,
+                     "tasks": typed.tasks, "views": Views(cfg), "push": typed.push,
                      **screen_controls(speaker, brain)}
             if cfg["live"].get("enabled", True):  # 「カメラで見て」：画面が Gemini Live につなぐ
                 from .live import LiveDesk

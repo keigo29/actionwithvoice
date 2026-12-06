@@ -161,6 +161,7 @@ class RemoteRay:
         self.lock = threading.Lock()
 
     chats = None  # RayChat のチャット（chats.Chats）。thread を指定した頼みは、そのチャットの中で答える
+    tasks = None  # 頼みごとの記録（tasks.Tasks）。RayChat のタスクカード用
     push = None   # RayChat の知らせ（push.Push）。チャットの答えができたら、画面を見ていない端末に知らせる
 
     def ask(self, text: str, quiet: bool = False, chat: bool = False, pick: str = "", thread: str = "",
@@ -218,16 +219,36 @@ class RemoteRay:
         self.chats.add(thread, "you", text)
         self.a.hub.set(thread=thread)  # 画面は、このチャットにだけ「考えています」を出す
         answer = None
+        tid = self.tasks.start(text, thread) if self.tasks is not None else ""
+        stop_watch = threading.Event()
+        if tid:
+            threading.Thread(target=self._watch_steps, args=(tid, stop_watch), daemon=True).start()
         try:
             with self.a.chatting(quiet=quiet, pick=pick), self.a.thread(state):
                 answer = self.a.handle_text(text)
         finally:
+            stop_watch.set()
             r = self.a.last_reply or {"text": answer or "", "by": "ray" if answer else ""}
+            if tid:
+                self.tasks.finish(tid, ok=answer is not None, result=r.get("text") or "", by=r.get("by") or "",
+                                  steps=self.a.hub.state.get("steps") or [])
             self.chats.add(thread, "ray", r.get("text") or "（止めました）", state=self.a.thread_state,
                            by=r.get("by"), note=r.get("note"), suggest=r.get("suggest"), scenes=r.get("scenes"), steps=r.get("steps"))
             self.a.hub.set(thread="", chats=time.time())  # 画面に、チャットが変わったことを知らせる
             if answer is not None:
                 self._notify((self.chats.get(thread) or {}).get("title") or "Ray", r, f"/chat?c={thread}", tag=thread)
+
+    def _watch_steps(self, tid: str, stop: threading.Event) -> None:
+        """動いている間、進み具合を1秒ごとに記録へ写す（画面のタスクカードが動いて見える）"""
+        last = None
+        while not stop.wait(1.0):
+            steps = list(self.a.hub.state.get("steps") or [])
+            if steps and steps != last:
+                last = steps
+                try:
+                    self.tasks.update(tid, steps)
+                except OSError:
+                    pass
 
     def _notify(self, title: str, reply: dict | None, url: str, tag: str = "raychat") -> None:
         """チャットの答えができたことを、画面を見ていない端末に知らせる（裏で送る。会話は待たせない）"""
@@ -331,7 +352,9 @@ def run(cfg: dict) -> None:
     from .chats import Chats
     remote.chats = Chats(cfg["ui"].get("chats_dir", "~/.ray/chats"))  # RayChat のチャット（机の Ray と同じ場所）
     from .push import Push
+    from .tasks import Tasks
     from .views import Views
+    remote.tasks = Tasks(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent / "tasks")
     remote.push = Push(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent)  # RayChat の知らせ（鍵と送り先）
     if cfg["ui"].get("usage", True):
         from .usage import UsageWatcher
@@ -341,7 +364,7 @@ def run(cfg: dict) -> None:
           on_notify=assistant.notify if cfg["notify"]["enabled"] else None, notify_cfg=cfg["notify"],
           remote={"token": s["token"], "ask": remote.ask, "stop": remote.stop, "audio": remote.audio,
                   "log": talk.since, "brains": getattr(brain, "choices", None), "chats": remote.chats,
-                  "views": Views(cfg), "push": remote.push,
+                  "tasks": remote.tasks, "views": Views(cfg), "push": remote.push,
                   "voice": voice.get if voice else None, "sfx": lambda name: sounds.paths.get(name), "volume": sounds.volume},
           chat=cfg["ui"].get("chat_dir"))
     print(f"Ray（サーバー）を起動しました：http://{s['listen']}:{s['port']}/  （iPhone では tailscale serve の https のアドレスで開く）")

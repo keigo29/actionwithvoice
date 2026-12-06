@@ -542,6 +542,12 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                     self._json(401, {"error": "ログインしてください"})
                 elif remote or self._from_screen():
                     self._chats(remote or local, path, None)
+            elif path == "/api/tasks" and (remote or local):  # RayChat のタスクカード（頼みごとの記録）
+                if remote and self.headers.get("X-Ray") != "1":
+                    self._json(401, {"error": "ログインしてください"})
+                elif remote or self._from_screen():
+                    tasks = (remote or local).get("tasks")
+                    self._json(200, tasks.list()) if tasks is not None else self._json(404, {"error": "タスクは使えません"})
             elif (path.startswith("/api/view/") or path == "/api/push") and (remote or local):  # RayChat のタブ・知らせ
                 if remote and self.headers.get("X-Ray") != "1":
                     self._json(401, {"error": "ログインしてください"})
