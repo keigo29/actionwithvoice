@@ -8,6 +8,9 @@ Cmd の Notes/音声連携.md「検索の受け皿（2026-11-19）」の方針�
 - 外へ出るのは検索の言葉と公開情報だけ。予定や家計などの持ち主のデータは混ぜない
   （ここに来るのは、振り分けで持ち主のデータ・作業の言葉が無いと分かった質問だけ。言葉も公開の検索結果も外に出してよい側）
 
+公式で確かめる（2026-12-07 決定）：ページの本文も取り、公式のページ（役所・学校のドメイン、題に「公式」）を見分けて先に渡す。
+上位に公式が無ければ「公式」をつけてもう1回だけ探す。金額・期限・条件は公式の本文にあるときだけ言い切らせる。
+
 検索 API は SEARCHERS で差し替えられる（Exa などを足すときは、同じ形の関数を1つ足す）。
 API キーは config.toml の [search] api_key か環境変数 TAVILY_API_KEY。コードにもログにも Cmd にも書かない。
 """
@@ -36,6 +39,7 @@ SUMMARY_PROMPT = """あなたは、机の前にいる持ち主の音声アシス
 - 店や場所を聞かれたら、検索結果にある実在の名前を、結果に書いてあるとおりに挙げる。結果に無い名前や情報は作らない
 - 検索結果に答えが無ければ「調べた範囲では分かりませんでした」とだけ言う
 - 出典のサイト名は言ってよい。URL は書かない
+{verify}
 - 持ち主の予定やファイルなどのデータが要る、作業が要るときは、答えずに「@クロード」とだけ書く
 {rules}
 
@@ -77,6 +81,8 @@ def tavily_search(query: str, c: dict, key: str, urlopen=urllib.request.urlopen)
     """Tavily の基本検索（1クレジット）。結果は [{"title", "url", "content", "site"}]"""
     body = {"query": query, "search_depth": c.get("depth", "basic"), "max_results": c["max_results"],
             "include_answer": False, "topic": "news" if re.search(r"ニュース|速報", query) else "general"}
+    if c.get("verify", True):
+        body["include_raw_content"] = "text"  # ページの本文（公式のページで確かめるため）
     if c.get("country"):
         body["country"] = c["country"]
 
@@ -103,8 +109,10 @@ def tavily_search(query: str, c: dict, key: str, urlopen=urllib.request.urlopen)
     out = []
     for r in data.get("results", []):
         if r.get("url") and (r.get("content") or r.get("title")):
-            out.append({"title": (r.get("title") or "").strip(), "url": r["url"],
-                        "content": (r.get("content") or "").strip(), "site": urlparse(r["url"]).netloc})
+            title = (r.get("title") or "").strip()
+            out.append({"title": title, "url": r["url"], "content": (r.get("content") or "").strip(),
+                        "site": urlparse(r["url"]).netloc, "raw": (r.get("raw_content") or "")[:20000],
+                        "published": str(r.get("published_date") or ""), "official": is_official(r["url"], title)})
     return out
 
 
@@ -112,9 +120,58 @@ SEARCHERS: dict[str, Callable[..., list[dict]]] = {"tavily": tavily_search}
 KEY_ENV = {"tavily": "TAVILY_API_KEY"}
 
 
-def results_text(results: list[dict], n: int, chars: int = 500) -> str:
-    return "\n".join(f"[{i}] {r['title']}（{r['site']}）\n{r['content'][:chars]}"
-                     for i, r in enumerate(results[:n], 1))
+# 公式の確かめ（2026-12-07 決定：検索は正確さを優先し、公式のページで確かめてから答える）
+VERIFY_RULES = """- 一次情報（公式サイト・運営元・メーカー・役所・学校など、その事の持ち主のページ）に書いてあることを正とする。まとめ・口コミ・個人のページ・ニュースは、一次情報を補うときだけ使う
+- 金額・期限・日付・営業時間・条件・数量など、間違えると行動が変わることは、【公式】のページの本文に書いてあるときだけ言い切る。【公式】に無ければ「公式のページでは確かめられませんでした」と添えて、どこのページの話かを言う
+- 公式で確かめた答えには「公式サイトによると」のように、確かめたことが分かる言い方をする
+- ページどうしで食い違うときは、【公式】と、日付の新しいほうを正とし、食い違っていることも短く言う
+- ページの日付（掲載日・更新日）が分かるときは見る。古いページ（1年より前）の情報は、そう言う"""
+
+# 公式とみなすドメイン（役所・学校など）と、公式ではないとみなすサイト（まとめ・口コミ・個人・SNS）
+OFFICIAL_TLDS = (".go.jp", ".lg.jp", ".ac.jp", ".ed.jp", ".gov", ".edu", ".mil", ".int")
+THIRD_PARTY = ("tabelog.com", "retty.me", "hotpepper.jp", "gnavi.co.jp", "jalan.net", "tripadvisor", "rakuten.co.jp",
+               "amazon.", "kakaku.com", "note.com", "ameblo.jp", "hatenablog", "hatena.ne.jp", "fc2.com", "livedoor",
+               "wikipedia.org", "yahoo.co.jp", "chiebukuro", "goo.ne.jp", "excite.co.jp", "matome", "x.com",
+               "twitter.com", "instagram.com", "facebook.com", "youtube.com", "tiktok.com", "reddit.com", "quora.com",
+               "nikkei.com", "asahi.com", "yomiuri.co.jp", "mainichi.jp", "nhk.or.jp", "itmedia.co.jp", "impress.co.jp",
+               "prtimes.jp", "mynavi.jp", "allabout.co.jp", "4travel.jp", "walkerplus.com", "iko-yo.net", "navitime")
+
+
+def is_official(url: str, title: str = "") -> bool:
+    """公式のページらしいか（役所・学校のドメイン、または題に「公式」。まとめ・口コミ・SNS・ニュースは除く）"""
+    host = urlparse(url).netloc.lower()
+    if any(t in host for t in THIRD_PARTY):
+        return False
+    return host.endswith(OFFICIAL_TLDS) or bool(re.search(r"公式|オフィシャル|official", title, re.I))
+
+
+def excerpt(raw: str, query: str, chars: int) -> str:
+    """ページの本文から、質問の言葉と数字（金額・日付・時刻）がある行を、元の順で抜き出す"""
+    words = [w for w in re.split(r"\s+", query) if len(w) >= 2]
+    lines = [ln.strip() for ln in re.split(r"[\n。]", raw or "") if 4 <= len(ln.strip()) <= 400]
+    scored = []
+    for i, ln in enumerate(lines):
+        score = sum(2 for w in words if w.lower() in ln.lower()) + (1 if re.search(r"\d", ln) else 0)
+        if score:
+            scored.append((score, i))
+    keep, n = set(), 0
+    for score, i in sorted(scored, key=lambda x: (-x[0], x[1])):
+        if n + len(lines[i]) > chars:
+            break
+        keep.add(i)
+        n += len(lines[i]) + 1
+    return "。".join(lines[i] for i in sorted(keep))
+
+
+def results_text(results: list[dict], n: int, chars: int = 500, raw_chars: int = 1200, query: str = "") -> str:
+    out = []
+    for i, r in enumerate(results[:n], 1):
+        tag = "【公式】" if r.get("official") else "【公式ではない】"
+        date = f"・日付 {r['published'][:10]}" if r.get("published") else ""
+        body = r["content"][:chars]
+        more = excerpt(r.get("raw", ""), query, raw_chars) if raw_chars else ""
+        out.append(f"[{i}] {tag}{r['title']}（{r['site']}{date}）\n{body}" + (f"\n本文から：{more}" if more else ""))
+    return "\n".join(out)
 
 
 def _now_text(now: datetime) -> str:
@@ -186,15 +243,21 @@ class SearchBrain:
         except Exception as e:  # 検索の失敗で会話は止めない
             log["error"] = f"error: {type(e).__name__}"
             return Found(log=log)
-        log["results"] = [{"title": r["title"], "url": r["url"]} for r in results[: self.c["summary_results"]]]
+        if results and self.c.get("verify", True) and not any(r.get("official") for r in results[: self.c["summary_results"]]):
+            results = self._official(query, results, log)
+        log["results"] = [{"title": r["title"], "url": r["url"], "official": bool(r.get("official"))}
+                          for r in results[: self.c["summary_results"]]]
         if not results:
             log["error"] = "no_results"
             return Found(log=log)
         self.previous = query
         from .local import for_chat
-        system = for_chat(SUMMARY_PROMPT.format(now=_now_text(self.now()), rules=self._rules(),
-                                                results=results_text(results, self.c["summary_results"])))
-        sources = [{"title": r["title"] or r["site"], "url": r["url"], "site": r["site"]}
+        verify = VERIFY_RULES if self.c.get("verify", True) else ""
+        system = for_chat(SUMMARY_PROMPT.format(now=_now_text(self.now()), rules=self._rules(), verify=verify,
+                                                results=results_text(results, self.c["summary_results"],
+                                                                     raw_chars=self.c.get("raw_chars", 1200) if verify else 0,
+                                                                     query=query)))
+        sources = [{"title": r["title"] or r["site"], "url": r["url"], "site": r["site"], "official": bool(r.get("official"))}
                    for r in results[: self.cfg["gemini"].get("max_sources", 5)]]
         # 要約：Gemini 無料枠。だめなら Claude
         if self.cut.is_set():
@@ -205,6 +268,24 @@ class SearchBrain:
         handoff = getattr(self.gemini, "last", "") == "handoff"
         log.update(route="claude", error="handoff" if handoff else "summary_failed")
         return Found(log=log, to_claude=True)
+
+    def _official(self, query: str, results: list[dict], log: dict) -> list[dict]:
+        """はじめの結果に公式のページが無い：「公式」をつけて、もう1回だけ探す（1クレジット）。公式を前に並べる"""
+        if not self.available():
+            return results
+        self.count += 1
+        try:
+            more = self.search_fn(f"{query} 公式", self.c, self.key, urlopen=self.urlopen)
+        except SearchError as e:
+            if e.exhausted:
+                self.exhausted_month = self.now().strftime("%Y-%m")
+            return results
+        except Exception:  # noqa: BLE001 確かめの検索の失敗で、答えは止めない
+            return results
+        seen = {r["url"] for r in results}
+        found = [r for r in more if r.get("official") and r["url"] not in seen]
+        log["official_search"] = len(found)
+        return found[:2] + results  # 公式を前に（要約に渡す上位に入るように）
 
     def _rules(self) -> str:
         from .local import speak_rules

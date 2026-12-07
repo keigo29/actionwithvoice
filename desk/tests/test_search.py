@@ -116,8 +116,9 @@ class RouteTest(Base):
         self.assertEqual(len(net.urls("generativelanguage")), 1)  # Gemini の検索はもう試さない
         self.assertEqual((res.search["route"], res.search["error"]), ("claude", "summary_failed"))
         # 次からは、枠が戻るまで Tavily も呼ばない
+        n = len(net.urls("tavily"))  # はじめの検索と、公式を探す検索
         h.ask("近くのカフェを調べて", lambda t: None)
-        self.assertEqual(len(net.urls("tavily")), 1)
+        self.assertEqual(len(net.urls("tavily")), n)
 
     def test_summary_error_goes_to_claude(self):
         net = FakeNet(tavily=[RAMEN], gemini=[500])
@@ -178,10 +179,73 @@ class RouteTest(Base):
         net = FakeNet(tavily=[400, RAMEN], gemini=[["今日のニュースです。"]])
         h, _ = self.hybrid(net)
         h.ask("今日のニュースを教えて", lambda t: None)
-        first, second = net.urls("tavily")
+        first, second = net.urls("tavily")[:2]
         self.assertEqual(first[1]["country"], "japan")
         self.assertNotIn("country", second[1])
         self.assertEqual(second[1]["topic"], "news")
+
+
+OFFICIAL = [{"title": "営業時間・アクセス | 横浜美術館 公式サイト", "url": "https://yokohama.art.museum/visit/",
+             "content": "開館時間をご案内します。", "raw_content": "ナビ\nメニュー\n開館時間 10:00〜18:00（入館は17:30まで）\n休館日 木曜日\n観覧料 一般 500円"}]
+BLOG = [{"title": "横浜美術館に行ってきた！", "url": "https://ameblo.jp/someone/entry-1.html", "content": "9時から開いていました。",
+         "raw_content": "開館時間は9時からでした（たぶん）", "published_date": "2023-04-01"}]
+
+
+class VerifyTest(Base):
+    """検索は、公式のページで確かめてから答える（2026-12-07）"""
+
+    def test_official_page_is_judged_by_domain_and_title(self):
+        self.assertTrue(search.is_official("https://www.city.yokohama.lg.jp/x", "お知らせ"))
+        self.assertTrue(search.is_official("https://yokohama.art.museum/", "横浜美術館 公式サイト"))
+        self.assertFalse(search.is_official("https://tabelog.com/x", "〇〇 公式"))  # 口コミのサイトは公式としない
+        self.assertFalse(search.is_official("https://example.com/", "ブログ"))
+
+    def test_finds_official_page_and_tells_summary_to_trust_it(self):
+        net = FakeNet(tavily=[BLOG, OFFICIAL], gemini=[["公式サイトによると、横浜美術館は10時から18時です。"]])
+        h, _ = self.hybrid(net)
+        said = []
+        res = h.ask("横浜美術館の開館時間を調べて", said.append)
+        first, second = net.urls("tavily")
+        self.assertEqual(first[1]["include_raw_content"], "text")   # ページの本文も取る
+        self.assertEqual(second[1]["query"], first[1]["query"] + " 公式")  # 公式が無いので、もう1回だけ
+        system = net.urls("generativelanguage")[0][1]["systemInstruction"]["parts"][0]["text"]
+        self.assertLess(system.index("【公式】"), system.index("【公式ではない】"))  # 公式を先に渡す
+        self.assertIn("開館時間 10:00〜18:00", system)                 # 本文から、質問に合う行
+        self.assertNotIn("メニュー", system)
+        self.assertIn("日付 2023-04-01", system)
+        self.assertIn("【公式】のページの本文に書いてあるときだけ言い切る", system)
+        self.assertEqual(res.search["official_search"], 1)
+        self.assertTrue(res.search["results"][0]["official"])
+        panel = json.loads(said[-1].split(" ", 2)[2])
+        self.assertTrue(panel["items"][0]["official"])
+
+    def test_no_second_search_when_official_already_found(self):
+        net = FakeNet(tavily=[OFFICIAL + BLOG], gemini=[["10時からです。"]])
+        h, _ = self.hybrid(net)
+        h.ask("横浜美術館の開館時間を調べて", lambda t: None)
+        self.assertEqual(len(net.urls("tavily")), 1)
+
+    def test_verify_can_be_turned_off(self):
+        self.cfg["search"]["verify"] = False
+        net = FakeNet(tavily=[BLOG], gemini=[["9時からです。"]])
+        h, _ = self.hybrid(net)
+        h.ask("横浜美術館の開館時間を調べて", lambda t: None)
+        self.assertEqual(len(net.urls("tavily")), 1)
+        self.assertNotIn("include_raw_content", net.urls("tavily")[0][1])
+
+    def test_second_search_failure_still_answers(self):
+        net = FakeNet(tavily=[BLOG, 500], gemini=[["9時からとあるブログに書いてありますが、公式のページでは確かめられませんでした。"]])
+        h, claude = self.hybrid(net)
+        res = h.ask("横浜美術館の開館時間を調べて", lambda t: None)
+        self.assertIn("確かめられません", res.answer)
+        self.assertEqual(claude.calls, [])
+
+    def test_claude_and_gemini_search_are_told_to_check_official_pages(self):
+        from ray import brain
+        self.assertIn("WebFetch で開いて確かめてから答える", brain.VOICE_PROMPT)
+        self.assertIn("公式のページでは確かめられませんでした", local.GEMINI_SEARCH_PROMPT)
+        # Groq などの無料枠と Gemini（検索なし）は、変わりうる事実を覚えている知識で言い切らず、検索へ回す
+        self.assertIn("覚えている知識だけで言い切らず「@検索」", local.GEMINI_PROMPT)
 
 
 class QueryTest(unittest.TestCase):
