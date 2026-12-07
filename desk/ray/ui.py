@@ -33,6 +33,7 @@ FONTS = Path(__file__).resolve().parent / "ui" / "fonts"
 VENDOR = Path(__file__).resolve().parent / "ui" / "vendor"  # Workstation から写した図を描く部分（ray/wsdiagram.py）
 FONT_TYPES = {".otf": "font/otf", ".ttf": "font/ttf", ".woff": "font/woff", ".woff2": "font/woff2"}
 IMAGE_DIR = Path(__file__).resolve().parent / "uploads"
+LOCATION_MAX = 4 * 1024 * 1024  # 日記の位置（Overland）の1回の大きさ
 IMAGE_TYPES = {"image/png": (".png", b"\x89PNG\r\n\x1a\n"), "image/jpeg": (".jpg", b"\xff\xd8\xff"),
                "image/webp": (".webp", b"RIFF")}
 
@@ -320,6 +321,35 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 return
             self._json(200 if ok else 409, {"ok": ok, "line": msg} if ok else {"ok": False, "error": msg})
 
+        def _location(self, to: dict) -> None:
+            """日記の位置：iPhone の Overland から POST /api/location?token=…（Authorization: Bearer でもよい）。
+            ログインの cookie は使わない（アプリが裏で送るため）。合言葉は Ray が作って、日記のタブに出す"""
+            diary = getattr(to.get("views"), "diary", None)
+            if diary is None:
+                self._json(404, {"error": "日記は使えません"})
+                return
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            auth = self.headers.get("Authorization") or ""
+            given = q.get("token", [""])[0] or (auth[7:].strip() if auth.lower().startswith("bearer ") else "")
+            if not diary.check(given):
+                time.sleep(1)  # 総当たりを遅くする
+                self._json(401, {"error": "合言葉が違います"})
+                return
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if n <= 0 or n > LOCATION_MAX:
+                self._json(413 if n > 0 else 400, {"error": "送る数を減らしてください（Overland の Batch Size を 200 に）"})
+                return
+            try:
+                d = json.loads(self.rfile.read(n).decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                self._json(400, {"error": "JSON を確かめてください"})
+                return
+            saved = diary.ingest(d if isinstance(d, dict) else {})
+            self._json(200, {"result": "ok", "saved": saved})  # Overland は result が ok なら、送った分を消す
+
         def _push(self, to: dict, path: str, body: bytes | None) -> None:
             """RayChat の知らせ：GET /api/push（使えるか・鍵）、POST /api/push/subscribe {"sub"}・unsubscribe・seen {"endpoint","visible"}"""
             push = to.get("push")
@@ -461,6 +491,9 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
 
         def do_POST(self):
             path = self.path.split("?", 1)[0]
+            if path == "/api/location" and (remote or local):
+                self._location(remote or local)
+                return
             live_paths = ("/api/live/token", "/api/live/memo", "/api/live/end", "/api/live/say") if local and local.get("live") else ()
             live_paths += ("/api/gesture",) if local and local.get("gesture") else ()
             chats_path = (path == "/api/chats" or path.startswith(("/api/chats/", "/api/view/", "/api/push/")))

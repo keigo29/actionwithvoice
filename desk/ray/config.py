@@ -195,6 +195,9 @@ DEFAULTS: dict = {
     # Ray から n8n を呼ぶ（n8n.py）。commands の言葉と同じなら SwitchBot、muse = true なら「ミューズに聞いて、…」
     "n8n": {"enabled": False, "url": "http://127.0.0.1:5678/webhook", "token": "", "timeout": 10,
             "muse": False, "muse_timeout": 60, "commands": []},
+    # RayChat の日記（diary.py）。token：iPhone の Overland が位置を送るときの合言葉（空なら Ray が作る）
+    # places：名前をつける場所（{ 家 = "35.45, 139.63" }）。その場所は Google に送らず、Cmd にも緯度経度を書かない
+    "diary": {"token": "", "places": {}},
     # 効果音（起動・画面を開く／閉じる・聞き取り開始・聞き取れた）。Mac の afplay で鳴らす
     "sfx": {"enabled": True, "volume": 0.5, "pitch": 0.5},
 }
