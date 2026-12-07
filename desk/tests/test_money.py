@@ -82,6 +82,24 @@ class MoneyReportTest(unittest.TestCase):
         self.assertIn("収入は23万868円", scenes[0][1][1])
 
 
+class CodexHandoffTest(unittest.TestCase):
+    def test_handoff_mark_goes_to_claude(self):
+        from ray import brain
+        from tests.test_codex import FakeCodex, make
+
+        class Handoff(FakeCodex):
+            def ask(self, text, on_text, **kw):
+                self.calls.append({"text": text, **kw})
+                return brain.Result(answer="@クロード メモから、おすすめのセットの組み方を教えてください。",
+                                    by="codex", usage={"wall_ms": 1})
+
+        h, claude, cx, _ = make(cmd=True, cx=Handoff())
+        res = h.ask("今月の家計を見せて", lambda t: None)
+        self.assertEqual(res.by, "claude")
+        self.assertEqual(len(cx.calls), 1)
+        self.assertNotIn("@クロード", res.answer)
+
+
 class CodexWaitTest(unittest.TestCase):
     def test_filler_is_said_only_when_slow(self):
         import time

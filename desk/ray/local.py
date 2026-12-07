@@ -1704,6 +1704,9 @@ class HybridBrain:
         self.local.cancel()
         self.gemini.cancel()
         self.free.cancel()
+        if res.answer.replace(" ", "").replace("　", "").lstrip().startswith((HANDOFF, HANDOFF.replace("@", "＠"))):
+            print("（Codex が「@クロード」と返しました。Claude に回します）")
+            return None  # 回す合図は答えではない：読み上げずに Claude へ（2026-12-07）
         self.aider.cancel()
         self.rewriter.cancel()
         self.search.cancel()
