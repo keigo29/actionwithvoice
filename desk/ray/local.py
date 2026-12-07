@@ -1178,6 +1178,8 @@ class HybridBrain:
         if first and budget > 0:
             # 速い段（Groq）を Gemini より先に。答えなければ、いつもの順（Gemini → 残りの段）
             answer = self.free.ask(history, text, on_text, max_tiers=1, data=data, cut=self.cut, only=first, timeout=timeout)
+            if answer and self.free.last_by and invented_amount(text, answer):
+                return None  # 聞かれていない金額を作って答えた：Claude へ
             if answer and self.free.last_by:
                 return self._done(text, answer, self.free.last_by)
             if self.free.tried:
@@ -1190,16 +1192,18 @@ class HybridBrain:
         if self.gemini.available() and budget > 0:
             budget -= 1
             answer = self.gemini.ask(history, text, on_text, data=data)
+            if answer and invented_amount(text, answer):
+                return None  # 聞かれていない金額を作って答えた：Claude へ
             if answer:
                 return self._done(text, answer, "gemini")
             if getattr(self.gemini, "last", "") == "handoff" and not self.free.c.get("after_handoff", False):
                 self.wants_search = getattr(self.gemini, "wants_search", False)
                 return None  # 自分では無理（持ち主のデータ・作業がいる）と返した：ほかの無料枠でも同じなので Claude へ
-            if answer and self.free.last_by and invented_amount(text, answer):
-                return None  # 聞かれていない金額を作って答えた：Claude へ
         if self.cut.is_set() or budget <= 0:
             return None
         answer = self.free.ask(history, text, on_text, max_tiers=budget, data=data, cut=self.cut, skip=first, timeout=timeout)
+        if answer and self.free.last_by and invented_amount(text, answer):
+            return None  # 聞かれていない金額を作って答えた：Claude へ
         if answer and self.free.last_by:
             return self._done(text, answer, self.free.last_by)
         return None
@@ -1209,8 +1213,6 @@ class HybridBrain:
         深い検索と、検索 API が使えないときは、これまでどおり Gemini の検索。だめなら Claude（WebSearch）"""
         deep = needs_deep_search(text)
         if not deep:
-            if answer and invented_amount(text, answer):
-                return None
             found = self.search.ask(text, history, on_text)
             search_log = found.log
             if found.answer:
@@ -1219,8 +1221,6 @@ class HybridBrain:
                 deep = None  # Gemini の検索も飛ばして Claude へ
         else:
             search_log = {"route": "", "deep": True}
-        if answer and invented_amount(text, answer):
-            return None
         if not self.cut.is_set() and deep is not None:
             answer = self.gemini.ask(history, text, on_text, search=True)
             if answer:
@@ -1291,9 +1291,9 @@ class HybridBrain:
             if res:
                 return res
             if self.cut.is_set():
-        reply = reply or (not confirmed and bool(CLAUDE_CUE_RE.search(text)))  # 「Claudeに接続して」：Claude へ
                 return Result(answer="", session_id=self.conv, is_error=True, by="codex")
             reply = True  # 続きの話なので、軽い質問の段には回さず Claude へ
+        reply = reply or (not confirmed and bool(CLAUDE_CUE_RE.search(text)))  # 「Claudeに接続して」：Claude へ
         if reply:
             pass  # Claude との話の続き（問いかけへの返事）：下で Claude へ
         elif not confirmed and is_weather(text):
@@ -1561,6 +1561,8 @@ class HybridBrain:
             print("Codex が上限を返しました（しばらく Codex は起こさず、Claude に回します）")
         if res.is_error or not res.answer:
             return None
+        if "書き換えが必要な頼みでした" in res.answer:
+            return None  # 中身のない返事：次の担当（Claude）へ
         self.codex_limited_at = None
         by = "codex_cmd" if where == "cmd" else "codex"
         print(f"（Codex{'（Cmd）' if where == 'cmd' else ''}で答えました）")
@@ -1578,8 +1580,6 @@ class HybridBrain:
         self.gemini.cancel()
         self.free.cancel()
         self.aider.cancel()
-        if "書き換えが必要な頼みでした" in res.answer:
-            return None  # 中身のない返事：読み上げずに、次の担当（Claude）へ
         self.rewriter.cancel()
         self.search.cancel()
         self.claude.cancel()
