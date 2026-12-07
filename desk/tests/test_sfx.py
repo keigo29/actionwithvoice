@@ -23,8 +23,8 @@ class RenderTest(unittest.TestCase):
                     frames = w.readframes(w.getnframes())
                 peak = max(abs(int.from_bytes(frames[i:i + 2], "little", signed=True)) for i in range(0, len(frames), 2))
                 self.assertLess(peak, 32767)     # 割れない
-                if name == "boot":
-                    self.assertGreater(peak, 20000)  # 起動はしっかり
+                if name in ("boot", "alarm"):
+                    self.assertGreater(peak, 20000)  # 起動とタイマーのアラームはしっかり（離れていても気づくように）
                 else:
                     self.assertGreater(peak, 5000)   # ほかはさりげなく（小さめ）。でも聞こえる
                     self.assertLess(peak, 13000)
@@ -39,6 +39,8 @@ class SoftTest(unittest.TestCase):
     def test_soft_attack(self):
         with tempfile.TemporaryDirectory() as d:
             for name, p in sfx.render(Path(d)).items():
+                if name == "alarm":
+                    continue  # アラームは、はっきり立ち上がる音にする（気づいてもらうため）
                 with wave.open(str(p)) as w:
                     raw = w.readframes(w.getnframes())
                 left = [int.from_bytes(raw[i:i + 2], "little", signed=True) for i in range(0, len(raw), 4)]

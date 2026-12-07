@@ -424,6 +424,8 @@ def run(cfg: dict, use_ui: bool) -> None:
                 print(f"通知の準備ができませんでした：{e}")
         assistant.routine = Routine(cfg, assistant)
         assistant.routine.start()
+        if show:
+            local["timer"] = assistant.timer_command  # 大きいタイマーのボタン
         print("朝のまとめ・予定の前の知らせ・夜のふりかえりで、Ray から声をかけます（「今日は静かに」で止まる）")
 
     # ウェイクワードを使うときは、キーを押している間の録音もウェイクワードのマイクから取る（マイクを2つ開かない）

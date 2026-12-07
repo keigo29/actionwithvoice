@@ -45,7 +45,22 @@ EXCLUDE_TYPES = ["atm", "bus_stop", "parking", "electric_vehicle_charging_statio
 API = "https://places.googleapis.com/v1"
 # Google の無料の回数（2026-12 調べ：SKU ごとに毎月 Pro 5,000・Enterprise 1,000 回）より少し手前で、その月は止める。
 # 場所の名前（Nearby Search Pro）・写真の場所（Place Details）・写真（Place Details Photos：Enterprise）
-FREE_LIMITS = {"nearby": 4500, "details": 4500, "photo": 900}
+FREE_LIMITS = {"nearby": 4500, "details": 4500, "photo": 900, "search": 4500, "street": 9000}  # street：ストリートビュー（Essentials 10,000）
+STREET_API = "https://maps.googleapis.com/maps/api/streetview"
+STREET_ID_RE = re.compile(r"[A-Za-z0-9_-]{16}")
+STREET_KEEP = 40  # 取ってきた画像をメモリに置いておく数（読み込み直しで、もう一度お金のかかる頼みをしない）  # search：リンクから場所を探す（Text Search Pro）
+# 案2：近い順のままだと、隣の建物や道・交差点を選んでいた（2026-12-07）。「行く場所」の種類を、少し遠くても先に選ぶ
+SKIP_TYPES = {"route", "street_address", "intersection", "premise", "subpremise", "plus_code", "postal_code",
+              "locality", "sublocality", "sublocality_level_1", "neighborhood", "political", "administrative_area_level_1"}
+VISIT_TYPES = {"cafe", "bar", "bakery", "food", "meal_takeaway", "supermarket", "convenience_store", "shopping_mall",
+               "department_store", "gym", "fitness_center", "hospital", "doctor", "dentist", "pharmacy", "library", "museum",
+               "art_gallery", "park", "movie_theater", "beauty_salon", "hair_care", "hair_salon", "spa", "school",
+               "university", "lodging", "hotel", "tourist_attraction", "amusement_park", "zoo", "aquarium", "church",
+               "place_of_worship", "bowling_alley", "karaoke", "sports_complex", "stadium", "train_station", "airport"}
+VISIT_SUFFIX = ("_restaurant", "_store", "_shop", "_cafe", "_bar", "_park", "_center")
+PREFER_EXTRA_M = 40  # いちばん近い所より、これだけ遠くまでなら「行く場所」を先に選ぶ
+LEARN_M = 80         # 案3：名前を直した所から、これだけの中なら次からその名前
+NAMES_FILE = "place-names.json"  # ~/.ray の中。直した名前と位置（Mac の中だけ）
 USAGE_FILE = "places-usage.json"  # ~/.ray の中。机の Ray とサーバーの Ray で一緒に数える
 
 
@@ -127,17 +142,140 @@ def _https(method: str, url: str, headers: dict, body: dict | None = None, timeo
         return 0, {}
 
 
+def _raw(url: str, timeout: float = 10) -> tuple[int, bytes, str]:
+    """画像のように、JSON でない返事をそのまま読む"""
+    try:
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        ctx = ssl.create_default_context()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout, context=ctx) as r:
+            return r.status, r.read(5_000_000), r.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as e:
+        return e.code, b"", ""
+    except (OSError, ValueError):
+        return 0, b"", ""
+
+
+def bearing(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """a から b を見る向き（北が0度、時計回り）"""
+    la1, la2 = math.radians(a[0]), math.radians(b[0])
+    dl = math.radians(b[1] - a[1])
+    x = math.sin(dl) * math.cos(la2)
+    y = math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(dl)
+    return (math.degrees(math.atan2(x, y)) + 360) % 360
+
+
+def _types(p: dict) -> set[str]:
+    return {str(t) for t in (p.get("types") or []) if t} | ({str(p["primaryType"])} if p.get("primaryType") else set())
+
+
+def is_visit(p: dict) -> bool:
+    """お店・ジム・病院のような「行く場所」か"""
+    ts = _types(p)
+    return bool(ts & VISIT_TYPES) or any(t.endswith(VISIT_SUFFIX) for t in ts)
+
+
+def pick_place(places: list, lat: float, lng: float) -> dict | None:
+    """Google の候補（近い順）から1つ選ぶ：道や住所だけの所は飛ばし、近くに「行く場所」があればそれを先に"""
+    cands = []
+    for i, p in enumerate(places):
+        if not isinstance(p, dict) or not PLACE_ID_RE.fullmatch(str(p.get("id") or "")):
+            continue
+        loc = p.get("location") or {}
+        try:
+            far = meters((lat, lng), (float(loc["latitude"]), float(loc["longitude"])))
+        except (KeyError, TypeError, ValueError):
+            far = None  # 位置が無ければ、並び順を信じる
+        cands.append((i, far, p))
+    if not cands:
+        return None
+    useful = [c for c in cands if not (_types(c[2]) and _types(c[2]) <= SKIP_TYPES)] or cands
+    near = min((f for _, f, _ in useful if f is not None), default=None)
+    for _, far, p in useful:
+        if is_visit(p) and (far is None or near is None or far <= near + PREFER_EXTRA_M):
+            return p
+    return useful[0][2]
+
+
 USAGE_LOCK = threading.Lock()
-USAGE_NAME = {"nearby": "場所の名前", "details": "写真の場所", "photo": "写真"}
+USAGE_NAME = {"nearby": "場所の名前", "details": "写真の場所", "photo": "写真", "search": "リンクの場所", "street": "ストリートビュー"}
+# 写真を変える：持ち主が貼った Google マップのリンクから場所を読む（2026-12-07）。Google のアドレスだけを開く
+_GTLD = r"google\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})"
+MAPS_HOSTS = re.compile(r"^(?:maps\.app\.goo\.gl|goo\.gl|maps\." + _GTLD + r"|(?:www\.)?" + _GTLD + r")$")
+MAPS_PLACE_RE = re.compile(r"/maps/place/([^/@?]+)")
+MAPS_AT_RE = re.compile(r"!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)|@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)")
+
+
+def maps_link_ok(url: str) -> bool:
+    try:
+        u = urllib.parse.urlsplit(url.strip())
+    except ValueError:
+        return False
+    return u.scheme == "https" and bool(MAPS_HOSTS.match((u.hostname or "").lower())) and (
+        u.hostname.endswith("goo.gl") or u.path.startswith("/maps") or u.hostname.startswith("maps."))
+
+
+def _follow(url: str, hops: int = 5, timeout: float = 8) -> str:
+    """短いリンク（maps.app.goo.gl）の行き先。Google 以外へ飛ぶリンクは、そこで止める（中は読まない）"""
+    class Stop(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    try:
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        ctx = ssl.create_default_context()
+    op = urllib.request.build_opener(Stop, urllib.request.HTTPSHandler(context=ctx))
+    for _ in range(hops):
+        if "/maps/place/" in url or "query_place_id=" in url or not urllib.parse.urlsplit(url).hostname.endswith("goo.gl"):
+            return url
+        try:
+            with op.open(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=timeout) as r:
+                return r.geturl()
+        except urllib.error.HTTPError as e:
+            nxt = e.headers.get("Location") if 300 <= e.code < 400 else None
+            if not nxt:
+                return url
+            nxt = urllib.parse.urljoin(url, nxt)
+            if not maps_link_ok(nxt):
+                return url
+            url = nxt
+        except (OSError, ValueError):
+            return url
+    return url
+
+
+def parse_maps_link(url: str) -> dict:
+    """Google マップのアドレス → {place_id} か {name, lat, lng}"""
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    pid = (q.get("query_place_id") or [""])[0]
+    if PLACE_ID_RE.fullmatch(pid):
+        return {"place_id": pid}
+    out = {}
+    m = MAPS_PLACE_RE.search(url)
+    if m:
+        out["name"] = urllib.parse.unquote_plus(m.group(1))[:80]
+    elif q.get("q") or q.get("query"):
+        out["name"] = (q.get("q") or q.get("query"))[0][:80]
+    hits = list(MAPS_AT_RE.finditer(url))
+    m = next((h for h in hits if h.group(1)), None) or (hits[0] if hits else None)  # 場所そのもの（!3d!4d）を、地図のまん中（@）より先に
+    if m:
+        a, b = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        out["lat"], out["lng"] = float(a), float(b)
+    return out
 
 
 class Places:
     """Google の場所（Places API (New)）。鍵は Mac の中だけで使い、画面には写真の URL だけを渡す"""
 
     def __init__(self, key: str = "", http=_https, clock=time.time, usage: str | Path | None = None,
-                 limits: dict | None = None):
+                 limits: dict | None = None, raw=_raw):
         self.key = key
-        self.http, self.clock = http, clock
+        self.http, self.clock, self.raw = http, clock, raw
+        self.streets: dict[str, dict] = {}  # 画面に渡した番号 → 撮った所と向き（と、取ってきた画像）
+        self.street_at: dict[tuple[float, float], tuple[float, dict | None]] = {}
         self.usage = Path(usage).expanduser() if usage else None
         self.limits = {**FREE_LIMITS, **{k: int(v) for k, v in (limits or {}).items() if k in FREE_LIMITS}}
         self.warned: set[str] = set()
@@ -208,22 +346,95 @@ class Places:
             return None
         code, d = self.http("POST", f"{API}/places:searchNearby", {
             "X-Goog-Api-Key": self.key,
-            "X-Goog-FieldMask": "places.id,places.displayName,places.shortFormattedAddress,places.primaryTypeDisplayName,places.googleMapsUri",
+            "X-Goog-FieldMask": "places.id,places.displayName,places.shortFormattedAddress,places.primaryTypeDisplayName,places.googleMapsUri,"
+                                "places.location,places.types,places.primaryType",
         }, {"locationRestriction": {"circle": {"center": {"latitude": lat, "longitude": lng}, "radius": 100.0}},
             "maxResultCount": 5, "rankPreference": "DISTANCE", "languageCode": "ja", "excludedPrimaryTypes": EXCLUDE_TYPES})
         if code != 200:
             if code:
                 print(f"日記：Google の場所を読めませんでした（{code}）")
             return None
+        p = pick_place(d.get("places") or [], lat, lng)
         got = None
-        for p in d.get("places") or []:
-            if PLACE_ID_RE.fullmatch(str(p.get("id") or "")):
-                got = {"place_id": p["id"], "name": (p.get("displayName") or {}).get("text", ""),
-                       "address": p.get("shortFormattedAddress", ""), "type": (p.get("primaryTypeDisplayName") or {}).get("text", ""),
-                       "maps": p.get("googleMapsUri", "")}
-                break
+        if p:
+            got = {"place_id": p["id"], "name": (p.get("displayName") or {}).get("text", ""),
+                   "address": p.get("shortFormattedAddress", ""), "type": (p.get("primaryTypeDisplayName") or {}).get("text", ""),
+                   "maps": p.get("googleMapsUri", "")}
         self.near = self.near[-200:] + [(lat, lng, got)]
         return got
+
+    # --- Google の写真が無い場所は、ストリートビューの画像で代わりにする（2026-12-07・案A）
+    def street(self, lat: float, lng: float, width: int = 640) -> dict | None:
+        """その場所の前の道の画像を、Ray のアドレス（/api/street/…）で返す。あるか調べるのは無料（メタデータ）"""
+        if not self.key:
+            return None
+        spot = (round(lat, 5), round(lng, 5))
+        hit = self.street_at.get(spot)
+        if hit and self.clock() - hit[0] < PHOTO_SEC:
+            return hit[1]
+        q = urllib.parse.urlencode({"location": f"{lat},{lng}", "radius": 60, "source": "outdoor", "key": self.key})
+        code, d = self.http("GET", f"{STREET_API}/metadata?{q}", {})
+        got = None
+        loc = d.get("location") or {}
+        if code == 200 and d.get("status") == "OK" and d.get("pano_id") and "lat" in loc:
+            sid = secrets.token_urlsafe(12)[:16]
+            self.streets[sid] = {"pano": str(d["pano_id"]), "w": max(200, min(int(width), 640)),
+                                 "heading": round(bearing((float(loc["lat"]), float(loc["lng"])), (lat, lng)))}
+            while len(self.streets) > 500:
+                self.streets.pop(next(iter(self.streets)))
+            got = {"url": f"/api/street/{sid}.jpg", "by": ["ストリートビュー"]}
+        elif d.get("status") == "REQUEST_DENIED" and "street-denied" not in self.warned:
+            self.warned.add("street-denied")
+            print("日記：ストリートビューを使えません。Google Cloud で Street View Static API を有効にし、鍵の制限に足してください")
+        self.street_at[spot] = (self.clock(), got)
+        return got
+
+    def street_image(self, sid: str) -> bytes | None:
+        """画面が /api/street/… を読みに来たときに、Google から画像を取る（鍵は画面に出さない。Mac に保存しない）"""
+        s = self.streets.get(sid) if STREET_ID_RE.fullmatch(sid or "") else None
+        if not s or not self.key:
+            return None
+        if s.get("jpg"):
+            return s["jpg"]
+        if not self._spend("street"):
+            return None
+        q = urllib.parse.urlencode({"size": f"{s['w']}x{round(s['w'] * 0.62)}", "pano": s["pano"], "heading": s["heading"],
+                                    "pitch": 5, "fov": 80, "return_error_code": "true", "key": self.key})
+        code, body, kind = self.raw(f"{STREET_API}?{q}")
+        if code != 200 or not kind.startswith("image/") or not body:
+            return None
+        s["jpg"] = body
+        kept = [k for k, v in self.streets.items() if v.get("jpg")]
+        for k in kept[:-STREET_KEEP]:
+            self.streets[k].pop("jpg", None)
+        return body
+
+    def from_link(self, url: str, follow=_follow) -> dict | None:
+        """持ち主が貼った Google マップのリンク → {place_id, name, address, maps}。分からなければ None"""
+        if not self.key or not maps_link_ok(url):
+            return None
+        got = parse_maps_link(follow(url.strip()))
+        fields = "places.id,places.displayName,places.shortFormattedAddress,places.googleMapsUri"
+        if got.get("place_id"):
+            if not self._spend("details"):
+                return None
+            code, d = self.http("GET", f"{API}/places/{got['place_id']}?languageCode=ja", {
+                "X-Goog-Api-Key": self.key, "X-Goog-FieldMask": fields.replace("places.", "")})
+            p = d if code == 200 else None
+        elif got.get("name"):
+            if not self._spend("search"):
+                return None
+            body = {"textQuery": got["name"], "languageCode": "ja", "maxResultCount": 1}
+            if "lat" in got:
+                body["locationBias"] = {"circle": {"center": {"latitude": got["lat"], "longitude": got["lng"]}, "radius": 300.0}}
+            code, d = self.http("POST", f"{API}/places:searchText", {"X-Goog-Api-Key": self.key, "X-Goog-FieldMask": fields}, body)
+            p = ((d.get("places") or [None])[0]) if code == 200 else None
+        else:
+            return None
+        if not isinstance(p, dict) or not PLACE_ID_RE.fullmatch(str(p.get("id") or "")):
+            return None
+        return {"place_id": p["id"], "name": (p.get("displayName") or {}).get("text", ""),
+                "address": p.get("shortFormattedAddress", ""), "maps": p.get("googleMapsUri", "")}
 
     def photo(self, place_id: str, width: int = 800) -> dict | None:
         """その場所の写真の URL（Google のもの）と、撮った人の名前。写真そのものは取ってこない"""
@@ -370,14 +581,113 @@ class Diary:
         for s in stays(self.points(day)):
             v = {"start": hm(s["start"]), "end": hm(s["end"]), "minutes": int(round((s["end"] - s["start"]) / 60))}
             named = next((n for n, la, lo in self.named if meters((la, lo), (s["lat"], s["lng"])) <= NAMED_M), None)
+            learned = None if named else self.learned_place(s["lat"], s["lng"])
             if named:
                 v.update({"name": named, "named": True})
+            elif learned:  # 前に持ち主が直した名前。写真は、そのとき出ていた場所のものを使う
+                v.update(learned)
+                v["lat"], v["lng"] = round(s["lat"], 4), round(s["lng"], 4)
             else:
                 got = self.places.nearby(s["lat"], s["lng"])
                 v.update(got or {"name": "", "address": ""})
                 v["lat"], v["lng"] = round(s["lat"], 4), round(s["lng"], 4)
             out.append(v)
         return out
+
+    # --- 案3：持ち主が直した名前を覚えて、次からその場所はその名前にする（2026-12-07）
+    def _names_path(self) -> Path:
+        return self.dir / NAMES_FILE
+
+    def learned(self) -> list[dict]:
+        try:
+            d = json.loads(self._names_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [x for x in d if isinstance(x, dict) and x.get("name") and "lat" in x and "lng" in x] if isinstance(d, list) else []
+
+    def learned_place(self, lat: float, lng: float) -> dict | None:
+        """直した名前の中で、いちばん近いもの → 日記の場所の中身（名前と、写真に使う Google の場所）"""
+        best = None
+        for x in self.learned():
+            try:
+                far = meters((float(x["lat"]), float(x["lng"])), (lat, lng))
+            except (TypeError, ValueError):
+                continue
+            if far <= LEARN_M and (best is None or far < best[0]):
+                best = (far, x)
+        if not best:
+            return None
+        x = best[1]
+        if not x.get("place_id") and self.places.ready:
+            # 写真の場所を覚える前に直した名前：一度だけ Google に聞いて、写真の場所を足して覚え直す
+            got = self.places.nearby(float(x["lat"]), float(x["lng"])) or {}
+            if got.get("place_id"):
+                x = self._remember(float(x["lat"]), float(x["lng"]), str(x["name"]), got, at=x.get("at"))
+        out = {"name": str(x["name"]), "learned": True}
+        out.update({k: x[k] for k in ("place_id", "address", "maps") if x.get(k)})
+        return out
+
+    def learned_name(self, lat: float, lng: float) -> str | None:
+        got = self.learned_place(lat, lng)
+        return got["name"] if got else None
+
+    def _remember(self, lat: float, lng: float, name: str, place: dict | None, at=None) -> dict:
+        """直した名前を覚える（同じ所の古いものは置きかえる）。name が空なら忘れる"""
+        entry = {"name": name, "lat": round(lat, 5), "lng": round(lng, 5), "at": at or self.now().strftime("%Y-%m-%d")}
+        place = place or {}
+        if PLACE_ID_RE.fullmatch(str(place.get("place_id") or "")):
+            entry.update({k: str(place[k]) for k in ("place_id", "address", "maps") if place.get(k)})
+        with self.lock:
+            names = [x for x in self.learned() if meters((float(x["lat"]), float(x["lng"])), (lat, lng)) > LEARN_M]
+            if name:
+                names.append(entry)
+            p = self._names_path()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(json.dumps(names, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            tmp.replace(p)
+        return entry
+
+    def rename(self, day: str, i, name: str, link: str = "") -> tuple[bool, str]:
+        """日記の行った場所の名前を直す。その位置を覚えて、次からもその名前にする。空にすると、覚えた名前を消す
+        link：Google マップのリンク。写真・住所・地図のリンクを、その場所のものに変える（名前が空なら、その場所の名前）"""
+        name = " ".join(str(name or "").split())[:40]
+        link = str(link or "").strip()
+        place = None
+        if link:
+            if not maps_link_ok(link):
+                return False, "Google マップのリンク（https://maps.app.goo.gl/… など）を貼ってください"
+            place = self.places.from_link(link)
+            if not place:
+                return False, "リンクから場所が分かりませんでした（Google マップで場所を開いて「共有」のリンクを貼ってください）"
+            name = name or place["name"][:40]
+        try:
+            d = dt.date.fromisoformat(str(day))
+        except ValueError:
+            return False, "日付が読めません"
+        if not isinstance(i, int) or isinstance(i, bool) or i < 0:
+            return False, "どの場所か分かりません"
+        past = d < self.now().date()
+        visits = (self.record(d.isoformat()) if past else self.visits(d.isoformat())) or []
+        if i >= len(visits):
+            return False, "その場所はありません（画面を読み直してください）"
+        v = visits[i]
+        if "lat" not in v or "lng" not in v:
+            return False, "家などの名前は、config.toml の [diary] places で変えてください"
+        lat, lng = float(v["lat"]), float(v["lng"])
+        # 写真は、リンクがあればその場所のもの。無ければ今出ている場所のものをそのまま使う（名前を直しても写真は消さない）
+        self._remember(lat, lng, name, place or v)
+        if past and name:  # 残してある日の記録も直す
+            for k in ("type", "photo", "named"):  # 種類は Google の場所の種類なので消す
+                v.pop(k, None)
+            if place:
+                v.update({k: place[k] for k in ("place_id", "address", "maps") if place.get(k)})
+            v.update({"name": name, "learned": True})
+            rp = self.record_path(d.isoformat())
+            with self.lock:
+                rp.write_text(json.dumps({"date": d.isoformat(), "visits": visits}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            self.save(self.cfg, rp, f"日記：{d.isoformat()} の行った場所の名前を「{name}」に直す")
+        return True, name
 
     def record_path(self, day: str) -> Path:
         return self.root / PLACES_DIR / f"{day}.json"
@@ -410,7 +720,7 @@ class Diary:
         if not todo or not self.places.ready:
             return visits
         for v in todo:
-            v.update(self.places.nearby(v["lat"], v["lng"]) or {})
+            v.update(self.learned_place(v["lat"], v["lng"]) or self.places.nearby(v["lat"], v["lng"]) or {})
         if any(v.get("name") for v in todo):
             p = self.record_path(day)
             with self.lock:
@@ -575,8 +885,8 @@ class Diary:
         visits = self.finish(day) if d < today and (self.raw / f"{day}.jsonl").exists() else (
             self.record(day) if d < today else self.visits(day))
         visits = visits or []
-        for v in visits:
-            v["photo"] = bool(self.places.ready and v.get("place_id"))
+        for v in visits:  # Google の写真が無ければ、ストリートビュー（位置のある場所）
+            v["photo"] = bool(self.places.ready and (v.get("place_id") or ("lat" in v and not v.get("named"))))
         daily = self.daily(day)
         gym, money = self.workout(day), self.money(day)
         timeline = [{"time": v["start"], "end": v["end"], "kind": "visit", "i": i} for i, v in enumerate(visits)]

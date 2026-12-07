@@ -187,6 +187,8 @@ DEFAULTS: dict = {
     # self_improve：iPhone のチャットからも、Ray のコード（actionwithvoice・RayChat）を直せる。false で iPhone からは書きかえさせない
     "server": {"listen": "127.0.0.1", "port": 8765, "token": "", "self_improve": True},
     # Ray から声をかける（routine.py）。机にいないとき・会話の途中・「今日は静かに」のあとは話さない
+    # タイマー：鳴ったとき、止めるまでアラームの音をくり返す（alarm.py）。「アラームなしで3分タイマー」で、その回だけ切れる
+    "timer": {"alarm": True, "alarm_sec": 60},
     "routine": {"enabled": True, "present_sec": 180, "sleep_question": True, "expect_sec": 180,
                 "morning": {"enabled": True, "from": "05:00", "until": "11:00"},
                 "remind": {"enabled": True, "lead_min": 10},

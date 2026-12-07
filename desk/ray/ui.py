@@ -306,7 +306,8 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
 
         def _views(self, to: dict, path: str, body: bytes | None) -> None:
             """RayChat のタブ：GET /api/view/<calendar|todos|money|workout>?month=YYYY-MM
-            POST /api/view/todo {"source","line","raw","done"}（終わりにする・戻す）・/api/view/todo/add {"text","due"}"""
+            POST /api/view/todo {"source","line","raw","done"}（終わりにする・戻す）・/api/view/todo/add {"text","due"}
+            ・/api/view/place {"date","i","name","link"}（日記の行った場所の名前・写真を直す）"""
             views = to.get("views")
             if views is None:
                 self._json(404, {"error": "タブは使えません（Ray を新しくしてください）"})
@@ -327,6 +328,8 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                                        str(d.get("raw") or ""), d.get("done") is True)
             elif kind == "todo/add":
                 ok, msg = views.add(str(d.get("text") or ""), str(d.get("due") or ""))
+            elif kind == "place" and getattr(views, "diary", None) is not None:  # 日記の行った場所の名前を直す
+                ok, msg = views.diary.rename(str(d.get("date") or ""), d.get("i"), str(d.get("name") or ""), str(d.get("link") or ""))
             else:
                 self._json(404, {"error": "使えません"})
                 return
@@ -404,6 +407,14 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 return
             if path.startswith("/api/push/"):
                 self._push(to, path, body)
+                return
+            if path == "/api/timer":  # 大きいタイマーのボタン（アラームの入り切り・1つだけ止める・鳴っているアラームを止める）
+                try:
+                    d = json.loads(body.decode("utf-8") or "{}")
+                except (UnicodeDecodeError, ValueError):
+                    d = {}
+                res = to["timer"](d if isinstance(d, dict) else {})
+                self._json(200 if res.get("ok") else 404, res)
                 return
             if path == "/api/gesture":  # 手で操作するモードの入り切り（画面の G キー・手が見えなくなったとき）
                 try:
@@ -519,6 +530,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 return
             live_paths = ("/api/live/token", "/api/live/memo", "/api/live/end", "/api/live/say") if local and local.get("live") else ()
             live_paths += ("/api/gesture",) if local and local.get("gesture") else ()
+            live_paths += ("/api/timer",) if local and local.get("timer") else ()
             chats_path = (path == "/api/chats" or path.startswith(("/api/chats/", "/api/view/", "/api/push/")))
             if local and not remote and (chats_path or path in ("/api/ask", "/api/stop", "/api/image", "/api/restart", "/api/quit") + live_paths):
                 self._local_post(path)
@@ -556,6 +568,17 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                     return
                 kind = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}[match.group(2)]
                 self._file(kind, f.read_bytes(), 3600)
+                return
+            if path.startswith("/api/street/") and (remote or local):  # 日記のストリートビュー（Ray が Google から取って渡す）
+                if not self._image_ok():
+                    return
+                m = re.fullmatch(r"([A-Za-z0-9_-]{16})\.jpg", path.rsplit("/", 1)[-1])
+                diary = getattr((remote or local).get("views"), "diary", None)
+                body = diary.places.street_image(m.group(1)) if m and diary is not None else None
+                if not body:
+                    self.send_error(404)
+                    return
+                self._file("image/jpeg", body, 3600)
                 return
             if path.startswith("/api/out/") and (remote or local) and not notify_only:  # Ray から送る画像（画面の写真など）
                 if not self._image_ok():

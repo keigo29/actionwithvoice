@@ -207,19 +207,36 @@ class Actions:
         if s["op"] == "cancel":
             n = store.cancel(now, "timer")
             return Done("タイマーを止めました。" if n else "動いているタイマーはありません。", {"op": "cancel", "count": n})
+        if s["op"] in ("pause", "resume"):
+            ups = store.upcoming(now, "timer")
+            hit = [it for it in ups if bool(it.get("paused")) == (s["op"] == "resume")]
+            for it in hit:
+                (store.pause if s["op"] == "pause" else store.resume)(it["id"], now)
+            if not hit:
+                return Done("一時停止中のタイマーはありません。" if s["op"] == "resume" else "動いているタイマーはありません。", {"op": s["op"], "count": 0})
+            return Done("タイマーを一時停止しました。" if s["op"] == "pause" else "タイマーを再開しました。", {"op": s["op"], "count": len(hit)})
         if s["op"] == "ask":
             up = store.upcoming(now, "timer")
             if not up:
                 return Done("動いているタイマーはありません。", {"op": "ask", "count": 0})
             parts = []
             for it in up[:3]:
-                left = max(1, round((dt.datetime.fromisoformat(it["at"]) - now).total_seconds()))
-                parts.append(f"{it['what'] + 'は、' if it.get('what') else ''}あと{reminders.say_dur(left)}")
+                left = max(1, round(store.left_sec(it, now)))
+                parts.append(f"{it['what'] + 'は、' if it.get('what') else ''}あと{reminders.say_dur(left)}{'（一時停止中）' if it.get('paused') else ''}")
             return Done("、".join(parts) + "です。", {"op": "ask", "count": len(up)})
+        if s["op"] == "clock":  # 時刻のアラーム：次のその時刻に鳴らす（青い表示）
+            base = now.replace(hour=int(s["hour"]), minute=int(s["minute"]), second=0, microsecond=0)
+            when = base + dt.timedelta(days=s["day"]) if "day" in s else (base if base > now else base + dt.timedelta(days=1))
+            if when <= now:
+                return Done("その時刻はもう過ぎています。", {"op": "clock", "ok": False})
+            store.add(when, "アラーム", kind="timer", total=max(1, int((when - now).total_seconds())), alarm=True, clock=True)
+            return Done(f"{reminders.say_when(when, now)}にアラームをかけました。", {"op": "clock", "at": when.isoformat()})
         sec = int(s["seconds"])
-        store.add(now + dt.timedelta(seconds=sec), s.get("label", ""), kind="timer", total=sec)
+        alarm = s.get("alarm", self.cfg.get("timer", {}).get("alarm", True))
+        store.add(now + dt.timedelta(seconds=sec), s.get("label", ""), kind="timer", total=sec, alarm=alarm)
         label = f"{s['label']}の" if s.get("label") else ""
-        return Done(f"{label}{reminders.say_dur(sec)}のタイマーを始めました。", {"op": "set", "seconds": sec})
+        tail = "アラームなしで、" if not alarm else ""
+        return Done(f"{tail}{label}{reminders.say_dur(sec)}のタイマーを始めました。", {"op": "set", "seconds": sec, "alarm": bool(alarm)})
 
     # --- 単発のリマインダー ---
     def _remind(self, s: dict) -> Done:

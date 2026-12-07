@@ -200,7 +200,15 @@ class Views:
 
     def photo(self, params: dict) -> dict:
         """日記の場所の写真の URL（Google のもの）。写真は保存しない"""
-        got = self.diary.places.photo(str(params.get("place") or ""), int(params.get("w") or 800) if str(params.get("w") or "").isdecimal() else 800)
+        w = int(params.get("w") or 800) if str(params.get("w") or "").isdecimal() else 800
+        got = self.diary.places.photo(str(params.get("place") or ""), w) if params.get("place") else None
+        if not got:  # Google の写真が無い場所は、前の道のストリートビュー
+            try:
+                lat, lng = float(params.get("lat")), float(params.get("lng"))
+            except (TypeError, ValueError):
+                lat = lng = None
+            if lat is not None and -90 <= lat <= 90 and -180 <= lng <= 180:
+                got = self.diary.places.street(lat, lng, w)
         return got or {"url": "", "by": []}
 
     def menus(self) -> list[dict]:

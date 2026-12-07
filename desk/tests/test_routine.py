@@ -223,6 +223,56 @@ class TimerTest(Base):
         self.assertEqual(self.s.said[-1], "タイマーです。時間になりました。")
         self.assertIsNone(self.r.timer_tick(self.t[0]))   # 1回だけ
 
+    def test_alarm_rings_until_stopped_and_can_be_off(self):
+        # 鳴ったら、止めるまでアラームをくり返す。「アラームなしで」なら鳴らさない（2026-12-07）
+        self.a.actions.run("1分タイマー")
+        self.t[0] = self.t[0] + dt.timedelta(minutes=1)
+        self.r.timer_tick(self.t[0])
+        self.assertTrue(self.r.alarm.active)
+        self.assertTrue(self.a.alarm_ringing())
+        self.assertEqual(self.a.handle_text("止めて"), "アラームを止めました")
+        self.assertFalse(self.r.alarm.active)
+        self.assertEqual(self.a.actions.run("アラームなしで1分タイマー").text, "アラームなしで、1分のタイマーを始めました。")
+        self.t[0] = self.t[0] + dt.timedelta(minutes=1)
+        self.r.timer_tick(self.t[0])
+        self.assertFalse(self.r.alarm.active)
+
+    def test_screen_buttons_toggle_alarm_and_stop_one(self):
+        self.a.actions.run("ラーメンのタイマー3分")
+        self.a.actions.run("5分タイマー")
+        self.r.timer_tick(self.t[0])
+        view = self.a.hub.state["timers"]
+        first = view[0]["id"]
+        self.assertTrue(view[0]["alarm"])
+        self.assertTrue(self.a.timer_command({"op": "alarm", "id": first, "on": False})["ok"])
+        self.assertFalse(self.a.hub.state["timers"][0]["alarm"])
+        self.assertTrue(self.a.timer_command({"op": "stop", "id": first})["ok"])
+        self.assertEqual(len(self.a.hub.state["timers"]), 1)  # 1つだけ止まる
+        self.a.actions.run("タイマー止めて")
+
+    def test_pause_and_resume(self):
+        # 一時停止の間は鳴らさず、再開したら続きから数える（2026-12-07）
+        self.a.actions.run("1分タイマー")
+        self.t[0] = self.t[0] + dt.timedelta(seconds=20)
+        self.r.timer_tick(self.t[0])
+        tid = self.a.hub.state["timers"][0]["id"]
+        self.assertTrue(self.a.timer_command({"op": "pause", "id": tid})["ok"])
+        view = self.a.hub.state["timers"][0]
+        self.assertTrue(view["paused"])
+        self.assertEqual(view["left"], 40000)
+        self.t[0] = self.t[0] + dt.timedelta(minutes=5)
+        self.assertIsNone(self.r.timer_tick(self.t[0]))  # 止めている間は鳴らない
+        self.assertIn("一時停止中", self.a.actions.run("タイマーあと何分？").text)
+        self.assertEqual(self.a.actions.run("タイマー再開").text, "タイマーを再開しました。")
+        self.t[0] = self.t[0] + dt.timedelta(seconds=39)
+        self.assertIsNone(self.r.timer_tick(self.t[0]))
+        self.t[0] = self.t[0] + dt.timedelta(seconds=1)
+        self.assertEqual(self.r.timer_tick(self.t[0]), "timer")  # 残りの40秒で鳴る
+        self.a.stop_alarm()
+        self.a.actions.run("3分タイマー")
+        self.assertEqual(self.a.actions.run("タイマー一時停止").text, "タイマーを一時停止しました。")
+        self.assertEqual(self.a.actions.run("タイマー止めて").text, "タイマーを止めました。")  # 一時停止中も消せる
+
     def test_screen_gets_running_timers_only_on_change(self):
         sets = []
         orig = self.a.hub.set

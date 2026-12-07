@@ -189,6 +189,12 @@ class Routine:
         self.stop_flag = threading.Event()
         from . import reminders
         self.rem = reminders.Reminders(reminders.default_path(cfg))  # 単発のリマインダー
+        from .alarm import Alarm
+        t = cfg.get("timer", {})
+        # 「静かに」で効果音を切っている間（チャットから頼んだとき）も、アラームは本当の効果音で鳴らす
+        self.alarm = Alarm(lambda: (assistant.loud[1] if getattr(assistant, "quiet", 0) and getattr(assistant, "loud", None)
+                                    else getattr(assistant, "sfx", None)),
+                           hub=getattr(assistant, "hub", None), max_sec=float(t.get("alarm_sec", 60)))
 
     def start(self) -> None:
         threading.Thread(target=self._loop, daemon=True).start()
@@ -216,11 +222,20 @@ class Routine:
             what = it.get("what") or ""
             line = f"タイマーです。{what + 'の時間です。' if what else '時間になりました。'}"
             sent = self._push(line, title="タイマー", tag="timer-" + it["id"])
+            ring = it.get("alarm", self.cfg.get("timer", {}).get("alarm", True))
             if self.a.idle():
                 self.rem.mark(it["id"])
                 self._sync_timers(now)
                 self.a.announce(line, title="タイマー", source="ray")
+                if ring:
+                    self.alarm.start(it["id"], what)  # 話し終えてから、止めるまでくり返す
                 return "timer"
+            if ring:
+                # 話している途中でも、アラームは鳴らす（声の知らせは、話の邪魔になるので出さない）
+                self.rem.mark(it["id"])
+                self._sync_timers(now)
+                self.alarm.start(it["id"], what)
+                return "timer-alarm"
             if sent:
                 self.rem.mark(it["id"])
                 self._sync_timers(now)
@@ -233,7 +248,7 @@ class Routine:
         if hub is None:
             return
         view = self.rem.timers_view(now)
-        sig = [(t["id"], t["at"]) for t in view]
+        sig = [(t["id"], t["at"], t.get("paused"), t.get("alarm")) for t in view]
         if sig == getattr(self, "_timer_sig", []):
             return
         self._timer_sig = sig

@@ -214,7 +214,8 @@ def timer(text: str, root: Path, now: datetime) -> Template | None:
     got = reminders.parse_timer(text)
     if not got:
         return None
-    what = {"set": f"{reminders.say_dur(got.get('seconds', 0))}のタイマーを始める", "cancel": "タイマーを止める", "ask": "タイマーの残りを答える"}[got["op"]]
+    what = {"set": f"{reminders.say_dur(got.get('seconds', 0))}のタイマーを始める", "clock": f"{got.get('hour')}時{got.get('minute')}分のアラームをかける", "cancel": "タイマーを止める", "ask": "タイマーの残りを答える",
+            "pause": "タイマーを一時停止する", "resume": "タイマーを再開する"}[got["op"]]
     prompt = "\n".join([HEADER, f"作業：{what}（Ray が自分で動かす。Cmd のファイルは変えない）", "終わったら、短く言い返す。"])
     return Template("timer", prompt, got)
 

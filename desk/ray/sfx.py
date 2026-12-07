@@ -42,10 +42,10 @@ import wave
 from pathlib import Path
 
 RATE = 44100
-VERSION = 10  # 音の作り方を変えたら上げる（取っておいた音を作り直す）
+VERSION = 11  # 音の作り方を変えたら上げる（取っておいた音を作り直す）
 PITCH = 0.5  # 音の高さの倍率（0.5 で1オクターブ下）。config の sfx.pitch で変えられる
 _pitch = PITCH
-NAMES = ("boot", "open", "close", "listen", "ack")
+NAMES = ("boot", "open", "close", "listen", "ack", "alarm")
 TAU = 2 * math.pi
 
 
@@ -503,7 +503,16 @@ def close() -> list[float]:
     return out
 
 
-SOUNDS = {"boot": boot, "open": open_, "close": close, "listen": listen, "ack": ack}
+def alarm() -> list[float]:
+    """タイマーのアラーム：ガラスのような2つの高い音を2回。くり返して鳴らす（alarm.py）。高さは pitch で変えない"""
+    out: list[float] = []
+    for at in (0.0, 0.32):
+        _mix(out, _fm(0.14, 1320, ratio=2.0, index=1.2, attack=0.004, curve=5.0, amp=0.9, fixed=True), at, 1.0)
+        _mix(out, _fm(0.2, 1760, ratio=2.0, index=1.2, attack=0.004, curve=4.0, amp=0.9, fixed=True), at + 0.14, 1.0)
+    return out
+
+
+SOUNDS = {"boot": boot, "open": open_, "close": close, "listen": listen, "ack": ack, "alarm": alarm}
 PAN = {"open": (-0.6, 0.6, 0.3), "close": (0.6, -0.6, 0.3)}  # 名前 → (始めの位置, 終わりの位置, 動く秒数)。-1 が左
 
 
@@ -519,10 +528,10 @@ def _pan(left, right, p0, p1, dur):
     return out_l, out_r
 
 
-PEAK_DB = {"open": -9.0, "close": -10.0, "listen": -10.0, "ack": -12.0}  # 起動以外はさりげなく（小さめ）
+PEAK_DB = {"open": -9.0, "close": -10.0, "listen": -10.0, "ack": -12.0, "alarm": -4.0}  # 起動以外はさりげなく（小さめ）
 SPACE = {  # 名前 → (残りの響きの長さ, ディレイの量, リバーブの量)
     "boot": (1.0, 0.3, 0.45), "open": (0.24, 0.12, 0.16), "close": (0.24, 0.12, 0.16),
-    "listen": (0.26, 0.1, 0.14), "ack": (0.3, 0.1, 0.12),
+    "listen": (0.26, 0.1, 0.14), "ack": (0.3, 0.1, 0.12), "alarm": (0.2, 0.05, 0.08),
 }
 
 
@@ -589,6 +598,14 @@ class Sfx:
         if p and p.exists():
             self._afplay(p)
 
-    def _afplay(self, p: Path) -> None:
-        self.popen(["afplay", "-v", str(self.volume), str(p)],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def _afplay(self, p: Path, volume: float | None = None):
+        return self.popen(["afplay", "-v", str(self.volume if volume is None else volume), str(p)],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def start(self, name: str, volume: float | None = None):
+        """鳴らして、止められるようにプロセスを返す（アラーム用）。鳴らせなければ None"""
+        if not self.enabled:
+            return None
+        self.ready.wait(5)
+        p = self.paths.get(name)
+        return self._afplay(p, volume) if p and p.exists() else None

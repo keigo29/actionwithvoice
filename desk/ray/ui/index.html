@@ -35,6 +35,8 @@
   }
   /* ---- 円だけの画面（ふだん） ---- */
   #home { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 16px; }
+  /* スマホでは会話の進み具合をアイコンの上に置き、アイコンを少し上へ */
+  #home-progress { display: none; }
   /* ---- HUD（Ray の顔）。リングを重ね、状態で回り方を変える ---- */
   .hud { --size: min(60vmin, 34vw, 820px); --speed: 1; --glow: .55;
     position: relative; width: var(--size); aspect-ratio: 1; flex: none; }
@@ -113,33 +115,78 @@
   #homebtn svg { width: 24px; height: 24px; }
   #homebtn:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
   /* ---- タイマー：大きい表示（絵の場所）と、小さい札（上のバー／円の画面の右上）。Design/アプリ/Ray.md の「タイマー」 ---- */
-  .tchip { flex: none; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 12px;
-    background: var(--panel); color: var(--fg); font: 400 16px/24px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+  /* 小さい札：大きい表示のミニ版（赤い帯に白い数字・四隅のカギ・右端の斜線）。押すと大きい表示に戻る */
+  .tchip { --tvred: #b3202b; position: relative; flex: none; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px; border: 0; border-radius: 0;
+    background: transparent; color: var(--fg); font: 300 14px/20px var(--font); white-space: nowrap; cursor: pointer; }
   .tchip[hidden] { display: none; }
-  .tchip svg { flex: none; width: 24px; height: 24px; color: var(--good); }
-  .tchip.done svg { color: var(--bad); }
+  .tchip::before, .tchip::after, .tchip .k::before, .tchip .k::after { content: ""; position: absolute; width: 8px; height: 8px; border: 0 solid var(--muted); pointer-events: none; }
+  .tchip::before { top: 0; left: 0; border-top-width: 1px; border-left-width: 1px; }
+  .tchip::after { top: 0; right: 0; border-top-width: 1px; border-right-width: 1px; }
+  .tchip .k { position: absolute; inset: 0; pointer-events: none; }
+  .tchip .k::before { bottom: 0; left: 0; border-bottom-width: 1px; border-left-width: 1px; }
+  .tchip .k::after { bottom: 0; right: 0; border-bottom-width: 1px; border-right-width: 1px; }
+  .tchip .mbar { display: flex; align-items: stretch; height: 36px; background: var(--tvred); color: #fff; }
+  .tchip .mbar b { display: flex; align-items: center; padding: 0 10px; font: 300 20px/1 var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+  .tchip .mbar s { width: 8px; background: repeating-linear-gradient(135deg, rgba(0,0,0,.45) 0 2px, transparent 2px 5px), color-mix(in srgb, var(--tvred) 70%, #000); }
+  .tchip .lbl { display: inline-flex; align-items: center; gap: 4px; padding-right: 6px; color: var(--muted); }
+  .tchip .lbl svg { width: 16px; height: 16px; }
+  .tchip.done .mbar { background: var(--bad); }
+  .tchip.done .lbl { color: var(--bad); }
+  .tchip.ring .mbar { animation: tvflash 1s steps(1) infinite; }
+  @media (prefers-reduced-motion: reduce) { .tchip.ring .mbar { animation: none; } }
+  .tchip:hover .mbar { filter: brightness(1.08); }
   .tchip:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
   #tchip-home { position: fixed; top: 16px; right: 16px; z-index: 20; }
   body.stage-on #tchip-home { display: none; }
-  .tv { display: flex; flex-wrap: wrap; justify-content: center; align-content: center; gap: 24px; min-height: 100%; }
-  .tv .tc { position: relative; display: grid; justify-items: center; gap: 8px; padding: 24px; width: 304px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
-  .tv .ring { position: relative; width: 256px; height: 256px; }
-  .tv .ring svg { width: 256px; height: 256px; transform: rotate(-90deg); }
-  .tv .ring circle { fill: none; stroke-width: 8; }
-  .tv .ring .bg { stroke: var(--line); }
-  .tv .ring .fg { stroke: var(--good); stroke-linecap: round; stroke-dasharray: 703.72; transition: stroke-dashoffset .25s linear; }
-  .tv .tc.done .ring .fg { stroke: var(--bad); }
-  .tv .num { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 8px; text-align: center; }
-  .tv .num b { font: 700 64px/64px var(--font); font-variant-numeric: tabular-nums; }
-  .tv .num span { font: 400 16px/24px var(--font); color: var(--muted); display: inline-flex; align-items: center; gap: 8px; }
-  .tv .num span svg { width: 24px; height: 24px; color: var(--good); }
-  .tv .tc.done .num span svg { color: var(--bad); }
-  .tv .name { font: 400 20px/24px var(--font); min-height: 24px; }
-  .tv .btns { display: flex; gap: 8px; }
-  .tv .btns button { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 12px;
-    background: var(--panel2); color: var(--fg); font: 400 16px/24px var(--font); cursor: pointer; }
+  /* 大きい表示：HUD のカウントダウン（赤い帯に白い数字・四隅のカギ・右端の斜線は過ぎた分）。2026-12-07 に見本の画像から */
+  .tv { --tvred: #b3202b; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 40px; min-height: 100%; }
+  .tv .tc { position: relative; display: grid; gap: 16px; width: min(100%, 920px); padding: 24px; container-type: inline-size; }
+  .tv.many .tc { width: min(100%, 640px); padding: 16px; gap: 8px; }
+  .tv .tc::before, .tv .tc::after, .tv .frame::before, .tv .frame::after {  /* 四隅のカギ */
+    content: ""; position: absolute; width: 24px; height: 24px; border: 0 solid var(--muted); pointer-events: none; }
+  .tv .tc::before { top: 0; left: 0; border-top-width: 2px; border-left-width: 2px; }
+  .tv .tc::after { top: 0; right: 0; border-top-width: 2px; border-right-width: 2px; }
+  .tv .frame::before { bottom: 0; left: 0; border-bottom-width: 2px; border-left-width: 2px; }
+  .tv .frame::after { bottom: 0; right: 0; border-bottom-width: 2px; border-right-width: 2px; }
+  .tv .frame { position: absolute; inset: 0; pointer-events: none; }
+  .tv .bar { position: relative; display: flex; align-items: center; overflow: hidden; background: var(--tvred); color: #fff; }
+  .tv .digits { flex: 1; min-width: 0; padding: .12em .3em; font: 300 clamp(28px, 10.5cqi, 120px)/1.1 var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: .02em; white-space: nowrap; text-align: center; }
+  .tv.many .digits { font-size: clamp(24px, 10.5cqi, 72px); }
+  .tv .digits small { font-size: .5em; opacity: .8; }
+  .tv .hatch { align-self: stretch; flex: none; width: 4%; min-width: 16px; transition: width .25s linear;  /* 過ぎた分だけ伸びる斜線 */
+    background: repeating-linear-gradient(135deg, rgba(0,0,0,.45) 0 3px, transparent 3px 7px), color-mix(in srgb, var(--tvred) 70%, #000); }
+  .tv .tc.done .bar { background: var(--bad); }
+  .tv .tc.ring .bar { animation: tvflash 1s steps(1) infinite; }
+  @keyframes tvflash { 50% { background: color-mix(in srgb, var(--bad) 45%, #000); } }
+  @media (prefers-reduced-motion: reduce) { .tv .tc.ring .bar { animation: none; } }
+  .tv .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; color: var(--muted); font: 300 16px/24px var(--font); }
+  .tv .meta .name { color: var(--fg); font-size: 20px; }
+  .tv .meta span { display: inline-flex; align-items: center; gap: 8px; }
+  .tv .meta i { font-style: normal; }
+  .tv .meta svg { width: 20px; height: 20px; }
+  .tv .tc.done .meta .state { color: var(--bad); }
+  .tv .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  /* ボタンも HUD に寄せる：角なし・細い線・CP Mono Light。押してある（アラーム オン）は左に白い線 */
+  .tv .btns button { display: inline-grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 1px solid var(--muted); border-radius: 0;
+    background: transparent; color: var(--fg); cursor: pointer; }  /* アイコンだけ（名前は aria-label と title） */
+  .tv .btns button:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
   .tv .btns button svg { width: 24px; height: 24px; }
+  .tv .meta .alarmtg { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; margin: 0 -8px; border: 0; border-radius: 0;
+    background: transparent; color: inherit; font: inherit; cursor: pointer; }  /* 押すと、アラームのオン・オフが入れ替わる */
+  .tv .meta .alarmtg:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+  .tv .meta .alarmtg[aria-pressed="true"] { color: var(--fg); }
+  .tv .meta .alarmtg:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+  .tv .tc.paused .bar { background: color-mix(in srgb, var(--tvred) 45%, var(--muted)); }
+  .tv .btns button.main { background: var(--tvred); border-color: var(--tvred); color: #fff; }
+  .tv .btns button.main:hover { background: var(--bad); border-color: var(--bad); }
   .tv .btns button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+  /* 時刻のアラーム（「6時半にアラーム」）：タイマーと見分けるために、赤のかわりに青（2026-12-07） */
+  .tv .tc.clock, .tchip.clock { --tvred: #1f5fbf; --tvbright: #2f7bff; }
+  .tv .tc.clock.done .bar, .tchip.clock.done .mbar { background: var(--tvbright); }
+  .tv .tc.clock.done .meta .state, .tchip.clock.done .lbl { color: var(--tvbright); }
+  .tv .tc.clock.ring .bar, .tchip.clock.ring .mbar { animation-name: tvflash-blue; }
+  .tv .tc.clock .btns button.main:hover { background: var(--tvbright); border-color: var(--tvbright); }
+  @keyframes tvflash-blue { 50% { background: #14397a; } }
   header.bar .say { flex: 1; font-size: 16px; line-height: 1.5; }
   header.bar .meta { color: var(--muted); font-size: 13px; text-align: right; white-space: nowrap; }
   /* 中身は最大 1600px の列にして、画面の真ん中に置く（左右の余白を同じにする） */
@@ -507,6 +554,40 @@
   #annot .read .bars { display: flex; gap: 3px; align-items: flex-end; height: 26px; margin-top: 6px; }
   #annot .read .bars i { width: 9px; background: var(--fg); opacity: .75; }
   #annot .read .bars i.c { background: var(--copper); opacity: 1; }
+  /* 考えている間の進み具合（LOCAL TIME の下）：├ で1行ずつ、値は緑。いちばん下に四角の進みバー */
+  /* 黒いターミナルの窓：上にタイトルの帯（TERMINAL・タブ）、中に $ の行と ├ のログ、下に四角のバー */
+  .plog { margin-top: 26px; background: #0d1214; color: #c9d3d6; box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
+    font: 300 12.5px/1.75 var(--font-mono); white-space: nowrap; opacity: 0; transform: translateY(6px); transition: opacity .4s ease, transform .4s ease; }
+  .plog.on { opacity: 1; transform: none; }
+  .plog .bar { display: flex; align-items: stretch; height: 30px; border-bottom: 1px solid #222b2e; font-size: 10px; letter-spacing: .14em; }
+  .plog .bar .nm { padding: 4px 12px; line-height: 1.25; color: #7d8a8e; border-right: 1px solid #222b2e; }
+  .plog .bar .tab { padding: 0 14px; line-height: 30px; color: #7d8a8e; }
+  .plog .bar .tab.on { color: #5fd08a; box-shadow: inset 0 -2px 0 #5fd08a; }
+  .plog .body { padding: 10px 14px 14px; }
+  .plog .cmd { color: #e6eef0; overflow: hidden; text-overflow: ellipsis; margin-bottom: 8px; }
+  .plog .cmd b { font-weight: 300; color: #5fd08a; }
+  .plog .ln { overflow: hidden; text-overflow: ellipsis; }
+  .plog .ln.new { animation: plogin .35s ease-out; }
+  .plog .tr { color: #6b787c; margin-right: .6em; }
+  .plog em { font-style: normal; color: #5fd08a; }
+  .plog .hd { margin-top: 12px; color: #c9d3d6; }
+  .plog .hd span { float: right; color: #7d8a8e; font-variant-numeric: tabular-nums; }
+  .plog .pb { display: flex; gap: 2px; margin-top: 6px; }
+  .plog .pb i { flex: 1; height: 12px; border: 1px solid #3b6b4f; }
+  .plog .pb i.f { background: #3fbf6a; border-color: #3fbf6a; }
+  .plog .cur { display: inline-block; width: .6em; height: 1.05em; vertical-align: -2px; background: #5fd08a; animation: plogcur 1s steps(1) infinite; }
+  @keyframes plogcur { 50% { opacity: 0; } }
+  /* おやすみモード：真っ黒の上に、今の時刻だけ（まぶしくない灰色）。焼きつかないよう、1分ごとに少しずつ位置をずらす */
+  #night { position: fixed; inset: 0; z-index: 1000; background: #000; display: none; cursor: pointer;
+    align-items: center; justify-content: center; flex-direction: column; opacity: 0; transition: opacity 1.2s ease; }
+  #night.on { display: flex; }
+  #night.show { opacity: 1; }
+  /* 形はタイマーの大きい表示と同じ（帯・四隅のカギ・右端の斜線）。夜なので、帯も数字も暗い色。斜線はその分の中の秒の進み */
+  #night .tv { min-height: 0; width: min(92vw, 920px); transition: transform 2s ease; --muted: #3b4447; --tvred: #1b2427; }
+  #night .tv .tc { width: 100%; }
+  #night .tv .digits { color: #7d898d; }
+  #night .tv .meta { color: #4a5558; font-family: var(--font-mono); letter-spacing: .3em; }
+  @keyframes plogin { from { opacity: 0; transform: translateX(-6px); } }
   #annot .wm { position: absolute; font: 600 9px/1.6 var(--font-mono); letter-spacing: .2em; color: var(--muted); white-space: pre; }
   #annot.dim .tag, #annot.dim .read { opacity: .45; }
   #annot.dim svg { opacity: 0; }  /* 待機中は輪が散っているので、引き出し線は消しておき、呼ばれたら引く */
@@ -669,9 +750,18 @@
   body.remote #usage .rs { grid-column: 1 / -1; font-size: 16px; opacity: 1; margin-top: 0; }
   body.remote #usage .uh:only-child, body.remote #usage .uh + .rs:last-child { margin: 0; }
   body.remote #home { gap: 16px; overflow: hidden; }
+  body.remote #home { justify-content: flex-start; padding-top: calc(env(safe-area-inset-top) + 24px); }
+  body.remote #home-progress { display: none; order: 5; margin-top: 0; width: min(100%, 520px); max-height: 28vh; overflow: hidden auto; }
+  body.remote #home-progress.on { display: block; }
+  body.remote #home #orb { order: 1; transform: translateY(-12px); }
+  body.remote #home #label { order: 2; }
+  body.remote #home #text { order: 3; }
+  body.remote #home #q { order: 4; }
   body.remote #home .text { min-height: 0; flex: 0 1 auto; max-height: 45%; } body.remote #home .q:empty, body.remote #home .text:empty { display: none; }
   @media (max-width: 600px) {
     body.remote .hud { --size: min(58vw, 30vh); }
+    body.remote #home-progress { max-height: 32vh; }
+    body.remote #home #orb { transform: translateY(-8px); }
     body.remote .text { max-width: calc(100vw - 32px); overflow-y: auto; }
     /* 上の帯：左に円、右に字幕と状態。残りの回数は出さない（長くて幅を押し広げる） */
     body.remote header.bar { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 4px 16px; padding-left: 16px; padding-right: 16px; padding-bottom: 8px; }
@@ -715,6 +805,7 @@
 </head>
 <body>
   <div id="home">
+    <div class="plog" id="home-progress" aria-live="polite"></div>
     <div class="hud" id="orb" data-state="idle"></div>
     <div class="label" id="label">待機中</div>
     <div class="text" id="text"></div>
@@ -740,6 +831,9 @@
   <div class="gsnote">カメラは Mac の中だけ</div></div>
 <div id="gtoast" role="status"></div>
 <div id="annot"></div>
+<div id="night" aria-label="おやすみモード（押すと戻ります）"><div class="tv"><div class="tc">
+  <div class="bar" role="timer"><div class="digits" id="night-time">--:--:--</div><div class="hatch" id="night-hatch" aria-hidden="true"></div></div>
+  <div class="meta"><span id="night-date"></span></div><div class="frame" aria-hidden="true"></div></div></div></div>
 <div id="talk" role="log" aria-label="会話ログ" tabindex="0"></div>
 <form id="remote" autocomplete="off">
   <div id="micline" role="status" aria-live="polite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg><span></span><i aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></i></div>
@@ -1550,9 +1644,104 @@ function layoutAnnot() {
   });
   A.innerHTML = `<svg>${paths}${dots}</svg>${tags}
     <div class="read" style="left:${tx}px;top:${cy + R * .3}px"><small>LOCAL TIME</small><big id="a-time">--:--:--</big>
-      <div class="bars" id="a-bars">${"<i></i>".repeat(14)}</div></div>
+      <div class="bars" id="a-bars">${"<i></i>".repeat(14)}</div>
+      <div class="plog" id="a-log" style="width:${Math.max(COL_W, Math.min(COL_W + 90, innerWidth - tx - 24))}px"></div></div>
     <div class="wm" style="left:${lx}px;top:${Math.max(16, cy - R - 10)}px">ray / DESK ASSISTANT\nCMD LINK  ●  LOCAL</div>`;
   fillAnnot();
+  plogShown = ""; fillLog();
+}
+/* ---------- おやすみモード ----------
+   Ray 本体が night を true にしている間、画面を真っ暗にして時刻だけ出す。アラームが鳴っている間は外す。押すと戻す */
+let nightTimer = 0;
+function takeNight(s) {
+  const N = $("night"), on = !!s.night && !(s.alarm && s.alarm.id);
+  if (on === N.classList.contains("on")) return;
+  clearInterval(nightTimer);
+  if (on) {
+    N.classList.add("on"); void N.offsetHeight; N.classList.add("show");  // 一度描いてから濃くする（ふわっと暗くなる）
+    tickNight(); nightTimer = setInterval(tickNight, 1000);
+  } else { N.classList.remove("show", "on"); }
+}
+function tickNight() {
+  const n = new Date();
+  $("night-time").textContent = `${pad2(n.getHours())}:${pad2(n.getMinutes())}:${pad2(n.getSeconds())}`;  // 秒まで（100分の1秒は出さない）
+  $("night-hatch").style.width = `${4 + 26 * n.getSeconds() / 59}%`;
+  $("night-date").textContent = `${n.getMonth() + 1}/${n.getDate()} ${"SUN MON TUE WED THU FRI SAT".split(" ")[n.getDay()]}`;
+  const m = n.getHours() * 60 + n.getMinutes();  // 1分ごとに少しずつずらす（同じ所を光らせ続けない）
+  $("night").querySelector(".tv").style.transform = `translate(${Math.round(Math.sin(m * .7) * 40)}px, ${Math.round(Math.cos(m * .5) * 30)}px)`;
+}
+$("night").addEventListener("click", () => post("/api/ask", { text: "おやすみモードを終わり" }).catch(() => {}));
+/* ---------- 進み具合のログ（考えている間だけ） ----------
+   Ray 本体が送る steps（{text, sec} の並び）を、LOCAL TIME の下に「├ 読んでいます  app.py」の形で出す。
+   「手順 2/5」があればその割合、無ければ経った時間で少しずつ埋まる四角のバー */
+const PLOG = { steps: [], on: false, t0: 0, done: false, q: "" };
+const PLOG_LINES = 6, PLOG_CELLS = 28;
+let plogShown = "";
+function takeSteps(s) {
+  // 考えている間に加え、話しながら作業を続けているとき（steps がある）も出しておく
+  const thinking = s.state === "thinking" || (s.state === "speaking" && Array.isArray(s.steps) && s.steps.length > 0);
+  if (thinking && !PLOG.on) { PLOG.t0 = Date.now(); PLOG.done = false; }
+  if (Array.isArray(s.steps)) PLOG.steps = s.steps;
+  if (s.question) PLOG.q = s.question;
+  PLOG.on = thinking;
+  fillLog();
+  fillHomeProgress();
+}
+function plogLine(t) {
+  const i = t.search(/[：:]/);
+  return i < 0 ? esc(t) : `${esc(t.slice(0, i))}<span class="tr"></span><em>${esc(t.slice(i + 1).trim())}</em>`;
+}
+function fillLog() {
+  const L = $("a-log");
+  if (!L) return;
+  L.classList.toggle("on", PLOG.on);
+  if (!PLOG.on) return;
+  const rows = PLOG.steps.slice(-PLOG_LINES);
+  const key = PLOG.q + "\n" + rows.map((r) => r.text).join("\n");
+  if (key === plogShown && L.firstChild) return;
+  const fresh = PLOG.steps.length && key !== plogShown;
+  plogShown = key;
+  L.innerHTML = `<div class="bar"><div class="nm">RAY INSTANCE<br>TERMINAL</div><div class="tab on">DESK1</div><div class="tab">LOG</div></div><div class="body">`
+    + `<div class="cmd">ray@desk:~ $ <b>ask</b> ${esc(PLOG.q || "…")}</div>`
+    + rows.map((r, i) => `<div class="ln${fresh && i === rows.length - 1 ? " new" : ""}"><span class="tr">${i === rows.length - 1 ? "└" : "├"}</span>${plogLine(r.text)}</div>`).join("")
+    + `<div class="hd">考えています… <i class="cur"></i><span id="a-log-sec">0.0s</span></div><div class="pb" id="a-log-bar">${"<i></i>".repeat(PLOG_CELLS)}</div></div>`;
+  tickLog();
+}
+function fillHomeProgress() {
+  const L = $("home-progress");
+  if (!L) return;
+  L.classList.toggle("on", document.body.classList.contains("remote") && PLOG.on);
+  if (!PLOG.on) { L.replaceChildren(); return; }
+  const rows = PLOG.steps.slice(-PLOG_LINES);
+  const fresh = PLOG.steps.length && PLOG.q + "\n" + rows.map((r) => r.text).join("\n") !== plogShown;
+  L.innerHTML = `<div class="bar"><div class="nm">RAY INSTANCE<br>TERMINAL</div><div class="tab on">DESK1</div><div class="tab">LOG</div></div><div class="body">`
+    + `<div class="cmd">ray@desk:~ $ <b>ask</b> ${esc(PLOG.q || "…")}</div>`
+    + rows.map((r, i) => `<div class="ln${fresh && i === rows.length - 1 ? " new" : ""}"><span class="tr">${i === rows.length - 1 ? "└" : "├"}</span>${plogLine(r.text)}</div>`).join("")
+    + `<div class="hd">考えています… <i class="cur"></i><span class="home-log-sec">0.0s</span></div><div class="pb">${"<i></i>".repeat(PLOG_CELLS)}</div></div>`;
+  const sec = (Date.now() - PLOG.t0) / 1000;
+  L.querySelector(".home-log-sec").textContent = `${sec.toFixed(1)}s`;
+  let frac = 1 - Math.exp(-sec / 25);
+  for (let i = PLOG.steps.length - 1; i >= 0; i--) {
+    const m = /手順 (\d+)\/(\d+)/.exec(PLOG.steps[i].text);
+    if (m && +m[2]) { frac = Math.max(+m[1] / +m[2], .04); break; }
+  }
+  if (PLOG.steps.some((r) => r.text === "まとめました")) frac = 1;
+  const n = Math.round(Math.min(frac, 1) * PLOG_CELLS);
+  L.querySelectorAll(".pb i").forEach((c, i) => c.classList.toggle("f", i < n));
+}
+function tickLog() {
+  if (!PLOG.on) return;
+  const sec = (Date.now() - PLOG.t0) / 1000, el = $("a-log-sec");
+  if (el) el.textContent = `${sec.toFixed(1)}s`;
+  // 割合：最後の「手順 n/m」があればそれ。無ければ経った時間で 1 に近づく（止まって見えないように）
+  let frac = 1 - Math.exp(-sec / 25);
+  for (let i = PLOG.steps.length - 1; i >= 0; i--) {
+    const m = /手順 (\d+)\/(\d+)/.exec(PLOG.steps[i].text);
+    if (m && +m[2]) { frac = Math.max(+m[1] / +m[2], .04); break; }
+  }
+  if (PLOG.steps.some((r) => r.text === "まとめました")) frac = 1;
+  const n = Math.round(Math.min(frac, 1) * PLOG_CELLS);
+  document.querySelectorAll("#a-log-bar i").forEach((c, i) => c.classList.toggle("f", i < n));
 }
 function fillAnnot() {
   if (theme !== "blueprint") return;
@@ -1568,6 +1757,7 @@ function tickAnnot() {
     const bars = document.querySelectorAll("#a-bars i");  // 声の大きさの、最近の動き
     if (bars.length) { voiceHist.push(voiceLevel); voiceHist.splice(0, voiceHist.length - bars.length);
       bars.forEach((b, i) => { const h = voiceHist[i] || 0; b.style.height = `${4 + h * 22}px`; b.className = h > .6 ? "c" : ""; }); }
+    tickLog();
   }
   setTimeout(tickAnnot, 120);
 }
@@ -1580,43 +1770,73 @@ setTimeout(() => { layoutAnnot(); tickAnnot(); }, 0);
    - 新しいタイマーを始めて、話し終えたら、大きい表示を出す（絵の場所）
    - 何か話しかけた・絵が出た間は、小さい札（上のバー、円の画面では右上）に縮める。絵の進行はそのまま続く
    - 札を押すと、話していないときだけ大きい表示に戻る */
-let timers = [], ended = [], timerFull = false, timerWant = false, tvShown = false, tvKey = "";
+let timers = [], ended = [], timerFull = false, timerWant = false, tvShown = false, tvKey = "", ringing = null, timerPeek = 0;
+const TIMER_PEEK_MS = 1500;  // 始めたときに大きく見せる長さ。そのあと小さい札に縮める
 const tsvg = (inner) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
 const ICON_TIMER = tsvg('<line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/>');
 const ICON_SMALL = tsvg('<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" x2="21" y1="10" y2="3"/><line x1="3" x2="10" y1="21" y2="14"/>');
 const ICON_STOP = tsvg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>');
+const ICON_BELL = tsvg('<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>');
+const ICON_BELL_OFF = tsvg('<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742"/><path d="m2 2 20 20"/><path d="M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05"/>');
+const ICON_PLAY = tsvg('<polygon points="6 3 20 12 6 21 6 3"/>');
+const ICON_PAUSE = tsvg('<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>');
+const ICON_TRASH = tsvg('<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>');
+const ICON_CLOCK = tsvg('<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>');
 const pad2 = (n) => String(n).padStart(2, "0");
 function fmtLeft(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
   return h ? `${h}:${pad2(m)}:${pad2(s % 60)}` : `${m}:${pad2(s % 60)}`;
 }
-function takeTimers(list) {
+function fmtBig(ms) {  // 大きい表示：-時:分:秒:100分の1秒。鳴ったあとは + で、過ぎた時間を数える
+  const a = Math.abs(ms), cs = Math.floor(a / 10) % 100, t = Math.floor(a / 1000);
+  return `${ms > 0 ? "-" : "+"}${pad2(Math.floor(t / 3600))}:${pad2(Math.floor(t % 3600 / 60))}:${pad2(t % 60)}<small>:${pad2(cs)}</small>`;
+}
+function fmtMini(ms) {  // 小さい札：-時:分:秒（100分の1秒は出さない）
+  const t = Math.floor(Math.abs(ms) / 1000) + (ms > 0 && ms % 1000 ? 1 : 0);
+  return `${ms > 0 ? "-" : "+"}${pad2(Math.floor(t / 3600))}:${pad2(Math.floor(t % 3600 / 60))}:${pad2(t % 60)}`;
+}
+const atClock = (ms) => { const d = new Date(ms); return `${d.getHours()}:${pad2(d.getMinutes())}`; };
+function takeTimers(list, alarm) {
   const next = Array.isArray(list) ? list : [], now = Date.now();
-  for (const t of timers) if (!next.some((n) => n.id === t.id) && t.at <= now + 3000) ended.push({ ...t, until: now + 8000 });  // 鳴った：8秒は「時間です」を残す
+  for (const t of timers) if (!next.some((n) => n.id === t.id) && !t.paused && t.at <= now + 3000) ended.push({ ...t, until: now + 8000 });  // 鳴った：8秒は「時間です」を残す
   for (const n of next) if (!timers.some((t) => t.id === n.id) && !ended.some((e) => e.id === n.id)) timerWant = true;  // 新しいタイマー
   timers = next;
+  ringing = alarm && alarm.id ? alarm : null;
+  if (ringing && !ended.some((e) => e.id === ringing.id))  // 画面を開いたときには、もう鳴っていた
+    ended.push({ id: ringing.id, label: ringing.label || "", at: now, total: 1, until: now + 8000 });
 }
 function timerRows() {
   const now = Date.now();
-  ended = ended.filter((e) => e.until > now);
-  return [...timers.map((t) => ({ ...t, left: t.at - now, done: t.at <= now })), ...ended.map((e) => ({ ...e, left: 0, done: true }))]
-    .sort((a, b) => a.left - b.left);
+  ended = ended.filter((e) => e.until > now || (ringing && ringing.id === e.id));  // アラームが鳴っている間は残す
+  return [...timers.map((t) => t.paused ? { ...t, done: false } : ({ ...t, left: t.at - now, done: t.at <= now })),
+          ...ended.map((e) => ({ ...e, left: e.at - now, done: true, ring: !!(ringing && ringing.id === e.id) }))]
+    .sort((a, b) => (b.ring - a.ring) || (a.left - b.left));
 }
 function timerFollow(s) {  // 大きい表示にするか、小さい札にするか
   const busy = s.state !== "idle" && s.state !== "confirm";
-  if (busy || s.scene) timerFull = false;                   // 話しかけた・絵が出た：縮める
-  else if (timerWant) { timerFull = true; }                 // 話し終えて静かになった：新しいタイマーを大きく
+  if (busy || s.scene) { timerFull = false; timerPeek = 0; }  // 話しかけた・絵が出た：縮める
+  else if (ringing) { timerFull = true; timerPeek = 0; }       // 鳴っているアラームは、止めるまで大きく
+  else if (timerWant) {                                        // 始めたタイマー：1.5秒だけ大きく見せて、小さい札に縮める
+    timerFull = true; timerPeek = Date.now() + TIMER_PEEK_MS;
+    setTimeout(() => { if (timerPeek && Date.now() >= timerPeek) { timerPeek = 0; timerFull = false; apply(lastApplied); } }, TIMER_PEEK_MS + 50);
+  }
   if (!busy) timerWant = false;
   return timerFull && !s.scene && !busy && timerRows().length > 0;
 }
-function timerStage() {  // 大きい表示を、タイマーの顔ぶれが変わったときだけ描く
-  const rows = timerRows(), key = rows.map((r) => r.id + (r.done ? "!" : "")).join(",");
+function timerStage() {  // 大きい表示を、タイマーの顔ぶれ・状態が変わったときだけ描く
+  const rows = timerRows(), key = rows.map((r) => r.id + (r.clock ? "c" : "") + (r.done ? "!" : "") + (r.ring ? "r" : "") + (r.alarm === false ? "-" : "") + (r.paused ? "p" : "")).join(",");
   if (key === tvKey && $("stage").querySelector(".tv")) return;
   tvKey = key;
-  $("stage").innerHTML = `<div class="tv">${rows.map((r) => `<div class="tc" data-id="${esc(r.id)}"><div class="name">${esc(r.label || "タイマー")}</div>
-    <div class="ring"><svg viewBox="0 0 256 256" aria-hidden="true"><circle class="bg" cx="128" cy="128" r="112"/><circle class="fg" cx="128" cy="128" r="112"/></svg>
-    <div class="num"><b>0:00</b><span>${ICON_TIMER}<i>残り</i></span></div></div>
-    <div class="btns"><button type="button" data-tv="small">${ICON_SMALL}小さくする</button><button type="button" data-tv="stop">${ICON_STOP}止める</button></div></div>`).join("")}</div>`;
+  $("stage").innerHTML = `<div class="tv${rows.length > 1 ? " many" : ""}">${rows.map((r) => {
+    const on = r.alarm !== false;
+    const btn = (tv, icon, label, cls = "", extra = "") => `<button type="button" data-tv="${tv}"${cls ? ` class="${cls}"` : ""} aria-label="${label}" title="${label}"${extra}>${icon}</button>`;
+    return `<div class="tc${r.done ? " done" : ""}${r.ring ? " ring" : ""}${r.paused ? " paused" : ""}${r.clock ? " clock" : ""}" data-id="${esc(r.id)}">
+    <div class="bar" role="timer"><div class="digits"></div><div class="hatch" aria-hidden="true"></div></div>
+    <div class="meta"><span class="name">${r.clock ? "" : esc(r.label || "タイマー")}</span><span class="state">${r.paused ? ICON_PAUSE : r.done ? (r.clock ? ICON_BELL : ICON_TIMER) : ""}<i></i></span>
+      ${r.done ? "" : `${r.paused ? "" : `<span>${ICON_CLOCK}${atClock(r.at)}</span>`}<button type="button" class="alarmtg" data-tv="alarm" aria-pressed="${on}" aria-label="${on ? "アラーム オン" : "アラーム オフ"}（押すと切り替わります）" title="${on ? "アラーム オン" : "アラーム オフ"}">${on ? ICON_BELL : ICON_BELL_OFF}</button>`}</div>
+    <div class="btns">${r.ring ? btn("silence", ICON_BELL_OFF, "アラームを止める", "main") : ""}${r.done ? "" : r.paused ? btn("resume", ICON_PLAY, "再生（続きから）") : btn("pause", ICON_PAUSE, "ストップ（一時停止）")}${btn("stop", ICON_TRASH, "消去")}${btn("small", ICON_SMALL, "小さくする")}</div>
+    <div class="frame" aria-hidden="true"></div></div>`;
+  }).join("")}</div>`;
   $("stage").style.animation = "none"; $("stage").offsetHeight; $("stage").style.animation = "";
   timerTick();
 }
@@ -1625,10 +1845,11 @@ function timerTick() {
   if (full) for (const r of rows) {
     const c = $("stage").querySelector(`.tc[data-id="${CSS.escape(r.id)}"]`);
     if (!c) continue;
-    c.classList.toggle("done", r.done);
-    c.querySelector(".num b").textContent = r.done ? "0:00" : fmtLeft(r.left);
-    c.querySelector(".num i").textContent = r.done ? "時間です" : "残り";
-    c.querySelector(".fg").style.strokeDashoffset = String(703.72 * (1 - (r.done ? 0 : Math.max(0, Math.min(1, r.left / (r.total * 1000))))));
+    c.querySelector(".digits").innerHTML = fmtBig(r.left);
+    c.querySelector(".state i").textContent = r.ring ? "時間です（アラームが鳴っています）" : r.done ? "時間です" : r.paused ? "一時停止中" : "";
+    const gone = r.done ? 1 : Math.max(0, Math.min(1, 1 - r.left / (r.total * 1000)));
+    c.querySelector(".hatch").style.width = `${4 + 26 * gone}%`;  // 過ぎた分だけ、右の斜線が伸びる
+    c.querySelector(".bar").setAttribute("aria-label", r.done ? "タイマーの時間です" : `タイマー 残り ${fmtLeft(r.left)}`);
   }
   for (const id of ["tchip-bar", "tchip-home"]) {  // 小さい札：いちばん近い1つと、ほかの数
     const el = $(id);
@@ -1636,22 +1857,32 @@ function timerTick() {
     const r = rows[0];
     el.hidden = false;
     el.classList.toggle("done", r.done);
-    el.innerHTML = `${ICON_TIMER}<span>${esc(r.label ? r.label + " " : "")}${r.done ? "時間です" : fmtLeft(r.left)}${rows.length > 1 ? ` ほか${rows.length - 1}件` : ""}</span>`;
-    el.setAttribute("aria-label", r.done ? "タイマーの時間です" : `タイマー 残り ${fmtLeft(r.left)}`);
+    el.classList.toggle("ring", !!r.ring);
+    el.classList.toggle("clock", !!r.clock);
+    // 時刻のアラームは名前（「アラーム」）を出さない。大きい表示と同じ（2026-12-07）
+    const lbl = [r.clock || r.label === "アラーム" ? "" : r.label, r.done ? "時間です" : r.paused ? "一時停止中" : "", rows.length > 1 ? `ほか${rows.length - 1}件` : ""].filter(Boolean).join(" ");
+    el.innerHTML = `<span class="mbar"><b>${fmtMini(r.left)}</b><s></s></span>`
+      + (lbl || r.ring || r.alarm === false ? `<span class="lbl">${r.ring ? ICON_BELL : r.paused ? ICON_PAUSE : r.alarm === false ? ICON_BELL_OFF : ""}${esc(lbl)}</span>` : "")
+      + `<span class="k" aria-hidden="true"></span>`;
+    el.setAttribute("aria-label", `${r.done ? "タイマーの時間です" : `タイマー 残り ${fmtLeft(r.left)}`}（押すと大きくなります）`);
   }
 }
 for (const id of ["tchip-bar", "tchip-home"]) $(id).addEventListener("click", () => {
   const s = lastApplied;
   if (!s || s.scene || (s.state !== "idle" && s.state !== "confirm")) return;  // 話している間・絵の途中は、小さいまま
-  timerFull = true; apply(s);
+  timerFull = true; timerPeek = 0; apply(s);  // 押して大きくしたら、自分で縮めない
 });
 $("stage").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tv]");
   if (!b) return;
-  if (b.dataset.tv === "small") { timerFull = false; apply(lastApplied); return; }
-  post("/api/ask", { text: "タイマー止めて" }).catch(() => {});
+  const id = b.closest(".tc")?.dataset.id || "";
+  if (b.dataset.tv === "small") { timerFull = false; timerPeek = 0; apply(lastApplied); return; }
+  timerPeek = 0;  // 押して操作している間は、自分で縮めない
+  if (b.dataset.tv === "alarm") { post("/api/timer", { op: "alarm", id, on: b.getAttribute("aria-pressed") !== "true" }).catch(() => {}); return; }
+  post("/api/timer", { op: b.dataset.tv, id }).catch(() => {});
 });
 setInterval(timerTick, 250);
+(function tvLoop() { if (tvShown) timerTick(); requestAnimationFrame(tvLoop); })();  // 大きい表示の100分の1秒を、なめらかに
 /* ---------- 状態を受け取る ---------- */
 let lastScene = "";
 let lastServerTheme = "";
@@ -1663,6 +1894,8 @@ function apply(s) {
   if (!urlTheme && s.theme && s.theme !== lastServerTheme) { lastServerTheme = s.theme; setTheme(s.theme); }
   for (const id of ["orb", "orb2"]) $(id).dataset.state = s.state;
   takeVoice(s);
+  takeSteps(s);
+  takeNight(s);
   const now = new Date();
   Object.assign(annot, { state: (LABELS[s.state] || s.state).replace(/（.*/, ""),
     date: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}（${"日月火水木金土"[now.getDay()]}）`,
@@ -1688,7 +1921,7 @@ function apply(s) {
   lastApplied = s;
   // ホームに戻ったあとは、同じ頼みの画面を出し直さない。画面が消えるか、次の頼みになったら元に戻す
   if (homeFor !== null && (!s.scene || (s.question || "") !== homeFor)) homeFor = null;
-  takeTimers(s.timers);
+  takeTimers(s.timers, s.alarm);
   const tv = !LIVE.on && timerFollow(s);  // タイマーの大きい表示（絵の場所を使う）。話しかけたり絵が出たら縮む
   const on = (!!s.scene && homeFor === null) || LIVE.on || tv;  // カメラモードの間も、プレゼンの形（円は上のバー）にする
   tvShown = tv && on;

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import re
 
+from . import alarm as alarm_mod
 from . import actions, canned, progress, cmdlog, guard, live, n8n, routine, scenes, shots, speech, stt, visuals
 from .audio import MIN_SEC, duration, save_wav
 from .brain import RESET_RE, Result, classify_reply, is_confirm
@@ -36,6 +37,10 @@ CLOSE_RE = re.compile(r"^(閉じて|画面を閉じて|画面を消して)" + _E
 # 手で操作するモード（ジェスチャー）。カメラは Mac の中だけで使い、映像は外に送らない
 GESTURE_ON_RE = re.compile(r"^(?:手で(?:操作|動かす|動かし)|ジェスチャー(?:モード)?|ハンドモード)(?:を|に)?(?:して|する|で|開始|オン|使う|使って)?(?:ください)?" + _END)
 GESTURE_OFF_RE = re.compile(r"^(?:手の操作|手で操作|ジェスチャー(?:モード)?|ハンドモード)(?:を|は)?(?:やめて|やめる|終わり|終了|オフ|止めて|切って)" + _END)
+# おやすみモード：画面を真っ暗にして、今の時刻だけを出す（2026-12-07）。
+# 「おやすみなさい」だけは聞き取りの空耳（stt.py）と同じ言葉なので、「おやすみモード」と言ったときだけ入る
+NIGHT_ON_RE = re.compile(r"^(?:レイ[、。,\s]*)?おやすみモード(?:に|を)?(?:して|する|入って|オン|開始|始めて)?(?:ください)?" + _END)
+NIGHT_OFF_RE = re.compile(r"^(?:おやすみモード(?:を|は)?(?:終わり|終了|解除|オフ|やめて|止めて|切って)|画面をつけて|画面を戻して)(?:ください)?" + _END)
 GESTURE_HELP = "手で操作できるようにしました。親指を上げるとはい、下げるといいえ、手のひらで話を止めて、左右に払うと次と前です"
 
 
@@ -240,6 +245,7 @@ class Assistant:
         self.gen += 1
         self.cut.set()
         self.speaker.stop()
+        self.stop_alarm()  # 話しかけたら、鳴っているアラームは止める（聞き取りに音が入らないように）
         self.sfx.play("listen")
         self.brain.cancel()
         self.hub.set(state="listening", text="聞いています…")
@@ -280,6 +286,41 @@ class Assistant:
                 self.announce(text, title)
             except Exception as e:  # 知らせ1件の失敗で、受け口ごと止めない
                 print(f"知らせのエラー：{e}")
+
+    # --- タイマーのアラーム（routine.py が鳴らす） ---
+    def alarm_ringing(self) -> bool:
+        al = getattr(self.routine, "alarm", None) if self.routine else None
+        return bool(al and al.active)
+
+    def stop_alarm(self) -> bool:
+        al = getattr(self.routine, "alarm", None) if self.routine else None
+        return bool(al and al.stop())
+
+    def timer_command(self, d: dict) -> dict:
+        """大きいタイマーのボタン。op：alarm（id・on で入り切り）／pause・resume（一時停止・再開）／stop（id を1つ消す）／silence（鳴っているアラームを止める）"""
+        r = self.routine
+        if r is None:
+            return {"ok": False}
+        op, tid = str(d.get("op") or ""), str(d.get("id") or "")
+        if op == "silence":
+            return {"ok": self.stop_alarm() or True}
+        if op == "alarm":
+            ok = r.rem.set_alarm(tid, bool(d.get("on")))
+        elif op == "pause":
+            ok = r.rem.pause(tid, self.actions.now())
+        elif op == "resume":
+            ok = r.rem.resume(tid, self.actions.now())
+        elif op == "stop":
+            ringing = r.alarm.ringing
+            if ringing and ringing.get("id") == tid:
+                r.alarm.stop()
+                return {"ok": True}
+            ok = r.rem.cancel_one(tid)
+        else:
+            return {"ok": False}
+        r._timer_sig = None  # 画面のタイマーを送り直す
+        r._sync_timers(self.actions.now())
+        return {"ok": ok}
 
     def announce(self, text: str, title: str = "", source: str = "n8n") -> None:
         """知らせを話す。「@画面」の行があれば画面も出す。Claude も Gemini も呼ばない
@@ -410,6 +451,16 @@ class Assistant:
             self.speaker.wait(timeout=10)  # 話し終えてから起動し直す
             self.restart()
             return "再起動します"
+        if NIGHT_ON_RE.match(question):
+            self.deck, self.pos = [], -1
+            self._local(question, "おやすみなさい")
+            self.hub.set(night=True, scene=None)
+            return "おやすみなさい"
+        if self.hub.state.get("night"):
+            # 何か話しかけたら（「おはよう」も）画面を戻す。戻すだけの言葉なら、そこで終わり
+            self.hub.set(night=False)
+            if NIGHT_OFF_RE.match(question):
+                return self._local(question, "画面を戻しました")
         if GESTURE_OFF_RE.match(question):
             return self.set_gesture(False, question=question)
         if GESTURE_ON_RE.match(question):
@@ -422,6 +473,9 @@ class Assistant:
             if phrase:
                 print(f"（聞いたことへの答えとして記録します：{phrase}）")
                 question = phrase  # 下の「決まった頼みごと」で記録する（書けなければ Claude へ）
+        if self.alarm_ringing() and alarm_mod.STOP_RE.match(question.strip()):
+            self.stop_alarm()
+            return self._local(question, "アラームを止めました")
         if not self.awaiting_confirm and self.routine and routine.QUIET_RE.match(question):
             self.routine.state.set_quiet(self.actions.now().date().isoformat(), True)
             return self._local(question, "わかりました。今日はもう、こちらからは声をかけません")
