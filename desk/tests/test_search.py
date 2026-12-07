@@ -244,6 +244,8 @@ class VerifyTest(Base):
         from ray import brain
         self.assertIn("WebFetch で開いて確かめてから答える", brain.VOICE_PROMPT)
         self.assertIn("公式のページでは確かめられませんでした", local.GEMINI_SEARCH_PROMPT)
+        # Groq などの無料枠と Gemini（検索なし）は、変わりうる事実を覚えている知識で言い切らず、検索へ回す
+        self.assertIn("覚えている知識だけで言い切らず「@検索」", local.GEMINI_PROMPT)
 
 
 class QueryTest(unittest.TestCase):
