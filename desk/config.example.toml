@@ -213,3 +213,10 @@ muse = false                 # true で「ミューズに聞いて、…」を M
 # device = "（SwitchBot の deviceId）"
 # command = "turnOn"
 # reply = "電気をつけました。"
+
+# RayChat の日記（記録タブの「日記」）。手順は README の「RayChat の日記」
+# 位置は iPhone の Overland が送る。受け口の URL は、日記のタブの「位置の記録をはじめる」に出る
+# 写真は Google の場所の写真（keys.env に export GOOGLE_MAPS_API_KEY="…"。Places API (New) だけ使える鍵にする）
+[diary]
+token = ""                   # 空なら Ray が作る（~/.ray/diary-token）
+# places = { 家 = "35.4500, 139.6300" }   # 名前をつける場所。ここは Google に送らず、Cmd にも緯度経度を書かない

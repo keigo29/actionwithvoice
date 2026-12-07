@@ -143,13 +143,51 @@ Siri と Siri アプリのように、同じ Ray を文字で使うチャット�
   - 探す：`GET /api/chats?q=言葉`（題とやり取り）
   - 覚えておく：Claude に添える決まりで、今日のデイリーと Inbox を読むこと、`Notes/Rayの覚え書き.md` を読み書きすることを伝える（Claude だけ。外の無料枠には渡さない）
   - 知らせ（`ray/push.py`）：チャットの答えができたら、Web Push で端末に知らせる。中身は端末の鍵で暗号にする（RFC 8291。付録 A の見本どおりになることをテストで確かめた）。鍵と送り先は `~/.ray/push-key.pem`・`~/.ray/push.json`（自分だけ読める）。画面を見ている端末には送らない。**`pip install cryptography` が要る**（`requirements.txt`）
-- **タブ**（`ray/views.py`）：RayChat の予定・やること・記録（お金・筋トレ）。Cmd のクローンを読むだけで、AI は呼ばない。読む前に裏で `git pull`（1分に1回まで）
+- **タブ**（`ray/views.py`）：RayChat の予定・やること・記録（日記・お金・筋トレ）。Cmd のクローンを読むだけで、AI は呼ばない。読む前に裏で `git pull`（1分に1回まで）
   - `GET /api/view/calendar?month=YYYY-MM`・`/todos`・`/money?month=`・`/workout`。書き方の見本（README・AGENTS・CLAUDE・`Design/`・`Templates/`、コードの囲みの中）は、やること・予定に出さない
   - 書くのは2つだけ：`POST /api/view/todo`（`[ ]`↔`[x]`。読んだ時から行が変わっていたら書かない）と `/api/view/todo/add`（Inbox.md の最後に足す）。書いたら Ray がそのファイルだけコミットする
 - チャットのとき（`"chat": true`）だけの振り分け（2026-12-05 決定。`Assistant.chatting`・`local.STYLE`）
   - 無料枠を段の数の上限なしで試してから Claude へ。1段の待ちは `[free] chat_timeout`（既定10秒。声は2段・4秒）
   - 話し方の決まりを `CHAT_RULES` に（長さ自由・箇条書き可・画面の指示なし）。Claude には頼みの頭に `CHAT_NOTE` を添える
   - 答える頭を選べる（`"pick"`：auto・`[free] first` の段・gemini・claude。選べるものは `GET /api/brains`）。外の頭を選んでも、持ち主のデータ・調べもの・画像・Claude との話の続きは渡さず、いつもの振り分けにして理由を `note` に残す。claude を選ぶと、ほかの段を飛ばす
+
+### RayChat の日記（記録タブ）
+
+`ray/diary.py`。1日ずつ、行った場所（写真つき）・予定・筋トレ・デイリーに書いたこと・使ったお金を、日記のように並べます。書き出しの文は AI を使わず、決まった形で書きます。
+
+```
+iPhone の Overland（裏で位置を送る）
+  → Tailscale の中の https で、Mac の Ray（POST /api/location?token=…）
+  → ~/.ray/location/YYYY-MM-DD.jsonl（位置そのもの。Mac の中だけ・自分だけが読める・30日で消す）
+  → 同じ所（80m 以内）に10分以上いた所を「行った場所」にして、Google の場所の名前をつける
+  → 終わった日の行った場所を Cmd の Data/places/YYYY-MM-DD.json に残す（Ray がコミット）
+```
+
+はじめ方（iPhone 用の Ray が Mac で動いていること。[`server/mac.md`](server/mac.md)）：
+
+1. iPhone に Overland（App Store の「Overland GPS Tracker」。無料）を入れる
+2. iPhone のホーム画面の「Ray チャット」→ 記録 → 日記 の「位置の記録をはじめる」で、アドレスを写す
+3. Overland の Settings → **Receiver Endpoint** に貼る。**Batch Size** は 200 くらいにする（Ray は1回 4MB まで受ける）
+4. **Tracking Enabled** をオン。位置の許可は「常に」。iPhone の Tailscale はつないだままにする（切れている間は Overland がためておき、つながったら送る）
+
+写真と場所の名前（Google）：
+
+1. Google Cloud でプロジェクトを作り、課金（カード）を設定して、**Places API (New)** を有効にする
+2. 鍵を作り、「API の制限」で Places API (New) だけにする
+3. Mac の `desk/keys.env` に `export GOOGLE_MAPS_API_KEY="…"` を書いて、Ray を起動し直す
+   - 使うのは、行った場所1つにつき名前を1回（Nearby Search）と、写真を見るたびに2回（場所の詳細・写真）。写真の URL は1時間だけ Ray のメモリに覚えておく
+   - Google には月ごとの無料の回数があり、ふつうの使い方なら収まる見込みです。念のため Google Cloud の「予算とアラート」で上限の知らせを設定してください
+
+気をつけること：
+
+- 家などは `config.toml` に名前をつけておくと、その場所は Google に送らず、Cmd にも緯度経度を書きません
+  ```toml
+  [diary]
+  places = { 家 = "35.4500, 139.6300", 会社 = "35.6800, 139.7600" }
+  ```
+- 写真は保存しません（Ray も RayChat も、見るたびに Google から取ってきて出すだけ）
+- Overland に書くアドレスの合言葉は、Ray が作って `~/.ray/diary-token` に置きます（`[diary] token` に書けばそれを使う）。アドレスを人に見せない
+- 鍵を入れる前に残した日は、鍵を入れたあとで日記を開くと、名前をつけ直します
 
 ## Ray から声をかける（朝・予定の前・夜）
 

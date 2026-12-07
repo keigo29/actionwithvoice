@@ -53,10 +53,14 @@ def _shift(month: str, n: int) -> str:
 
 
 class Views:
-    def __init__(self, cfg: dict, pull=actions.pull_first, save=actions.save, clock=time.monotonic):
+    def __init__(self, cfg: dict, pull=actions.pull_first, save=actions.save, clock=time.monotonic, diary=None):
         self.cfg = cfg
         self.root = Path(cfg["cmd_dir"]).expanduser()
         self.pull, self.save, self.clock = pull, save, clock
+        if diary is None:
+            from .diary import Diary
+            diary = Diary(cfg, save=save, pull=pull)
+        self.diary = diary  # 記録タブの日記（行った場所とデイリー）
         self.pulled = -1e9
         self.lock = threading.Lock()
 
@@ -70,7 +74,9 @@ class Views:
         threading.Thread(target=self.pull, args=(self.root,), daemon=True).start()
 
     def get(self, kind: str, params: dict) -> dict | None:
-        fn = {"calendar": self.calendar, "todos": self.todos, "money": self.money, "workout": self.workout}.get(kind)
+        fn = {"calendar": self.calendar, "todos": self.todos, "money": self.money, "workout": self.workout,
+              "diary": self.diary.day, "diary-photo": self.photo,
+              "diary-setup": lambda p: self.diary.setup()}.get(kind)
         if not fn:
             return None
         self.refresh()
@@ -191,6 +197,11 @@ class Views:
             s["volume"] = round(s["volume"])
             s["exercises"] = [{k: v for k, v in e.items() if k != "_w"} for e in s["exercises"].values()]
         return {**base, "sessions": recent, "menus": self.menus()}
+
+    def photo(self, params: dict) -> dict:
+        """日記の場所の写真の URL（Google のもの）。写真は保存しない"""
+        got = self.diary.places.photo(str(params.get("place") or ""), int(params.get("w") or 800) if str(params.get("w") or "").isdecimal() else 800)
+        return got or {"url": "", "by": []}
 
     def menus(self) -> list[dict]:
         p = self.root / MENU_FILE
