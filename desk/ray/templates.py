@@ -160,13 +160,14 @@ _SCHED = re.compile(r"予定|スケジュール|カレンダー")
 _EDIT = re.compile(r"追加|入れ|足し|変え|消し|削除|移し|ずらし|書い|書き|登録|キャンセル|直し|記録")
 _ASK = re.compile(r"何|ある|教え|把握|確認|空い|いつ|どう|[？?]|知りたい|見せ|読ん|入って")
 _NEXT = re.compile(r"次の|このあと|この後|これから")
+_SCHED_MAX = 60  # 予定をたずねる言葉は短い。これより長い文は相談とみなす
 _WEEK = re.compile(r"(今週|来週|再来週)(?![のは]?[月火水木金土日]曜)")
 
 
 def schedule(text: str, root: Path, now: datetime) -> Template | None:
     t = _n(text)
-    if not (_SCHED.search(t) and _ASK.search(t)) or _EDIT.search(t):
-        return None
+    if len(t) > _SCHED_MAX or not (_SCHED.search(t) and _ASK.search(t)) or _EDIT.search(t):
+        return None  # 長い相談文の「到着する予定だ」などを、予定の確認と取り違えない
     today = now.date()
     days = _dates(t, now)
     want, mode = "その日の予定を、時刻の順に答える", "day"
