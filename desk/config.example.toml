@@ -97,7 +97,7 @@ health_outside = false       # 体調の記録を無料枠に渡さない（2026
 enabled = true               # 調べものは検索 API（Tavily）で取り、Gemini 無料枠で要約する（だめなら Claude）
 api_key = ""                 # Tavily の鍵。環境変数 TAVILY_API_KEY でもよい（config.toml は Git に入らない）
 near = ""                    # 「近く」と言ったときの場所（例 "上星川駅"）。空なら [weather] place。検索の言葉として外に出る
-monthly_limit = 950          # 無料枠（月1,000クレジット）より少し手前で止める
+monthly_limit = 1400         # Tavily のプラン（月1,500クレジット）より少し手前で止める
 
 [wake]
 enabled = false
