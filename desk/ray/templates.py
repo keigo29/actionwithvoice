@@ -195,7 +195,43 @@ def schedule(text: str, root: Path, now: datetime) -> Template | None:
     return Template("schedule", "\n".join(lines), {"dates": [d.isoformat() for d in days], "mode": mode})
 
 
-RULES = (todo, record, schedule)  # 先にあるほど優先（「予定をやることに追加」は todo）
+# ---------------------------------------------------------------- 4. 単発のリマインダー
+
+def remind(text: str, root: Path, now: datetime) -> Template | None:
+    from . import reminders  # 遅れて読む（循環を避ける）
+    got = reminders.parse(text, now)
+    if not got:
+        return None
+    when, what = got
+    prompt = "\n".join([HEADER, "作業：リマインダー（Ray が自分で覚えて、時刻に知らせる。Cmd のファイルは変えない）",
+                        f"いつ：{_day(when.date())} {when.hour}:{when.minute:02d}", f"内容：{what}",
+                        "終わったら、いつ・何を知らせるかを短く言い返す。"])
+    return Template("remind", prompt, {"at": when.isoformat(), "what": what})
+
+
+def timer(text: str, root: Path, now: datetime) -> Template | None:
+    from . import reminders
+    got = reminders.parse_timer(text)
+    if not got:
+        return None
+    what = {"set": f"{reminders.say_dur(got.get('seconds', 0))}のタイマーを始める", "cancel": "タイマーを止める", "ask": "タイマーの残りを答える"}[got["op"]]
+    prompt = "\n".join([HEADER, f"作業：{what}（Ray が自分で動かす。Cmd のファイルは変えない）", "終わったら、短く言い返す。"])
+    return Template("timer", prompt, got)
+
+
+_SHOT = re.compile(r"(?:画面|スクリーン)(?:を|の)?[、\s]*(?:撮|とっ|キャプチャ|スクショ)|キャプチャ|スクショ|スクリーンショット")
+_SHOT_NO = re.compile(r"ウェブ|サイト|ページ|URL|このチャット|チャットの画面|どうやって|方法|できる|できない")  # 方法をたずねる・ほかのものの写真は、ここでは撮らない
+
+
+def screenshot(text: str, root: Path, now: datetime) -> Template | None:
+    t = _n(text)
+    if len(t) > 40 or not _SHOT.search(t) or _SHOT_NO.search(t):
+        return None
+    prompt = "\n".join([HEADER, "作業：Mac の画面の写真を撮って、チャットに画像で出す（Ray が自分でする。Cmd のファイルは変えない）", "終わったら、撮ったことを短く伝える。"])
+    return Template("screenshot", prompt, {})
+
+
+RULES = (todo, record, timer, screenshot, remind, schedule)  # 先にあるほど優先（「予定をやることに追加」は todo）
 
 
 def match(text: str, cmd_dir: str | Path, now: datetime | None = None) -> Template | None:

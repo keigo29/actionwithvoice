@@ -139,6 +139,12 @@ class RuleTest(unittest.TestCase):
         self.assertTrue(local.needs_deep_search("ジムが使えるスパ施設を関東で見つけて"))
         self.assertEqual(local.health_kinds("最近の体重と筋トレどう？"), ["body", "workout"])
         self.assertEqual(local.health_kinds("フランスの首都は？"), [])
+        # 一般的なフォームの質問は、記録が要らないので体調の話にしない（Groq などが答える）
+        self.assertEqual(local.health_kinds("ルーマニアンデッドリフトが背中に効く"), [])
+        self.assertEqual(local.health_kinds("スクワットの正しいフォームは？"), [])
+        # 持ち主の記録が要る話は、これまでどおり
+        self.assertEqual(local.health_kinds("最近のスクワットの重さは？"), ["workout"])
+        self.assertEqual(local.health_kinds("筋トレのメニューを教えて"), ["workout"])
 
 
 class WeatherFirstTest(unittest.TestCase):

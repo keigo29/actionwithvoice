@@ -653,7 +653,24 @@ def needs_deep_search(text: str) -> bool:
     return bool(DEEP_SEARCH_RE.search(text))
 
 
+# 筋トレの一般的なフォームの質問（持ち主の記録が要らない）：無料枠（Groq など）に任せてよい（2026-12-06 決定）
+# 「記録・重さ・最近・メニュー」など持ち主のデータを匂わせる言葉が1つでもあれば、これまでどおり体調の話として扱う
+EXERCISE_FORM_RE = re.compile(
+    r"(?=.*(?:スクワット|デッド|ベンチ|カーフ|レイズ|ローイング|ランジ|懸垂|腕立て|腹筋|筋トレ|フォーム))"
+    r".*(?:効[くいか]|フォーム|やり方|正しい|コツ|鍛え|痛|間違|なぜ|なんで|どこに)"
+)
+PERSONAL_RE = re.compile(
+    r"私|わたし|自分の|俺|僕|記録|推移|最近|今日|昨日|先週|今週|前回|メニュー|計画|目標|何回|何キロ|重さ|伸び|体重|気分|体調|習慣|減量"
+)
+
+
+def is_exercise_form_question(text: str) -> bool:
+    return bool(EXERCISE_FORM_RE.search(text)) and not PERSONAL_RE.search(text)
+
+
 def health_kinds(text: str) -> list[str]:
+    if is_exercise_form_question(text):
+        return []
     return [k for k, r in HEALTH_RES.items() if r.search(text)]
 
 
@@ -1366,25 +1383,8 @@ class HybridBrain:
         # 添付画像は、画像を読める Claude に回す
         reply = not confirmed and (bool(past) or text.startswith("添付画像") or continues_claude(self.history, text)
                                    or is_followup(self.history, text, "claude"))
+        reply = reply or (not confirmed and bool(CLAUDE_CUE_RE.search(text)))  # 「Claudeに接続して」：Claude へ
         reply = reply or (pick == "claude" and not confirmed)  # チャットで Claude を選んだ：ほかの段を飛ばして Claude へ
-        # コードの話（と、Codex の問いかけへの返事）は、Claude より先に Codex へ。だめなら下で Claude
-        if self.use_codex and not confirmed and not reply and (
-                is_code(text) or continues_claude(self.history, text, by="codex")):
-            res = self._ask_codex(text, on_text, outside_ok, why="code")
-            if res:
-                return res
-            if self.cut.is_set():
-                return Result(answer="", session_id=self.conv, is_error=True, by="codex")
-        # Cmd の Codex の問いかけへの返事（「はい」「それで」）は、続きとして Codex（Cmd）へ
-        if (self._codex_cmd_ready() and not confirmed and not reply
-                and (continues_claude(self.history, text, by="codex_cmd") or is_followup(self.history, text, "codex_cmd"))):
-            tried_cmd = True
-            res = self._ask_codex(text, on_text, everything, why="continue", where="cmd")
-            if res:
-                return res
-            if self.cut.is_set():
-                return Result(answer="", session_id=self.conv, is_error=True, by="codex")
-            reply = True  # 続きの話なので、軽い質問の段には回さず Claude へ
         # 収支の報告：Ray が数えて、画面4枚を自分で組む（外へは出さない。話はコードで作るのでトークンも使わない）
         if not confirmed and not reply and MONEY_REPORT_RE.search(text) and not EDIT_RE.search(text):
             try:
@@ -1406,6 +1406,24 @@ class HybridBrain:
                 self.unseen.append((text, answer))
                 return Result(answer="\n".join(raw), session_id=self.conv, by="codex_cmd",
                               usage={"why": "money_report", "where": "ray"})
+        # コードの話（と、Codex の問いかけへの返事）は、Claude より先に Codex へ。だめなら下で Claude
+        if self.use_codex and not confirmed and not reply and (
+                is_code(text) or continues_claude(self.history, text, by="codex")):
+            res = self._ask_codex(text, on_text, outside_ok, why="code")
+            if res:
+                return res
+            if self.cut.is_set():
+                return Result(answer="", session_id=self.conv, is_error=True, by="codex")
+        # Cmd の Codex の問いかけへの返事（「はい」「それで」）は、続きとして Codex（Cmd）へ
+        if (self._codex_cmd_ready() and not confirmed and not reply
+                and (continues_claude(self.history, text, by="codex_cmd") or is_followup(self.history, text, "codex_cmd"))):
+            tried_cmd = True
+            res = self._ask_codex(text, on_text, everything, why="continue", where="cmd")
+            if res:
+                return res
+            if self.cut.is_set():
+                return Result(answer="", session_id=self.conv, is_error=True, by="codex")
+            reply = True  # 続きの話なので、軽い質問の段には回さず Claude へ
         reply = reply or (not confirmed and bool(CLAUDE_CUE_RE.search(text)))  # 「Claudeに接続して」：Claude へ
         if reply:
             pass  # Claude との話の続き（問いかけへの返事）：下で Claude へ
@@ -1496,6 +1514,8 @@ class HybridBrain:
                 files = read_refs(Path(self.cfg["cmd_dir"]).expanduser(),
                                   ref_paths(tidy(text), self.cfg["cmd_dir"], self.rewriter.now()))
                 files.update(gathered(self.cfg, text))
+                if any("数えた家計" in k for k in files):
+                    files.pop("Data/kakei.json", None)  # 先頭しか読めない生のデータより、数えた結果を渡す
             res = self._ask_codex(text, on_text, everything, why="cmd", where="cmd", data=data, files=files)
             if res:
                 return res
@@ -1514,8 +1534,6 @@ class HybridBrain:
             lines = "\n".join(f"持ち主：{q}\nレイ：{a}" for q, a in self.unseen)
             prompt = f"（ここまでのやり取り）\n{lines}\n（今の質問）\n{text}"
         # Claude の起動には数秒かかるので、先にひとこと言って待たせる
-                if any("数えた家計" in k for k in files):
-                    files.pop("Data/kakei.json", None)  # 先頭しか読めない生のデータより、数えた結果を渡す
         if not self.cut.is_set():
             on_text(CONNECTING)
         # Claude 行きと決まったあと：長い発話・長い履歴なら、ローカルで短い依頼に変換する（失敗したら原文のまま）
@@ -1686,6 +1704,9 @@ class HybridBrain:
             print("Codex が上限を返しました（しばらく Codex は起こさず、Claude に回します）")
         if res.is_error or not res.answer:
             return None
+        if res.answer.replace(" ", "").replace("　", "").lstrip().startswith((HANDOFF, HANDOFF.replace("@", "＠"))):
+            print("（Codex が「@クロード」と返しました。Claude に回します）")
+            return None  # 回す合図は答えではない：読み上げずに Claude へ（2026-12-07）
         if "書き換えが必要な頼みでした" in res.answer:
             return None  # 中身のない返事：次の担当（Claude）へ
         self.codex_limited_at = None
@@ -1704,9 +1725,6 @@ class HybridBrain:
         self.local.cancel()
         self.gemini.cancel()
         self.free.cancel()
-        if res.answer.replace(" ", "").replace("　", "").lstrip().startswith((HANDOFF, HANDOFF.replace("@", "＠"))):
-            print("（Codex が「@クロード」と返しました。Claude に回します）")
-            return None  # 回す合図は答えではない：読み上げずに Claude へ（2026-12-07）
         self.aider.cancel()
         self.rewriter.cancel()
         self.search.cancel()

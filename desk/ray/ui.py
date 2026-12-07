@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
 
-from . import shots
+from . import outbox, shots
 
 PAGE = Path(__file__).resolve().parent / "ui" / "index.html"
 # チャットの Ray（RayChat リポジトリ。同じ頭・同じ会話を、文字で使う画面）は、[ui] chat_dir のクローンから出す
@@ -196,6 +196,17 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
 
         def _authed(self) -> bool:
             return not remote or hmac.compare_digest(cookies(self.headers).get(COOKIE, ""), want)
+
+        def _image_ok(self) -> bool:
+            """画像の読み込みを許すか。<img> は X-Ray などのヘッダーを付けられないので、ログイン（クッキー）と
+            「同じ送信元から」だけで決める（別のサイトのページから埋め込まれる読み込みは断る）"""
+            if not self._authed():
+                self.send_error(401)
+                return False
+            if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+                self.send_error(403)
+                return False
+            return True
 
         def _html(self, code: int, body: bytes, extra: dict | None = None) -> None:
             self.send_response(code)
@@ -461,6 +472,18 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 path.write_bytes(raw)
                 self._json(202, {"ok": True, "path": str(path)})
                 return
+            if path.startswith("/api/image/"):
+                name = path.rsplit("/", 1)[-1]
+                if not re.fullmatch(r"[a-f0-9]{32}\.\.(?:png|jpg|webp)", name):
+                    self.send_error(404)
+                    return
+                f = IMAGE_DIR / name.replace("..", ".")
+                if not f.is_file():
+                    self.send_error(404)
+                    return
+                kind = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}[f.suffix]
+                self._file(kind, f.read_bytes(), 3600)
+                return
             try:
                 d = json.loads(body.decode("utf-8"))
                 text = str(d.get("text") or "").strip()
@@ -520,6 +543,31 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
 
         def do_GET(self):
             path = self.path.split("?", 1)[0]
+            if path.startswith("/api/image/") and (remote or local):
+                if not self._image_ok():
+                    return
+                match = re.fullmatch(r"([a-f0-9]{32})\.(png|jpg|webp)", path.rsplit("/", 1)[-1])
+                if not match:
+                    self.send_error(404)
+                    return
+                f = IMAGE_DIR / f"{match.group(1)}.{match.group(2)}"
+                if not f.is_file():
+                    self.send_error(404)
+                    return
+                kind = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}[match.group(2)]
+                self._file(kind, f.read_bytes(), 3600)
+                return
+            if path.startswith("/api/out/") and (remote or local) and not notify_only:  # Ray から送る画像（画面の写真など）
+                if not self._image_ok():
+                    return
+                name = path.rsplit("/", 1)[-1]
+                m = outbox.NAME_RE.fullmatch(name)
+                f = outbox.OUT_DIR / name
+                if not m or not f.is_file():
+                    self.send_error(404)
+                    return
+                self._file(outbox.TYPES[m.group(1)], f.read_bytes(), 3600)
+                return
             if notify_only:  # 画面には会話の中身が出るので、外からは見せない
                 self.send_error(404)
             elif remote and path in APP_FILES:

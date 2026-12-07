@@ -11,7 +11,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
+import fcntl
 import datetime as dt
 import json
 import math
@@ -41,6 +43,10 @@ PLACES_DIR = "Data/places"
 PLACE_ID_RE = re.compile(r"[A-Za-z0-9_-]{10,300}")
 EXCLUDE_TYPES = ["atm", "bus_stop", "parking", "electric_vehicle_charging_station"]
 API = "https://places.googleapis.com/v1"
+# Google の無料の回数（2026-12 調べ：SKU ごとに毎月 Pro 5,000・Enterprise 1,000 回）より少し手前で、その月は止める。
+# 場所の名前（Nearby Search Pro）・写真の場所（Place Details）・写真（Place Details Photos：Enterprise）
+FREE_LIMITS = {"nearby": 4500, "details": 4500, "photo": 900}
+USAGE_FILE = "places-usage.json"  # ~/.ray の中。机の Ray とサーバーの Ray で一緒に数える
 
 
 def meters(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -121,12 +127,20 @@ def _https(method: str, url: str, headers: dict, body: dict | None = None, timeo
         return 0, {}
 
 
+USAGE_LOCK = threading.Lock()
+USAGE_NAME = {"nearby": "場所の名前", "details": "写真の場所", "photo": "写真"}
+
+
 class Places:
     """Google の場所（Places API (New)）。鍵は Mac の中だけで使い、画面には写真の URL だけを渡す"""
 
-    def __init__(self, key: str = "", http=_https, clock=time.time):
+    def __init__(self, key: str = "", http=_https, clock=time.time, usage: str | Path | None = None,
+                 limits: dict | None = None):
         self.key = key
         self.http, self.clock = http, clock
+        self.usage = Path(usage).expanduser() if usage else None
+        self.limits = {**FREE_LIMITS, **{k: int(v) for k, v in (limits or {}).items() if k in FREE_LIMITS}}
+        self.warned: set[str] = set()
         self.photos: dict[str, tuple[float, dict]] = {}
         self.near: list[tuple[float, float, dict | None]] = []  # 今日の分の名前（メモリの中だけ）
 
@@ -134,12 +148,64 @@ class Places:
     def ready(self) -> bool:
         return bool(self.key)
 
+    def _month(self) -> str:
+        return dt.datetime.fromtimestamp(self.clock(), JST).strftime("%Y-%m")
+
+    def used(self) -> dict:
+        """今月 Google に頼んだ回数（月が変わったら 0 から）"""
+        try:
+            d = json.loads(self.usage.read_text()) if self.usage and self.usage.exists() else {}
+        except (OSError, ValueError):
+            d = {}
+        return {k: int(v) for k, v in (d.get("counts") or {}).items()} if d.get("month") == self._month() else {}
+
+    @contextlib.contextmanager
+    def _file_lock(self):
+        """机の Ray とサーバーの Ray が同時に数えても、数がずれないように"""
+        if not self.usage:
+            yield
+            return
+        try:
+            self.usage.parent.mkdir(parents=True, exist_ok=True)
+            f = open(self.usage.with_suffix(".lock"), "a")
+        except OSError:
+            yield
+            return
+        with f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+
+    def _spend(self, kind: str) -> bool:
+        """無料の回数の内なら1回数えて True。超えそうならその月は頼まない（お金がかからないように）"""
+        with USAGE_LOCK, self._file_lock():
+            counts = self.used()
+            if counts.get(kind, 0) >= self.limits[kind]:
+                if kind not in self.warned:
+                    self.warned.add(kind)
+                    print(f"日記：Google の{USAGE_NAME[kind]}は、今月の無料の回数の目安（{self.limits[kind]}回）に達したので、来月まで使いません")
+                return False
+            counts[kind] = counts.get(kind, 0) + 1
+            if self.usage:
+                try:
+                    self.usage.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = self.usage.with_suffix(".tmp")
+                    tmp.write_text(json.dumps({"month": self._month(), "counts": counts}))
+                    tmp.replace(self.usage)
+                except OSError:
+                    pass
+            return True
+
     def nearby(self, lat: float, lng: float) -> dict | None:
         if not self.key:
             return None
         for la, lo, got in self.near:
             if meters((la, lo), (lat, lng)) <= 40:
                 return got
+        if not self._spend("nearby"):
+            return None
         code, d = self.http("POST", f"{API}/places:searchNearby", {
             "X-Goog-Api-Key": self.key,
             "X-Goog-FieldMask": "places.id,places.displayName,places.shortFormattedAddress,places.primaryTypeDisplayName,places.googleMapsUri",
@@ -166,10 +232,12 @@ class Places:
         hit = self.photos.get(place_id)
         if hit and self.clock() - hit[0] < PHOTO_SEC:
             return hit[1]
+        if self.used().get("photo", 0) >= self.limits["photo"] or not self._spend("details"):
+            return None  # 写真の回数が尽きたら、写真の場所も調べない
         code, d = self.http("GET", f"{API}/places/{place_id}", {"X-Goog-Api-Key": self.key, "X-Goog-FieldMask": "photos"})
         ph = (d.get("photos") or [None])[0] if code == 200 else None
         got = None
-        if ph and str(ph.get("name", "")).startswith(f"places/{place_id}/photos/"):
+        if ph and str(ph.get("name", "")).startswith(f"places/{place_id}/photos/") and self._spend("photo"):
             q = urllib.parse.urlencode({"maxWidthPx": max(200, min(int(width), 1600)), "skipHttpRedirect": "true"})
             code, m = self.http("GET", f"{API}/{ph['name']}/media?{q}", {"X-Goog-Api-Key": self.key})
             uri = str(m.get("photoUri") or "") if code == 200 else ""
@@ -189,7 +257,8 @@ class Diary:
         d = cfg.get("diary") or {}
         self.dir = Path(folder).expanduser()
         self.raw = self.dir / "location"
-        self.places = places or Places(os.environ.get("GOOGLE_MAPS_API_KEY", "") or str(d.get("google_key") or ""))
+        self.places = places or Places(os.environ.get("GOOGLE_MAPS_API_KEY", "") or str(d.get("google_key") or ""),
+                                       usage=Path(folder).expanduser() / USAGE_FILE, limits=d.get("google_limits"))
         self.named = self._named(d.get("places") or {})
         self.save = save or actions.save
         self.pull = pull or actions.pull_first

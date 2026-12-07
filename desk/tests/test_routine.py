@@ -24,7 +24,8 @@ class Base(unittest.TestCase):
         self.daily.write_text("## 予定\n- 10:00 会議\n- 19:00 飲み会\n## メモ\n", encoding="utf-8")
         self.c = cfg(cmd_dir=str(self.root))
         self.c["actions"] = {"enabled": True, "push": False}
-        self.t = [dt.datetime(2026, 11, 27, 7, 0, tzinfo=JST)]
+        self.c["reminders"] = {"path": str(self.root / "reminders.json")}  # 本物の ~/.ray は使わない
+        self.t =[dt.datetime(2026, 11, 27, 7, 0, tzinfo=JST)]
         self.idle = [10.0]
         self.clock = [0.0]
         self.s = FakeSpeaker()
@@ -119,6 +120,135 @@ class RemindTest(Base):
         self.assertIsNone(self.r.tick())
         self.a.busy.clear()
         self.assertEqual(self.r.tick(), "remind")
+
+    def test_pushes_to_phone_even_when_away(self):
+        class P:
+            ready = True
+            def __init__(self): self.sent = []
+            def notify(self, title, body, url="/chat", tag=""):
+                self.sent.append(body)
+                return 1
+        self.a.push = P()
+        self.at(9, 52)
+        self.idle[0] = 999                         # 机にいない：声は出さず、通知だけ届く
+        n = len(self.s.said)
+        self.assertEqual(self.r.tick(), "remind-push")
+        self.assertEqual(self.a.push.sent, ["あと8分で、10時から、会議です。"])
+        self.assertEqual(len(self.s.said), n)
+        self.idle[0] = 1
+        self.assertIsNone(self.r.tick())           # 同じ予定は1回だけ
+
+    def test_away_without_push_keeps_waiting(self):
+        self.at(9, 52)
+        self.idle[0] = 999
+        self.assertIsNone(self.r.tick())
+        self.idle[0] = 1
+        self.assertEqual(self.r.tick(), "remind")  # 通知が無ければ、戻ってきたとき声で知らせる
+
+
+class OneShotReminderTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.r.state.mark("2026-11-27", "morning")
+
+    def test_parse_phrases(self):
+        from ray import reminders
+        now = dt.datetime(2026, 11, 27, 7, 0, tzinfo=JST)
+        self.assertEqual(reminders.parse("15時にゴミを出すって知らせて", now), (now.replace(hour=15, minute=0), "ゴミを出す"))
+        self.assertEqual(reminders.parse("30分後に洗濯物を取り込むってリマインドして", now), (now.replace(minute=30), "洗濯物を取り込む"))
+        self.assertEqual(reminders.parse("明日の午後3時半に歯医者って教えて", now), (now.replace(day=28, hour=15, minute=30), "歯医者"))
+        self.assertEqual(reminders.parse("6時に起きるって知らせて", now)[0], now.replace(day=28, hour=6, minute=0))  # 過ぎた時刻は明日
+        self.assertIsNone(reminders.parse("今日の予定を教えて", now))
+        self.assertIsNone(reminders.parse("15時にゴミを出す", now))
+
+    def test_ask_stores_then_notifies_at_time_even_when_away(self):
+        done = self.a.actions.run("15時にゴミを出すって知らせて")
+        self.assertIn("15時に、「ゴミを出す」を知らせます。", done.text)
+
+        class P:
+            ready = True
+            def __init__(self): self.sent = []
+            def notify(self, title, body, url="/chat", tag=""):
+                self.sent.append((title, body))
+                return 1
+        self.a.push = P()
+        self.at(14, 59)
+        self.assertIsNone(self.r.tick())
+        self.at(15, 0)
+        self.idle[0] = 999                         # 机にいない：通知だけ
+        self.assertEqual(self.r.tick(), "reminder-push")
+        self.assertEqual(self.a.push.sent, [("リマインダー", "リマインダーです。ゴミを出す")])
+        self.idle[0] = 1
+        self.assertIsNone(self.r.tick())           # 1回だけ
+
+    def test_speaks_when_present_and_drops_very_old(self):
+        self.a.actions.run("15時にゴミを出すって知らせて")
+        self.at(15, 1)
+        self.assertEqual(self.r.tick(), "reminder")
+        self.assertEqual(self.s.said[-1], "リマインダーです。ゴミを出す")
+        self.a.actions.run("16時に電話って知らせて")
+        self.at(20, 0)                             # Mac が止まっていて、3時間以上過ぎた
+        self.assertNotEqual(self.r.tick(), "reminder")
+
+
+class TimerTest(Base):
+    def test_parse_timer(self):
+        from ray import reminders
+        p = reminders.parse_timer
+        self.assertEqual(p("3分タイマー"), {"op": "set", "seconds": 180, "label": ""})
+        self.assertEqual(p("ラーメンのタイマー3分"), {"op": "set", "seconds": 180, "label": "ラーメン"})
+        self.assertEqual(p("1時間30分のタイマーをセットして")["seconds"], 5400)
+        self.assertEqual(p("30秒タイマーかけて")["seconds"], 30)
+        self.assertEqual(p("5分測って")["seconds"], 300)
+        self.assertEqual(p("タイマー止めて"), {"op": "cancel"})
+        self.assertEqual(p("タイマーあと何分？"), {"op": "ask"})
+        self.assertIsNone(p("今日の予定を教えて"))
+        self.assertEqual(reminders.say_dur(90), "1分30秒")
+
+    def test_set_ask_cancel_and_ring_to_the_second(self):
+        done = self.a.actions.run("3分タイマー")
+        self.assertEqual(done.text, "3分のタイマーを始めました。")
+        self.t[0] = self.t[0] + dt.timedelta(seconds=30)
+        self.assertEqual(self.a.actions.run("タイマーあと何分？").text, "あと2分30秒です。")
+        self.assertEqual(self.a.actions.run("タイマー止めて").text, "タイマーを止めました。")
+        self.assertEqual(self.a.actions.run("タイマー止めて").text, "動いているタイマーはありません。")
+
+        self.a.actions.run("1分タイマー")
+        t0 = self.t[0]
+        self.t[0] = t0 + dt.timedelta(seconds=59)
+        self.assertIsNone(self.r.timer_tick(self.t[0]))
+        self.idle[0] = 999                          # 机にいなくても鳴る
+        self.t[0] = t0 + dt.timedelta(seconds=60)
+        self.assertEqual(self.r.timer_tick(self.t[0]), "timer")
+        self.assertEqual(self.s.said[-1], "タイマーです。時間になりました。")
+        self.assertIsNone(self.r.timer_tick(self.t[0]))   # 1回だけ
+
+    def test_screen_gets_running_timers_only_on_change(self):
+        sets = []
+        orig = self.a.hub.set
+        self.a.hub.set = lambda **kw: (sets.append(kw), orig(**kw))[1]
+        self.assertIsNone(self.r.timer_tick(self.t[0]))
+        self.assertEqual([k for k in sets if "timers" in k], [])        # 何も無ければ送らない（起動直後に空を送り続けない）
+        self.a.actions.run("ラーメンのタイマー3分")
+        self.r.timer_tick(self.t[0])
+        view = [k["timers"] for k in sets if "timers" in k][-1]
+        self.assertEqual([(t["label"], t["total"]) for t in view], [("ラーメン", 180)])
+        self.assertEqual(view[0]["at"], int((self.t[0] + dt.timedelta(seconds=180)).timestamp() * 1000))
+        n = len([k for k in sets if "timers" in k])
+        self.r.timer_tick(self.t[0] + dt.timedelta(seconds=1))
+        self.assertEqual(len([k for k in sets if "timers" in k]), n)    # 変わらなければ、もう送らない
+        self.r.timer_tick(self.t[0] + dt.timedelta(seconds=180))        # 鳴ったら、一覧から消える
+        self.assertEqual([k["timers"] for k in sets if "timers" in k][-1], [])
+        self.a.actions.run("タイマー止めて")
+
+    def test_ring_when_quiet_and_does_not_fire_reminders_early(self):
+        self.r.state.set_quiet("2026-11-27", True)
+        self.a.actions.run("ラーメンのタイマー1分")
+        self.a.actions.run("15時にゴミを出すって知らせて")
+        self.t[0] = self.t[0] + dt.timedelta(minutes=1)
+        self.assertEqual(self.r.timer_tick(self.t[0]), "timer")
+        self.assertEqual(self.s.said[-1], "タイマーです。ラーメンの時間です。")
+        self.assertIsNone(self.r.tick())            # リマインダーはまだ（タイマーとは別に数える）
 
 
 class EveningTest(Base):

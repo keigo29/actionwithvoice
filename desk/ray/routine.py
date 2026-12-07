@@ -187,16 +187,57 @@ class Routine:
         self.clock = clock
         self.events: tuple[float, list[dict]] = (-1e9, [])
         self.stop_flag = threading.Event()
+        from . import reminders
+        self.rem = reminders.Reminders(reminders.default_path(cfg))  # 単発のリマインダー
 
     def start(self) -> None:
         threading.Thread(target=self._loop, daemon=True).start()
 
     def _loop(self) -> None:
-        while not self.stop_flag.wait(TICK_SEC):
+        n = 0
+        while not self.stop_flag.wait(1):  # タイマーは秒まで合わせたいので、1秒ごとに見る
+            try:
+                self.timer_tick(self.now())
+            except Exception as e:  # noqa: BLE001
+                print(f"タイマーのエラー：{e}")
+            n += 1
+            if n < TICK_SEC:
+                continue
+            n = 0
             try:
                 self.tick()
             except Exception as e:  # noqa: BLE001 声かけの失敗で、Ray は止めない
                 print(f"声かけのエラー：{e}")
+
+    def timer_tick(self, now: dt.datetime) -> str | None:
+        """鳴る時刻が来たタイマーを知らせる（「静かに」の日も、机にいないときも鳴らす。通知も送る）"""
+        self._sync_timers(now)  # 画面のタイマーを、変わったときだけ更新する
+        for it in self.rem.due(now, "timer"):
+            what = it.get("what") or ""
+            line = f"タイマーです。{what + 'の時間です。' if what else '時間になりました。'}"
+            sent = self._push(line, title="タイマー", tag="timer-" + it["id"])
+            if self.a.idle():
+                self.rem.mark(it["id"])
+                self._sync_timers(now)
+                self.a.announce(line, title="タイマー", source="ray")
+                return "timer"
+            if sent:
+                self.rem.mark(it["id"])
+                self._sync_timers(now)
+                return "timer-push"
+        return None
+
+    def _sync_timers(self, now: dt.datetime) -> None:
+        """動いているタイマーの一覧を、画面の状態（hub）に入れる。画面は残り時間を自分で数える"""
+        hub = getattr(self.a, "hub", None)
+        if hub is None:
+            return
+        view = self.rem.timers_view(now)
+        sig = [(t["id"], t["at"]) for t in view]
+        if sig == getattr(self, "_timer_sig", []):
+            return
+        self._timer_sig = sig
+        hub.set(timers=view)
 
     def present(self) -> bool:
         sec = self.idle()
@@ -208,11 +249,16 @@ class Routine:
             return None
         now = self.now()
         day = now.date().isoformat()
-        if self.state.quiet(day) or not self.a.idle() or not self.present():
+        quiet = self.state.quiet(day)
+        here = self.a.idle() and self.present() and not quiet  # 声を出してよいか。通知は、机にいなくても送る
+        got = self._remind_due(now, here)  # 頼まれたリマインダーは、「静かに」の日でも通知は送る
+        if got:
+            return got
+        if quiet:
             return None
         t = now.time()
         m = self.c.get("morning", {})
-        if m.get("enabled", True) and not self.state.done(day, "morning") and hm(m.get("from", "05:00")) <= t < hm(m.get("until", "11:00")):
+        if here and m.get("enabled", True) and not self.state.done(day, "morning") and hm(m.get("from", "05:00")) <= t < hm(m.get("until", "11:00")):
             self.state.mark(day, "morning")
             self.a.morning_brief(now)
             return "morning"
@@ -222,11 +268,19 @@ class Routine:
             if e:
                 key = f"remind {e['date']} {e['start']} {e['title']}"
                 if not self.state.done(day, key):
-                    self.state.mark(day, key)
                     mins = max(1, round((self._at(e) - now).total_seconds() / 60))
-                    screen = "@画面 calendar " + json.dumps({"range": "day", "date": e["date"], "highlight": [f"{e['date']} {e['start']}"]}, ensure_ascii=False)
-                    self.a.announce(f"{screen}\nあと{mins}分で、{say_event(e)}です。", title="予定の知らせ", source="ray")
-                    return "remind"
+                    line = f"あと{mins}分で、{say_event(e)}です。"
+                    sent = self._push(line)
+                    if here:
+                        self.state.mark(day, key)
+                        screen = "@画面 calendar " + json.dumps({"range": "day", "date": e["date"], "highlight": [f"{e['date']} {e['start']}"]}, ensure_ascii=False)
+                        self.a.announce(f"{screen}\n{line}", title="予定の知らせ", source="ray")
+                        return "remind"
+                    if sent:  # 机にいないが、iPhone の通知は届いた
+                        self.state.mark(day, key)
+                        return "remind-push"
+        if not here:
+            return None
         ev = self.c.get("evening", {})
         if ev.get("enabled", True) and not self.state.done(day, "evening") and hm(ev.get("at", "22:00")) <= t < hm(ev.get("until", "23:59")):
             self.state.mark(day, "evening")
@@ -236,6 +290,31 @@ class Routine:
             self.a.ask_back(MOOD_Q, "mood", title="夜のふりかえり")
             return "evening"
         return None
+
+    def _remind_due(self, now: dt.datetime, here: bool) -> str | None:
+        """時刻が来たリマインダーを1つ知らせる。知らせたら "reminder"（通知だけなら "reminder-push"）"""
+        for it in self.rem.due(now):
+            line = f"リマインダーです。{it['what']}"
+            sent = self._push(line, title="リマインダー", tag="reminder-" + it["id"])
+            if here:
+                self.rem.mark(it["id"])
+                self.a.announce(line, title="リマインダー", source="ray")
+                return "reminder"
+            if sent:
+                self.rem.mark(it["id"])
+                return "reminder-push"
+        return None
+
+    def _push(self, line: str, title: str = "予定の知らせ", tag: str = "remind") -> bool:
+        """RayChat の通知（iPhone など）で知らせる。1台でも届けば True"""
+        p = getattr(self.a, "push", None)
+        if p is None or not getattr(p, "ready", False):
+            return False
+        try:
+            return p.notify(title, line, "/chat", tag=tag) > 0
+        except Exception as e:  # noqa: BLE001 通知の失敗で、声かけは止めない
+            print(f"予定の通知のエラー：{e}")
+            return False
 
     @staticmethod
     def _at(e: dict) -> dt.datetime:

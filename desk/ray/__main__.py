@@ -370,8 +370,9 @@ def run(cfg: dict, use_ui: bool) -> None:
             from .push import Push
             from .views import Views
             typed.push = Push(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent)  # RayChat の知らせ
+            assistant.push = typed.push  # 予定の知らせも、同じ通知で送る（画面を見ている端末は、重ねて鳴らさない）
             from .tasks import Tasks
-            typed.tasks = Tasks(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent / "tasks")  # 頼みごとの記録
+            typed.tasks =Tasks(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent / "tasks")  # 頼みごとの記録
             local = {"ask": typed.ask, "stop": typed.stop, "log": talk.since, "brains": getattr(brain, "choices", None), "chats": typed.chats,
                      "tasks": typed.tasks, "views": Views(cfg), "push": typed.push,
                      **screen_controls(speaker, brain)}
@@ -415,6 +416,12 @@ def run(cfg: dict, use_ui: bool) -> None:
 
     if cfg["routine"]["enabled"]:
         from .routine import Routine
+        if getattr(assistant, "push", None) is None:  # 予定の知らせを、iPhone の通知にも出す
+            try:
+                from .push import Push
+                assistant.push = Push(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent)
+            except Exception as e:  # noqa: BLE001
+                print(f"通知の準備ができませんでした：{e}")
         assistant.routine = Routine(cfg, assistant)
         assistant.routine.start()
         print("朝のまとめ・予定の前の知らせ・夜のふりかえりで、Ray から声をかけます（「今日は静かに」で止まる）")

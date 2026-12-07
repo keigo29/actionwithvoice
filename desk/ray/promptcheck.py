@@ -138,7 +138,7 @@ def report(a: dict, days: int) -> str:
     lines = [f"■ プロンプトの効率（直近{days}日・{a['records']}件）",
              "答えた頭脳：" + "、".join(f"{k} {v}" for k, v in a["brains"].most_common()), ""]
     if a.get("actions"):
-        names = {"todo": "やることの追加", "record": "体の記録", "schedule": "予定の確認", "undo": "取り消し"}
+        names = {"todo": "やることの追加", "record": "体の記録", "schedule": "予定の確認", "remind": "リマインダー", "timer": "タイマー", "screenshot": "画面の写真","undo": "取り消し"}
         lines += [f"■ Ray が自分で片づけた（Claude を呼ばなかった）{sum(a['actions'].values())}件",
                   "  " + "、".join(f"{names.get(k, k)} {v}" for k, v in a["actions"].most_common()), ""]
     if c["n"]:

@@ -142,6 +142,7 @@ class Actions:
         self.now = now or (lambda: dt.datetime.now(templates.JST))
         self.clock = clock
         self.pull, self.push = pull, push
+        self.capture = None  # 画面を撮る関数（テストで差し替える。None なら outbox.capture_screen）
         self.last: tuple[Path, str, float] | None = None  # 直前に足した行（取り消し用）
 
     @property
@@ -189,6 +190,43 @@ class Actions:
         due = dt.date.fromisoformat(s["due"]) if s.get("due") else None
         tail = f"期限は{say_day(due, self.now().date())}です。" if due else ""
         return Done(f"{where}に「{s['item']}」を足しました。{tail}", {"file": dest, "line": line})
+
+    # --- 画面の写真（Mac の画面を撮って、チャットに画像で出す） ---
+    def _screenshot(self, s: dict) -> Done:
+        from . import outbox
+        name = (self.capture or outbox.capture_screen)()
+        if not name:
+            return Done("画面を撮れませんでした。Mac の「画面収録」の許可を、Ray を動かしているアプリ（ターミナルなど）に出してください。", {"ok": False})
+        return Done(f"画面を撮りました。\n\n{outbox.markdown(name, 'Mac の画面')}", {"ok": True, "file": name})
+
+    # --- タイマー ---
+    def _timer(self, s: dict) -> Done:
+        from . import reminders
+        store = reminders.Reminders(reminders.default_path(self.cfg))
+        now = self.now()
+        if s["op"] == "cancel":
+            n = store.cancel(now, "timer")
+            return Done("タイマーを止めました。" if n else "動いているタイマーはありません。", {"op": "cancel", "count": n})
+        if s["op"] == "ask":
+            up = store.upcoming(now, "timer")
+            if not up:
+                return Done("動いているタイマーはありません。", {"op": "ask", "count": 0})
+            parts = []
+            for it in up[:3]:
+                left = max(1, round((dt.datetime.fromisoformat(it["at"]) - now).total_seconds()))
+                parts.append(f"{it['what'] + 'は、' if it.get('what') else ''}あと{reminders.say_dur(left)}")
+            return Done("、".join(parts) + "です。", {"op": "ask", "count": len(up)})
+        sec = int(s["seconds"])
+        store.add(now + dt.timedelta(seconds=sec), s.get("label", ""), kind="timer", total=sec)
+        label = f"{s['label']}の" if s.get("label") else ""
+        return Done(f"{label}{reminders.say_dur(sec)}のタイマーを始めました。", {"op": "set", "seconds": sec})
+
+    # --- 単発のリマインダー ---
+    def _remind(self, s: dict) -> Done:
+        from . import reminders
+        when = dt.datetime.fromisoformat(s["at"])
+        reminders.Reminders(reminders.default_path(self.cfg)).add(when, s["what"])
+        return Done(f"{reminders.say_when(when, self.now())}に、「{s['what']}」を知らせます。", {"at": s["at"], "what": s["what"]})
 
     # --- 体の記録 ---
     def _record(self, s: dict) -> Done | None:

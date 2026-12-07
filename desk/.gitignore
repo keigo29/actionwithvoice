@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 ray.log
 ray/uploads/
+ray/outbox/
 gemini-count.json
 ray/ui/fonts/*.otf
 ray/ui/fonts/*.ttf
