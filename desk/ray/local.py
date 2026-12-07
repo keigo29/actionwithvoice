@@ -42,6 +42,8 @@ HANDOFF = "@クロード"
 SEARCH_HANDOFF = "@検索"  # 無料枠が「ウェブで今の情報を調べないと答えられない」と返す合図（検索の経路へ回す）
 CONNECTING = "クロードに接続します。"  # Claude を起動するあいだに言うひとこと
 CONNECTING_CODEX = "コーデックスに接続します。"
+# Codex が長くかかるときの、時間稼ぎの一言（かかった秒数, 言うこと）
+CODEX_WAIT_WORDS = [(20, "まだ調べています。"), (50, "もう少しかかります。そのままお待ちください。")]
 CLAUDE_LIMIT = "クロードが使える量の上限に達しました。お金や予定の話は、上限が戻ってから聞いてください。"
 WEEKDAYS = "月火水木金土日"
 
@@ -482,6 +484,62 @@ def money_summary(root: Path, text: str) -> str:
     lines += [f"大きい支出 {t['date']} {t['amount']}円 {str(t.get('memo', ''))[:20]}" for t in big]
     lines.append("注意：三菱UFJ・ゆうちょ側で払う家賃などは、この記録に入っていない")
     return "\n".join(lines)
+
+
+# 「収支報告をして」「詳しく11月の家計」：Ray が数えて、画面4枚を自分で組む（Codex の気まぐれで1枚になっていた。2026-12-07）
+MONEY_REPORT_RE = re.compile(
+    r"(?:収支|家計|支出|収入|出費).{0,12}(?:報告|まとめ|教えて|詳し|くわし|どう)"
+    r"|(?:報告|まとめ|詳し|くわし).{0,12}(?:収支|家計|支出|収入|出費)")
+
+
+def _yen(n: int) -> str:
+    n = abs(int(n))
+    return f"{n // 10000}万{n % 10000:,}円" if n >= 10000 and n % 10000 else (f"{n // 10000}万円" if n >= 10000 else f"{n:,}円")
+
+
+def money_scenes(root: Path, text: str) -> list[tuple[str, list[str]]]:
+    """収支の報告：[(画面の指示の行, 話す文)] を最大4枚。数えられなければ []（ふつうの経路へ）"""
+    import collections
+
+    m = re.search(r"(\d{1,2})月", text)
+    today = visuals.today()
+    month = int(m.group(1)) if m else today.month
+    ym = f"{today.year if month <= today.month else today.year - 1}-{month:02d}"
+    k = visuals.kakei(root, {"month": ym})
+    if k.get("error") or not k["expense"]:
+        return []
+    data = json.loads(visuals.read(root / "Data" / "kakei.json"))
+    ex = [t for t in data.get("txs", []) if t.get("type") == "expense" and str(t.get("date", "")).startswith(ym)]
+    weeks: collections.Counter = collections.Counter()
+    for t in ex:
+        weeks[(int(str(t["date"])[8:10]) - 1) // 7 + 1] += int(t.get("amount", 0))
+    big = sorted(ex, key=lambda t: -int(t.get("amount", 0)))[:5]
+    diff = k["income"] - k["expense"]
+    top = k["categories"][0]
+    top_week = max(weeks, key=weeks.get)
+    labels = [f"{(w - 1) * 7 + 1}日〜" for w in sorted(weeks)]
+    mm = f"{month}月"
+    scenes = [
+        (panel_line("kakei", {"month": ym}),
+         [f"{mm}の収支は、{_yen(diff)}の{'赤字' if diff < 0 else '黒字'}です。",
+          f"収入は{_yen(k['income'])}、支出は{_yen(k['expense'])}です。"]),
+        (panel_line("chart", {"title": f"{mm}の支出（週ごと）", "type": "bar", "unit": "円", "labels": labels,
+                              "series": [{"name": "支出", "values": [weeks[w] for w in sorted(weeks)]}]}),
+         [f"いちばん多かったのは、{(top_week - 1) * 7 + 1}日からの週の{_yen(weeks[top_week])}です。"]),
+    ]
+    if len(big) >= 2:
+        scenes.append((panel_line("table", {
+            "title": f"{mm}の大きい支出", "columns": ["日付", "金額", "内容"],
+            "rows": [[t["date"], _yen(t["amount"]), str(t.get("memo", ""))[:20]] for t in big], "highlight": [0, 1]}),
+            [f"大きい支出の上位は、{big[0]['date'][5:].replace('-', '月')}日の{_yen(big[0]['amount'])}と、"
+             f"{big[1]['date'][5:].replace('-', '月')}日の{_yen(big[1]['amount'])}です。"]))
+    scenes.append((panel_line("chart", {
+        "title": f"{mm}の支出（項目別）", "type": "bar", "unit": "円",
+        "labels": [c["name"] for c in k["categories"][:6]],
+        "series": [{"name": "支出", "values": [c["amount"] for c in k["categories"][:6]]}]}),
+        [f"支出の{round(top['amount'] * 100 / k['expense'])}パーセントは、{top['name']}に分類されています。",
+         "家賃など、別の口座で払う分は、この記録に入っていません。"]))
+    return scenes
 
 
 def gathered(cfg: dict, text: str) -> dict[str, str]:
@@ -1327,6 +1385,27 @@ class HybridBrain:
             if self.cut.is_set():
                 return Result(answer="", session_id=self.conv, is_error=True, by="codex")
             reply = True  # 続きの話なので、軽い質問の段には回さず Claude へ
+        # 収支の報告：Ray が数えて、画面4枚を自分で組む（外へは出さない。話はコードで作るのでトークンも使わない）
+        if not confirmed and not reply and MONEY_REPORT_RE.search(text) and not EDIT_RE.search(text):
+            try:
+                scenes = money_scenes(Path(self.cfg["cmd_dir"]).expanduser(), text)
+            except Exception as e:  # 数えられなければ、ふつうの経路で答える
+                print(f"収支の報告を組めませんでした：{e}")
+                scenes = []
+            if scenes:
+                spoken, raw = [], []
+                for line, sentences in scenes:
+                    emit = with_panel(on_text, line)
+                    for s in sentences:
+                        emit(s)
+                    spoken += sentences
+                    raw.append(line + "\n" + "".join(sentences))
+                answer = "".join(spoken)
+                print("（Ray が数えて答えました：収支）")
+                self.history.append((text, answer, "codex_cmd"))  # お金の話：外の無料枠に渡さない扱い
+                self.unseen.append((text, answer))
+                return Result(answer="\n".join(raw), session_id=self.conv, by="codex_cmd",
+                              usage={"why": "money_report", "where": "ray"})
         reply = reply or (not confirmed and bool(CLAUDE_CUE_RE.search(text)))  # 「Claudeに接続して」：Claude へ
         if reply:
             pass  # Claude との話の続き（問いかけへの返事）：下で Claude へ
@@ -1591,7 +1670,17 @@ class HybridBrain:
         on_text(CONNECTING_CODEX)
         n = self.cfg.get("codex", {}).get("history", 4)
         kw = {"files": files} if files is not None else {}
-        res = self.codex.ask(text, on_text, history=history[-n:] if n else [], where=where, data=data, **kw)
+        # 時間稼ぎ：Codex は終わるまで途中が見えない。長くかかるときだけ、声と画面で待ってもらう（2026-12-07）
+        fillers = [threading.Timer(sec, lambda m=msg: None if self.cut.is_set() else on_text(m))
+                   for sec, msg in CODEX_WAIT_WORDS]
+        for t in fillers:
+            t.daemon = True
+            t.start()
+        try:
+            res = self.codex.ask(text, on_text, history=history[-n:] if n else [], where=where, data=data, **kw)
+        finally:
+            for t in fillers:
+                t.cancel()
         if getattr(self.codex, "limited", False):
             self.codex_limited_at = self.clock()
             print("Codex が上限を返しました（しばらく Codex は起こさず、Claude に回します）")

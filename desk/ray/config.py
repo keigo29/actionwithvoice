@@ -54,7 +54,7 @@ DEFAULTS: dict = {
     #   決まりは Cmd の AGENTS.md（→ CLAUDE.md）で読む。git は使わせず、書いたファイルは Ray が形を確かめてからコミットする
     #   ChatGPT の設定で「すべての人のためにモデルを改善する」をオフにしてから使う
     # private：Claude が上限のとき、持ち主のデータの話も Codex が受ける。rest_min：Codex が上限を返したら、この分は起こさない
-    "codex": {"enabled": False, "bin": "codex", "model": "", "effort": "", "sandbox": "workspace-write",
+    "codex": {"enabled": False, "bin": "codex", "model": "", "effort": "low", "sandbox": "workspace-write",
               "user_config": False, "timeout": 180, "history": 4, "on_claude_limit": True, "limit_rest_min": 30,
               "cmd": True, "private": True, "rest_min": 60},
     # 作業の主役（aider.py）：機微でない Cmd の作業は Aider＋Groq → Codex → Claude（pipx install aider-chat）
