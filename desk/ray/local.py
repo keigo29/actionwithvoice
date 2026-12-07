@@ -401,8 +401,21 @@ def weather_text(cfg: dict, text: str, now: datetime | None = None) -> str:
             f"雨の確率は最大 {w['pop']}パーセント。3時間ごと：{hours}")
 
 
+# 「11月の報告」「趣旨報告をして」：持ち主の記録のまとめを頼む言い方。無料枠は記録を持たず、数字を作ってしまう（2026-12-07）
+OWNER_REPORT_RE = re.compile(r"\d{1,2}月.{0,6}(?:報告|まとめ|集計|振り返り)|(?:報告|集計)(?:して|を|お願い)|(?:報告|集計)$")
+# 「Claudeに接続して」：Claude へ回してほしいという指定
+CLAUDE_CUE_RE = re.compile(r"(?:クロード|claude)\s*(?:に|で|へ|を)?\s*(?:接続|つない|繋い|聞い|頼|回し|任せ|お願い)", re.I)
+# 金額を聞いていない質問に、金額つきで答えた無料枠の返事は、作り話のことが多い
+AMOUNT_RE = re.compile(r"[0-9０-９一二三四五六七八九十百千万]+円")
+ASKS_AMOUNT_RE = re.compile(r"円|いくら|値段|価格|料金|費用|相場|金額|ドル|為替|年収")
+
+
 def needs_claude(text: str) -> bool:
-    return bool(PRIVATE_RE.search(text) or WORK_RE.search(text))
+    return bool(PRIVATE_RE.search(text) or WORK_RE.search(text) or OWNER_REPORT_RE.search(text))
+
+
+def invented_amount(question: str, answer: str) -> bool:
+    return bool(AMOUNT_RE.search(answer)) and not ASKS_AMOUNT_RE.search(question)
 
 
 # 自分の計画・作ったものの話：Cmd に答えがあるので、Gemini の一般論にしない
@@ -1180,6 +1193,8 @@ class HybridBrain:
             if getattr(self.gemini, "last", "") == "handoff" and not self.free.c.get("after_handoff", False):
                 self.wants_search = getattr(self.gemini, "wants_search", False)
                 return None  # 自分では無理（持ち主のデータ・作業がいる）と返した：ほかの無料枠でも同じなので Claude へ
+            if answer and self.free.last_by and invented_amount(text, answer):
+                return None  # 聞かれていない金額を作って答えた：Claude へ
         if self.cut.is_set() or budget <= 0:
             return None
         answer = self.free.ask(history, text, on_text, max_tiers=budget, data=data, cut=self.cut, skip=first, timeout=timeout)
@@ -1192,6 +1207,8 @@ class HybridBrain:
         深い検索と、検索 API が使えないときは、これまでどおり Gemini の検索。だめなら Claude（WebSearch）"""
         deep = needs_deep_search(text)
         if not deep:
+            if answer and invented_amount(text, answer):
+                return None
             found = self.search.ask(text, history, on_text)
             search_log = found.log
             if found.answer:
@@ -1200,6 +1217,8 @@ class HybridBrain:
                 deep = None  # Gemini の検索も飛ばして Claude へ
         else:
             search_log = {"route": "", "deep": True}
+        if answer and invented_amount(text, answer):
+            return None
         if not self.cut.is_set() and deep is not None:
             answer = self.gemini.ask(history, text, on_text, search=True)
             if answer:
@@ -1270,6 +1289,7 @@ class HybridBrain:
             if res:
                 return res
             if self.cut.is_set():
+        reply = reply or (not confirmed and bool(CLAUDE_CUE_RE.search(text)))  # 「Claudeに接続して」：Claude へ
                 return Result(answer="", session_id=self.conv, is_error=True, by="codex")
             reply = True  # 続きの話なので、軽い質問の段には回さず Claude へ
         if reply:
@@ -1556,6 +1576,8 @@ class HybridBrain:
         self.gemini.cancel()
         self.free.cancel()
         self.aider.cancel()
+        if "書き換えが必要な頼みでした" in res.answer:
+            return None  # 中身のない返事：読み上げずに、次の担当（Claude）へ
         self.rewriter.cancel()
         self.search.cancel()
         self.claude.cancel()
