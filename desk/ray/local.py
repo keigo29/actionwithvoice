@@ -454,6 +454,36 @@ SCHEDULE_RE = re.compile(r"予定|カレンダー|スケジュール|今日|明�
 TODO_ASK_RE = re.compile(r"やること|タスク|期限|締め切り|しめきり|TODO", re.I)
 
 
+MONEY_ASK_RE = re.compile(r"収支|家計|支出|収入|出費|内訳|黒字|赤字|使った")
+
+
+def money_summary(root: Path, text: str) -> str:
+    """家計を聞かれたら、月の合計・項目・週ごと・大きい支出を Ray が数えて渡す（データの先頭しか読めず、答えが浅かった。2026-12-07）"""
+    import collections
+    from . import visuals
+
+    today = visuals.today()
+    m = re.search(r"(\d{1,2})月", text)
+    month = today.month if not m else int(m.group(1))
+    year = today.year if month <= today.month else today.year - 1
+    ym = f"{year}-{month:02d}"
+    k = visuals.kakei(root, {"month": ym})
+    if k.get("error"):
+        return ""
+    data = json.loads(visuals.read(root / "Data" / "kakei.json"))
+    ex = [t for t in data.get("txs", []) if t.get("type") == "expense" and str(t.get("date", "")).startswith(ym)]
+    weeks: collections.Counter = collections.Counter()
+    for t in ex:
+        weeks[(int(str(t["date"])[8:10]) - 1) // 7 + 1] += int(t.get("amount", 0))
+    big = sorted(ex, key=lambda t: -int(t.get("amount", 0)))[:5]
+    lines = [f"{ym} 収入 {k['income']}円、支出 {k['expense']}円、差し引き {k['income'] - k['expense']}円"]
+    lines += [f"項目 {c['name']} {c['amount']}円" for c in k["categories"]]
+    lines += [f"週 第{w}週（{(w - 1) * 7 + 1}日から） {a}円" for w, a in sorted(weeks.items())]
+    lines += [f"大きい支出 {t['date']} {t['amount']}円 {str(t.get('memo', ''))[:20]}" for t in big]
+    lines.append("注意：三菱UFJ・ゆうちょ側で払う家賃などは、この記録に入っていない")
+    return "\n".join(lines)
+
+
 def gathered(cfg: dict, text: str) -> dict[str, str]:
     """予定・やることを聞かれたら、Ray が画面用に集めたもの（デイリーの予定・📅 の期限・やること）を先に渡す
     （先に見るファイルが決まらず、Codex が Cmd を探して18秒かかっていた）"""
@@ -469,6 +499,10 @@ def gathered(cfg: dict, text: str) -> dict[str, str]:
             ev.sort(key=lambda e: (e["date"], e.get("start") or "99:99"))
             out["（レイが集めた予定と期限。今週の月曜から2週間）"] = "\n".join(
                 f"{e['date']} {e.get('start') or ''} {e['title']}{'（済み）' if e.get('done') else ''}" for e in ev) or "なし"
+        if MONEY_ASK_RE.search(text):
+            s = money_summary(root, text)
+            if s:
+                out["（レイが数えた家計。この数をそのまま使う）"] = s
         if TODO_ASK_RE.search(text):
             d = visuals.todos(root, {"limit": 20})
             out["（レイが集めたやること。期限の近い順）"] = "\n".join(
@@ -1401,6 +1435,8 @@ class HybridBrain:
             lines = "\n".join(f"持ち主：{q}\nレイ：{a}" for q, a in self.unseen)
             prompt = f"（ここまでのやり取り）\n{lines}\n（今の質問）\n{text}"
         # Claude の起動には数秒かかるので、先にひとこと言って待たせる
+                if any("数えた家計" in k for k in files):
+                    files.pop("Data/kakei.json", None)  # 先頭しか読めない生のデータより、数えた結果を渡す
         if not self.cut.is_set():
             on_text(CONNECTING)
         # Claude 行きと決まったあと：長い発話・長い履歴なら、ローカルで短い依頼に変換する（失敗したら原文のまま）

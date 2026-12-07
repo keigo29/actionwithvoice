@@ -33,5 +33,26 @@ class MoneyRoutingTest(unittest.TestCase):
         self.assertFalse(local.invented_amount("今日の天気は", "晴れです。"))
 
 
+class MoneySummaryTest(unittest.TestCase):
+    def test_summary_counts_month(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "Data").mkdir()
+            txs = [
+                {"type": "income", "amount": 200000, "date": "2026-11-10", "category": "other-in"},
+                {"type": "expense", "amount": 50000, "date": "2026-11-12", "category": "other-ex", "memo": "大きい"},
+                {"type": "expense", "amount": 1000, "date": "2026-11-02", "category": "food"},
+                {"type": "expense", "amount": 999, "date": "2026-10-02", "category": "food"},
+            ]
+            (Path(d) / "Data" / "kakei.json").write_text(json.dumps({"txs": txs}), encoding="utf-8")
+            s = local.money_summary(Path(d), "11月の収支報告を詳しく")
+        self.assertIn("収入 200000円、支出 51000円、差し引き 149000円", s)
+        self.assertIn("大きい支出 2026-11-12 50000円", s)
+        self.assertNotIn("999", s)
+
+
 if __name__ == "__main__":
     unittest.main()
