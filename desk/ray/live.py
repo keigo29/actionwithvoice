@@ -5,7 +5,10 @@
   画面の色を変え、カメラの映像も小さく出して、何が送られているか分かるようにする
 - カメラ・マイク・スピーカーは Ray の画面（ブラウザ）が扱う。ブラウザの「こだま消し」でスピーカーの声をマイクが拾わない
 - Gemini の鍵はブラウザに渡さない。Mac の Ray が、1回だけ使える短い合鍵（ephemeral token）を作って渡す
-- Gemini に持たせる道具は「メモに残す」「物を枠で示す」「終わる」だけ。Cmd を読む道具は渡さない（予定や家計は Gemini に届かない）
+- Gemini に持たせる道具：メモに残す（写真つき）・物を枠で示す・手順を画面に出す・やることを Inbox に足す・見えた物の場所を答える・終わる。
+  どれも Cmd への「書き足し」だけで、予定や家計を読む道具は渡さない。
+  例外は「過去のカメラ相談を思い出す」（recall_past）。カメラで相談.md の行だけを Google に渡すので、[live] recall = true にしたときだけ使える（既定は false）
+- 手の形（👍 次・✋ 待って・👎 もう一度）は画面の中で見分け、Gemini には短い指示の文字だけを送る（映像は増やさない）
 - 画面では、Mac の中の MediaPipe（vision.py）が物と手を見つけて枠を出す（外には送らない）
 - 終わりは「終わり」と言う／しばらく黙る／キー（Ray を呼ぶキー・画面の Esc）
 """
@@ -48,15 +51,21 @@ LIVE_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタ
 - 映像で判断しきれないときは、「このくらいの明るさだと分かりにくいですが」と前置きして、見えている範囲で答える。
 話し方：日本語だけで、1回に2〜3文まで。短く、分かりやすい言葉で。見えないもの・分からないものは、分からないと言う。映像に写っていないことを、写っているように言わない。
 部品や場所について話すときは、point_at でその物を枠で示す（画面に枠が出る）。位置は、いちばん新しい映像の中で、[上, 左, 下, 右] を 0〜1000 で。見えていない物は示さない。
-持ち主が「メモして」「残して」と言ったら、save_memo で作り方や気づいたことを短く残す。
+持ち主が「メモして」「残して」と言ったら、save_memo で作り方や気づいたことを短く残す（そのときの映像も1枚つく。言葉だけで足りるなら photo を false に）。
+作り方や直し方を順に教えるときは、show_steps で手順を画面に出す（4〜8個）。いまの手順が進んだら、同じ手順で current だけ変えてもう一度呼ぶ。終わったら steps を空にして消す。
+持ち主が「あとでやる」「忘れないように」と言ったときだけ、add_todo でやることを足す。勝手に足さない。
+持ち主が「〇〇どこ？」と聞いたら、find_object で最後に見えた場所を調べて答える（見えていなければ、そう言う）。
+持ち主が手で合図したときは、「（持ち主の合図：…）」という文字が届く。次へ＝次の手順を教える、待って＝黙って次の合図を待つ、もう一度＝別の言い方で言い直す。
 持ち主が「終わり」「ありがとう、もういいよ」と言ったら、ひとこと返してから end_session を呼ぶ。
-持ち主の予定・お金・メモ・ファイルなどのデータは、あなたには見えません。聞かれたら「それはいつものレイで聞いてください」と答える。"""
+持ち主の予定・お金・メモ・ファイルなどのデータは、あなたには見えません。聞かれたら「それはいつものレイで聞いてください」と答える。
+（recall_past の道具があるときだけ）「前に〇〇で何を話したっけ」と聞かれたら、recall_past で過去のカメラ相談のメモを探して答える。"""
 
 TOOLS = [{"functionDeclarations": [
     {"name": "save_memo",
-     "description": "作り方の手順や気づいたことを、持ち主のノート（Cmd）に1つ残す。持ち主が残してと言ったときだけ使う",
+     "description": "作り方の手順や気づいたことを、持ち主のノート（Cmd）に1つ残す。持ち主が残してと言ったときだけ使う。既定では、そのときの映像を1枚、写真として添える",
      "parameters": {"type": "OBJECT", "properties": {
-         "text": {"type": "STRING", "description": "残す内容。日本語で短く。数字や名前はそのまま"}},
+         "text": {"type": "STRING", "description": "残す内容。日本語で短く。数字や名前はそのまま"},
+         "photo": {"type": "BOOLEAN", "description": "映像を写真で添えるか。既定は true。言葉だけで足りるときは false"}},
          "required": ["text"]}},
     {"name": "point_at",
      "description": "今話している部品や場所を、画面の映像の上に枠で示す。映像に写っている物だけ。1〜4個まで",
@@ -67,10 +76,41 @@ TOOLS = [{"functionDeclarations": [
                         "description": "いちばん新しい映像の中の位置 [上, 左, 下, 右]。それぞれ 0〜1000"}},
              "required": ["label", "box_2d"]}}},
          "required": ["items"]}},
+    {"name": "show_steps",
+     "description": "作り方や直し方の手順を、映像の横に番号つきで出す。いまの手順を光らせる。進んだら current だけ変えてもう一度呼ぶ。steps を空にすると消える",
+     "parameters": {"type": "OBJECT", "properties": {
+         "title": {"type": "STRING", "description": "何の手順か（短く）"},
+         "steps": {"type": "ARRAY", "description": "手順（4〜8個。1つは40字くらいまで）", "items": {"type": "STRING"}},
+         "current": {"type": "INTEGER", "description": "いまの手順の番号（0 から）"}},
+         "required": ["steps"]}},
+    {"name": "add_todo",
+     "description": "持ち主が「あとでやる」「忘れないように」と言ったやることを、持ち主の Inbox に1つ足す。言われたときだけ使う",
+     "parameters": {"type": "OBJECT", "properties": {
+         "text": {"type": "STRING", "description": "やること。日本語で短く"}},
+         "required": ["text"]}},
+    {"name": "find_object",
+     "description": "「〇〇どこ？」と聞かれたときに、画面の中で最後に見えた場所を調べる。いま見えていれば枠でも示す",
+     "parameters": {"type": "OBJECT", "properties": {
+         "name": {"type": "STRING", "description": "探す物の名前（日本語。例：ハサミ）"}},
+         "required": ["name"]}},
     {"name": "end_session",
      "description": "カメラモードを終わる。持ち主が終わりと言ったときに使う",
      "parameters": {"type": "OBJECT", "properties": {}}},
 ]}]
+
+RECALL_TOOL = {"name": "recall_past",
+               "description": "過去のカメラ相談のメモ（カメラで相談.md）から、言葉の近い行を探す。「前に〇〇で何を話したっけ」と聞かれたときだけ使う",
+               "parameters": {"type": "OBJECT", "properties": {
+                   "query": {"type": "STRING", "description": "探す言葉（日本語。例：基板 はんだ）"}},
+                   "required": ["query"]}}
+
+
+def tools_for(cfg: dict) -> list:
+    """Gemini に渡す道具。過去のメモを渡す recall_past は、[live] recall = true のときだけ"""
+    decls = list(TOOLS[0]["functionDeclarations"])
+    if cfg["live"].get("recall"):
+        decls.insert(-1, RECALL_TOOL)  # end_session の前に
+    return [{"functionDeclarations": decls}]
 
 
 def tidy(text) -> str:
@@ -135,7 +175,7 @@ def setup_message(cfg: dict, handle: str = "") -> dict:
         "model": model,
         "generationConfig": gen,
         "systemInstruction": {"parts": [{"text": LIVE_PROMPT}]},
-        "tools": TOOLS,
+        "tools": tools_for(cfg),
         "inputAudioTranscription": {},
         "outputAudioTranscription": {},
         # 映像つきは、そのままだと約2分で切れる。古いやり取りを縮めて続ける
@@ -150,18 +190,136 @@ def memo_path(cmd_dir: str | Path, now: datetime) -> Path:
     return Path(cmd_dir).expanduser() / now.strftime("%Y/%m/%d") / "カメラで相談.md"
 
 
-def write_memo(cmd_dir: str | Path, text: str, now: datetime | None = None) -> Path:
-    """その日のフォルダの「カメラで相談.md」に1行足す（無ければ作る）"""
-    now = (now or datetime.now(JST)).astimezone(JST)
-    p = memo_path(cmd_dir, now)
+NOTE_HEAD = ("---\ntags: [プライベート, カメラ]\n---\n# カメラで相談\n\n"
+             "Ray のカメラモードで、Gemini に手元を見てもらったときのメモ。\n\n")
+PHOTO_MAX = 400_000  # 写真1枚の大きさの上限（画面は幅768の JPEG を送る。ふつうは100KB以下）
+
+
+def _ensure_note(p: Path) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     if not p.exists():
-        p.write_text("---\ntags: [プライベート]\n---\n# カメラで相談\n\nRay のカメラモードで、Gemini に手元を見てもらったときのメモ。\n\n",
-                     encoding="utf-8")
+        p.write_text(NOTE_HEAD, encoding="utf-8")
+
+
+def save_photo(cmd_dir: str | Path, data_b64: str, now: datetime | None = None) -> str:
+    """メモに添える写真を、その日のフォルダの「カメラ」に置く。ノートからの相対の名前を返す（JPEG 以外・大きすぎるときは空）"""
+    import base64
+    import binascii
+    now = (now or datetime.now(JST)).astimezone(JST)
+    try:
+        raw = base64.b64decode(str(data_b64).split(",")[-1], validate=False)
+    except (binascii.Error, ValueError):
+        return ""
+    if not raw.startswith(b"\xff\xd8\xff") or len(raw) > PHOTO_MAX:
+        return ""
+    d = memo_path(cmd_dir, now).parent / "カメラ"
+    d.mkdir(parents=True, exist_ok=True)
+    name = f"{now.strftime('%H%M%S')}.jpg"
+    n = 1
+    while (d / name).exists():  # 同じ秒に2枚きたとき
+        n += 1
+        name = f"{now.strftime('%H%M%S')}-{n}.jpg"
+    (d / name).write_bytes(raw)
+    return f"カメラ/{name}"
+
+
+def write_memo(cmd_dir: str | Path, text: str, now: datetime | None = None, photo: str = "") -> Path:
+    """その日のフォルダの「カメラで相談.md」に1行足す（無ければ作る）。photo は save_photo が返した名前"""
+    now = (now or datetime.now(JST)).astimezone(JST)
+    p = memo_path(cmd_dir, now)
+    _ensure_note(p)
     line = " ".join(str(text).split())[:500]
     with p.open("a", encoding="utf-8") as f:
         f.write(f"- {now.strftime('%H:%M')} {line}\n")
+        if photo:
+            f.write(f"  ![{now.strftime('%H:%M')} の手元]({photo})\n")
     return p
+
+
+def add_inbox_todo(cmd_dir: str | Path, text: str) -> str:
+    """Inbox.md の終わりに「- [ ] 内容」を足す。同じ行が未完了ですでにあれば足さない。足した行（または空）を返す"""
+    t = " ".join(str(text).split())[:200]
+    t = re.sub(r"^[-*]\s*(\[[ xX]\]\s*)?", "", t).strip()
+    if not t:
+        return ""
+    line = f"- [ ] {t}"
+    p = Path(cmd_dir).expanduser() / "Inbox.md"
+    body = p.read_text(encoding="utf-8") if p.exists() else "# Inbox\n\n"
+    if line in body.splitlines():
+        return ""
+    with p.open("w", encoding="utf-8") as f:
+        f.write(body if body.endswith("\n") else body + "\n")
+        f.write(line + "\n")
+    return line
+
+
+def _first_sentence(text: str, limit: int = 60) -> str:
+    t = tidy(text).replace("\n", " ")
+    m = re.match(r"(.+?[。！？!?])", t)
+    t = m.group(1) if m else t
+    return t if len(t) <= limit else t[:limit - 1] + "…"
+
+
+def summary_text(turns: list, objects: list, seconds: int, memos: int, todos: int, now: datetime) -> str:
+    """終わったときの「振り返り」。Gemini の返事の最初の1文を、順に並べるだけ（ここでは外に何も送らない）"""
+    said = []
+    for t in turns:
+        a = _first_sentence(t.get("a", "")) if isinstance(t, dict) else ""
+        if a and a not in said:
+            said.append(a)
+    if not said:
+        return ""
+    head = f"## 振り返り {now.strftime('%H:%M')}（{max(1, round(seconds / 60))}分）"
+    lines = [head, "", "- やり取り：" + "／".join(said[:6])]
+    objs = [str(o)[:20] for o in objects if str(o).strip()][:12]
+    if objs:
+        lines.append("- 見えた物：" + "、".join(objs))
+    extra = [f"メモ{memos}件" if memos else "", f"やること{todos}件" if todos else ""]
+    extra = [x for x in extra if x]
+    if extra:
+        lines.append("- 残したもの：" + "、".join(extra))
+    return "\n".join(lines) + "\n"
+
+
+def write_summary(cmd_dir: str | Path, turns: list, objects: list, seconds: int, memos: int, todos: int,
+                  now: datetime | None = None) -> Path | None:
+    now = (now or datetime.now(JST)).astimezone(JST)
+    text = summary_text(turns, objects, seconds, memos, todos, now)
+    if not text:
+        return None
+    p = memo_path(cmd_dir, now)
+    _ensure_note(p)
+    with p.open("a", encoding="utf-8") as f:
+        f.write("\n" + text + "\n")
+    return p
+
+
+def _bigrams(s: str) -> set:
+    s = re.sub(r"\s+", "", s)
+    return {s[i:i + 2] for i in range(len(s) - 1)} or ({s} if s else set())
+
+
+def recall(cmd_dir: str | Path, query: str, limit: int = 5) -> list[str]:
+    """過去の「カメラで相談.md」から、言葉の近い行を探す（新しい日が先。2文字ずつの一致で数える）。写真の行・見出しは除く"""
+    q = _bigrams(str(query))
+    if not q:
+        return []
+    root = Path(cmd_dir).expanduser()
+    hits = []
+    for p in sorted(root.glob("*/*/*/カメラで相談.md"), reverse=True)[:200]:
+        day = "-".join(p.parts[-4:-1])
+        try:
+            lines = p.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for ln in lines:
+            if not ln.startswith("- "):
+                continue
+            score = len(q & _bigrams(ln))
+            if score:
+                hits.append((score, day, " ".join(ln[2:].split())[:200]))
+    hits.sort(key=lambda h: (-h[0], [-ord(c) for c in h[1]]))  # 近い順、同じなら新しい日が先
+    return [f"{d} {t}" for _, d, t in hits[:limit]]
 
 
 class LiveDesk:
@@ -183,6 +341,7 @@ class LiveDesk:
         self.active = False
         self.ended: set[int] = set()
         self.memos = 0
+        self.todos = 0
 
     def available(self) -> str:
         """使えない理由（使えるなら空）"""
@@ -202,7 +361,7 @@ class LiveDesk:
             return why
         with self.lock:
             self.id += 1
-            n, self.active, self.memos = self.id, True, 0
+            n, self.active, self.memos, self.todos = self.id, True, 0, 0
         said = "カメラで見ますね。終わるときは、終わりと言ってください"
         self.hub.set(state="thinking", question=question, text="カメラモードを始めます…", scene=None)
         print(f"🔊 {said}")  # ログとチャットの会話にも残す（2026-12-07：言っていたのに、ログでは無言に見えた）
@@ -229,7 +388,11 @@ class LiveDesk:
         if what == "token":
             return self._token(str(body.get("handle") or ""))
         if what == "memo":
-            return self._memo(str(body.get("text") or ""))
+            return self._memo(str(body.get("text") or ""), str(body.get("photo") or ""))
+        if what == "todo":
+            return self._todo(str(body.get("text") or ""))
+        if what == "recall":
+            return self._recall(str(body.get("query") or ""))
         if what == "end":
             return self._end(body)
         return {"ok": False, "error": "知らない頼みです"}
@@ -247,6 +410,8 @@ class LiveDesk:
         return {"ok": True, "url": ws_url(token), "setup": setup_message(self.cfg, handle), "voice": self._speaker(),
                 "fps": c.get("fps", 1), "idle_sec": c.get("idle_sec", 180), "max_sec": c.get("max_minutes", 30) * 60,
                 "vision": bool(self.vision and self.vision.status == "ready"), "mirror": bool(c.get("mirror", True)),
+                "recall": bool(c.get("recall")),  # 過去のメモを Google に渡す道具を使うか（画面に「渡します」と出す）
+                "gesture": bool(self.cfg.get("gesture", {}).get("enabled", True)),  # 手の合図で次へ・待って・もう一度
                 "vision_model": getattr(self.vision, "object_model", "efficientdet_lite2.tflite")}
 
     def _speaker(self) -> str:
@@ -265,18 +430,44 @@ class LiveDesk:
             return None
         return self.voice.get(self.voice.make(text))
 
-    def _memo(self, text: str) -> dict:
+    def _memo(self, text: str, photo_b64: str = "") -> dict:
         text = text.strip()
         if not text:
             return {"ok": False, "error": "空のメモです"}
         try:
-            p = write_memo(self.cfg["cmd_dir"], text)
+            now = datetime.now(JST)
+            photo = save_photo(self.cfg["cmd_dir"], photo_b64, now) if photo_b64 and self.cfg["live"].get("photo", True) else ""
+            p = write_memo(self.cfg["cmd_dir"], text, now, photo)
             self.memos += 1
-            threading.Thread(target=self.save, args=(p, f"Ray のカメラモードのメモ {p.parent.name}"), daemon=True).start()
-            print(f"（カメラモードのメモを残しました：{text[:40]}）")
-            return {"ok": True, "result": "ノートに残しました"}
+            files = [p] + ([p.parent / photo] if photo else [])
+            msg = f"Ray のカメラモードのメモ {p.parent.name}"
+            threading.Thread(target=lambda: [self.save(f, msg) for f in files], daemon=True).start()
+            print(f"（カメラモードのメモを残しました：{text[:40]}{'・写真つき' if photo else ''}）")
+            return {"ok": True, "photo": bool(photo), "result": "写真つきでノートに残しました" if photo else "ノートに残しました"}
         except OSError as e:
             return {"ok": False, "error": f"残せませんでした：{e}"}
+
+    def _todo(self, text: str) -> dict:
+        """「あとでやる」を Inbox.md に足す（書き足すだけ。Inbox の中身は Gemini に返さない）"""
+        try:
+            line = add_inbox_todo(self.cfg["cmd_dir"], text)
+            if not line:
+                return {"ok": True, "result": "すでにあるか、空だったので足しませんでした"}
+            self.todos += 1
+            p = Path(self.cfg["cmd_dir"]).expanduser() / "Inbox.md"
+            threading.Thread(target=self.save, args=(p, "Ray のカメラモードから Inbox にやることを足した"), daemon=True).start()
+            print(f"（カメラモードから Inbox に足しました：{line[6:46]}）")
+            return {"ok": True, "result": "やることに足しました"}
+        except OSError as e:
+            return {"ok": False, "error": f"足せませんでした：{e}"}
+
+    def _recall(self, query: str) -> dict:
+        """過去のカメラ相談メモから探す。[live] recall = true のときだけ（探した行は Google に渡る）"""
+        if not self.cfg["live"].get("recall"):
+            return {"ok": False, "error": "過去のメモを探す設定が切ってあります"}
+        rows = recall(self.cfg["cmd_dir"], query)
+        print(f"（カメラモードが過去のメモを探しました：{len(rows)}件 → Google に渡します）")
+        return {"ok": True, "result": rows or "近い過去のメモは見つかりませんでした"}
 
     def _end(self, body: dict) -> dict:
         """画面から「終わった」が来た。会話を Data/ray に残し、待機に戻す（同じ回は1度だけ）"""
@@ -291,6 +482,14 @@ class LiveDesk:
         q = "\n".join(tidy(t.get("q", "")) for t in turns if t.get("q")) or "（カメラモード）"
         a = "\n".join(tidy(t.get("a", "")) for t in turns if t.get("a")) or "（返事なし）"
         reason = str(body.get("reason") or "")[:40]
+        objs = [tidy(o) for o in (body.get("objects") or []) if isinstance(o, str)][:30]
+        secs = int(body.get("seconds") or 0)
+        try:  # 終わりの「振り返り」を、その日のノートに足す（Mac の中でまとめるだけ。外には送らない）
+            sp = write_summary(self.cfg["cmd_dir"], turns, objs, secs, self.memos, self.todos)
+            if sp:
+                threading.Thread(target=self.save, args=(sp, f"Ray のカメラモードの振り返り {sp.parent.name}"), daemon=True).start()
+        except OSError as e:
+            print(f"カメラモードの振り返りを書けませんでした：{e}")
         self.log(self.cfg, q, a, extra={"brain": "gemini-live", "live": {
             "model": self.cfg["live"]["model"], "seconds": int(body.get("seconds") or 0),
             "turns": len(turns), "memos": self.memos, "reason": reason, "error": str(body.get("error") or "")[:200]}})
