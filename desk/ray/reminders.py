@@ -240,6 +240,11 @@ _NO_ALARM = re.compile(r"アラーム(?:は|を)?(?:なし|無し|オフ|いら�
 _ALARM_ON = re.compile(r"アラーム(?:つき|付き|あり|オン|を?つけて|を?鳴らして)")
 
 
+# 聞き取りの空耳：「5分のタイムはけど」「10秒のタイムを設定」（2026-12-07：Codex に回って空の答えになった）
+_TIME_MISHEARD = re.compile(r"(\d{1,3}\s*(?:時間|分|秒)(?:の|間)?)タイ(?:ム|マ)(?!ー|ス|ライン|リー|ング|ラグ|プ)")
+_TIMER_RESTART = re.compile(r"スタート|始め|はじめ|開始|かけ直|掛け直|やり直|もう一回|もう一度|もう1回")
+
+
 _CLOCK_ALARM = re.compile(r"(今日|明日|あした|あさって|明後日)?(?:の|は)?[、\s]*" + _CLOCK)
 _CLOCK_NO = re.compile(r"止めて|とめて|消して|キャンセル|解除|やめて|なし|いらない|[？?]")
 
@@ -267,7 +272,7 @@ def parse_timer(text: str) -> dict | None:
     """タイマーの頼み。{"op":"set","seconds":180,"label":"ラーメン"}／{"op":"cancel"}／{"op":"ask"}／当たらなければ None"""
     if (c := parse_clock_alarm(text)):
         return c
-    t = _n(text)
+    t = _TIME_MISHEARD.sub(r"\1タイマー", _n(text))
     if len(t) > 60 or "タイマー" not in t and not _TIMER_SET.search(t):
         return None
     alarm = False if _NO_ALARM.search(t) else (True if _ALARM_ON.search(t) else None)
@@ -276,8 +281,6 @@ def parse_timer(text: str) -> dict | None:
         return {"op": "pause"}
     if "タイマー" in t and _TIMER_RESUME.search(t):
         return {"op": "resume"}
-    if "タイマー" in t and _TIMER_CANCEL.search(t):
-        return {"op": "cancel"}
     seconds = 0
     for m in _DUR.finditer(t):
         if not m.group(0):
@@ -286,6 +289,11 @@ def parse_timer(text: str) -> dict | None:
         sec = h * 3600 + mi * 60 + s
         if sec > seconds:
             seconds = sec  # 数がいくつかあれば、いちばん長い言い方をとる
+    if "タイマー" in t and _TIMER_CANCEL.search(t):
+        # 「5分のタイマーストップ、スタート」：止めてから始め直す（2026-12-07：止めるだけで終わり、言い直しになった）
+        if 0 < seconds <= _TIMER_MAX and _TIMER_RESTART.search(t[_TIMER_CANCEL.search(t).end():]):
+            return {"op": "restart", "seconds": seconds, "label": ""}
+        return {"op": "cancel"}
     if seconds <= 0:
         return {"op": "ask"} if "タイマー" in t and _TIMER_ASK.search(t) else None
     if seconds > _TIMER_MAX:

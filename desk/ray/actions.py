@@ -204,9 +204,23 @@ class Actions:
         from . import reminders
         store = reminders.Reminders(reminders.default_path(self.cfg))
         now = self.now()
-        if s["op"] == "cancel":
+        if s["op"] in ("cancel", "restart"):
+            ups = store.upcoming(now, "timer")
             n = store.cancel(now, "timer")
-            return Done("タイマーを止めました。" if n else "動いているタイマーはありません。", {"op": "cancel", "count": n})
+            if s["op"] == "restart":  # 止めてから、同じ頼みで始め直す
+                started = self._timer({**s, "op": "set"})
+                return Done(("タイマーを止めて、" if n else "") + started.text, {"op": "restart", "count": n, "seconds": int(s["seconds"])})
+            # 何を止めたかを言う（2026-12-07：「止めた」だけでは、どれが止まったか分からなかった）
+            if n == 1 and ups:
+                it = ups[0]
+                name = it.get("what") or ""
+                if it.get("clock"):
+                    at = dt.datetime.fromisoformat(it["at"])
+                    return Done(f"{reminders.say_when(at, now)}のアラームを止めました。", {"op": "cancel", "count": 1})
+                dur = reminders.say_dur(int(it.get("total") or 0)) if it.get("total") else ""
+                what = f"{name}の" if name else (f"{dur}の" if dur else "")
+                return Done(f"{what}タイマーを止めました。", {"op": "cancel", "count": 1})
+            return Done(f"タイマーを{templates.count(n)}止めました。" if n else "動いているタイマーはありません。", {"op": "cancel", "count": n})
         if s["op"] in ("pause", "resume"):
             ups = store.upcoming(now, "timer")
             hit = [it for it in ups if bool(it.get("paused")) == (s["op"] == "resume")]
@@ -303,9 +317,9 @@ class Actions:
             if not events:
                 return Done(self._screen("day", first, []) + f"{label}の予定はありません。", {"events": 0})
             parts = [say_event(e) for e in events[:SPEAK_EVENTS]]
-        more = f"ほかに{len(events) - SPEAK_EVENTS}つあります。" if len(events) > SPEAK_EVENTS else ""
+        more = f"ほかに{templates.count(len(events) - SPEAK_EVENTS)}あります。" if len(events) > SPEAK_EVENTS else ""
         screen = self._screen("week" if mode == "week" else "day", first, events)
-        return Done(screen + f"{label}の予定は{len(events)}つです。" + "。".join(parts) + "です。" + more, {"events": len(events)})
+        return Done(screen + f"{label}の予定は{templates.count(len(events))}です。" + "。".join(parts) + "です。" + more, {"events": len(events)})
 
     @staticmethod
     def _screen(rng: str, day: dt.date, events: list[dict]) -> str:

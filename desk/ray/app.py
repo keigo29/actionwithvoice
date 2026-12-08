@@ -40,7 +40,8 @@ GESTURE_OFF_RE = re.compile(r"^(?:手の操作|手で操作|ジェスチャー(?
 # おやすみモード：画面を真っ暗にして、今の時刻だけを出す（2026-12-07）。
 # 「おやすみなさい」だけは聞き取りの空耳（stt.py）と同じ言葉なので、「おやすみモード」と言ったときだけ入る
 NIGHT_ON_RE = re.compile(r"^(?:レイ[、。,\s]*)?おやすみモード(?:に|を)?(?:して|する|入って|オン|開始|始めて)?(?:ください)?" + _END)
-NIGHT_OFF_RE = re.compile(r"^(?:おやすみモード(?:を|は)?(?:終わり|終了|解除|オフ|やめて|止めて|切って)|画面をつけて|画面を戻して)(?:ください)?" + _END)
+# 解除は空耳にも当てる（2026-12-07：「こやすいモードオフ」が当たらず、無料枠が「通常モードでお答えします」と話を合わせた）
+NIGHT_OFF_RE = re.compile(r"^(?:(?:[おこよ]?やす[みい]|お休み)モード(?:を|は)?[、\s]*(?:終わり|終了|解除|オフ|おふ|やめて|止めて|切って)|画面をつけて|画面を戻して)(?:ください)?" + _END)
 GESTURE_HELP = "手で操作できるようにしました。親指を上げるとはい、下げるといいえ、手のひらで話を止めて、左右に払うと次と前です"
 
 
@@ -314,8 +315,11 @@ class Assistant:
             ringing = r.alarm.ringing
             if ringing and ringing.get("id") == tid:
                 r.alarm.stop()
+                print("（画面の「消去」で、鳴っているアラームを止めました）")
                 return {"ok": True}
             ok = r.rem.cancel_one(tid)
+            if ok:  # 声を使わずにタイマーが消えるのはここだけ。あとで「消えた」と分かるように残す（2026-12-08）
+                print(f"（画面の「消去」で、タイマーを消しました：{tid}）")
         else:
             return {"ok": False}
         r._timer_sig = None  # 画面のタイマーを送り直す
@@ -461,6 +465,8 @@ class Assistant:
             self.hub.set(night=False)
             if NIGHT_OFF_RE.match(question):
                 return self._local(question, "画面を戻しました")
+        elif NIGHT_OFF_RE.match(question) and "モード" in question:
+            return self._local(question, "おやすみモードには、入っていません")  # 頭脳に回すと、ないモードの話を合わせてしまう
         if GESTURE_OFF_RE.match(question):
             return self.set_gesture(False, question=question)
         if GESTURE_ON_RE.match(question):
@@ -528,6 +534,10 @@ class Assistant:
                     t = t[:m.start()]
                     if not t.strip():
                         return
+            # 「クロードに接続します。」「まだ調べています。」は、声の待ち時間うめ。チャットの答えには混ぜない（進み具合の行に出ている）
+            filler = t.strip() in (local.CONNECTING, local.CONNECTING_CODEX, *(w for _, w in local.CODEX_WAIT_WORDS))
+            if chat and filler:
+                return
             if chat and t.strip() and not scenes.has_directive(t):
                 # RayChat：届いた文を、答え終わる前から画面に出す（少しずつ出す）。最後に全文で置きかわる
                 s = t.strip()
@@ -620,7 +630,7 @@ class Assistant:
         kept = "\n".join(l for l in scenes.normalize(raw or "").splitlines() if not scenes.DIRECTIVE_RE.match(l)).strip()
         kept, suggest = local.split_suggestions(kept)
         shown = chat_scenes(new_deck)
-        self.last_reply = {"text": kept or res.answer, "by": getattr(res, "by", "") or "",
+        self.last_reply = {"text": guard.no_chinese(kept) or res.answer, "by": getattr(res, "by", "") or "",
                            "note": getattr(self.brain, "pick_note", "") or "",
                            **({"scenes": shown} if shown else {}),
                            **({"steps": steps} if len(steps) > 2 else {}),

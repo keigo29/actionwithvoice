@@ -41,15 +41,17 @@ def tool(name: str, inp: dict | None) -> str:
     """Claude の道具の使い方 → 持ち主に見せる1行"""
     inp = inp if isinstance(inp, dict) else {}
     if name == "Read":
-        return f"読んでいます：{_name(inp.get('file_path'))}"
+        p = PurePath(str(inp.get("file_path") or ""))
+        return f"読んでいます：{p.parent.name + '／' if p.parent.name else ''}{_name(p)}"
     if name in ("Edit", "MultiEdit", "Write", "NotebookEdit"):
         return f"書きかえています：{_name(inp.get('file_path') or inp.get('notebook_path'))}"
     if name == "Grep":
-        return f"探しています：「{_short(inp.get('pattern'), 30)}」"
+        where = _name(inp.get("path")) if inp.get("path") else ""
+        return f"探しています：「{_short(inp.get('pattern'), 40)}」" + (f"（{where}の中）" if where else "")
     if name in ("Glob", "LS"):
         return "ファイルを探しています"
     if name == "Bash":
-        return f"コマンドを動かしています：{_short(inp.get('description') or inp.get('command'), 40)}"
+        return f"コマンドを動かしています：{_short(inp.get('description') or inp.get('command'), 60)}"
     if name == "WebSearch":
         return f"ウェブで調べています：「{_short(inp.get('query'), 30)}」"
     if name == "WebFetch":

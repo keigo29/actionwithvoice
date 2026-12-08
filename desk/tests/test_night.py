@@ -12,7 +12,7 @@ class NightTest(unittest.TestCase):
             self.assertTrue(app_mod.NIGHT_ON_RE.match(q), q)
         for q in ["おやすみなさい", "おやすみモードって何？"]:
             self.assertFalse(app_mod.NIGHT_ON_RE.match(q), q)
-        for q in ["おやすみモードを終わり", "おやすみモード解除", "画面をつけて"]:
+        for q in ["おやすみモードを終わり", "おやすみモード解除", "画面をつけて", "こやすいモードオフ", "おやすみモード、オフ"]:
             self.assertTrue(app_mod.NIGHT_OFF_RE.match(q), q)
 
     def test_on_then_off(self):
@@ -29,3 +29,10 @@ class NightTest(unittest.TestCase):
         a.handle_text("おやすみモード")
         a.handle_text("明日の天気は？")
         self.assertFalse(hub.state["night"])
+
+    def test_off_when_not_night_does_not_reach_brain(self):
+        # 入っていないのに「モードオフ」：頭脳に回すと、ないモードの話を合わせてしまう（2026-12-08）
+        a, hub, sp, b = make()
+        a.handle_text("おやすみモードオフ")
+        self.assertEqual(sp.said[-1], "おやすみモードには、入っていません")
+        self.assertEqual(b.calls, [])

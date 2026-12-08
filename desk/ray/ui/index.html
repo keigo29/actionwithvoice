@@ -566,7 +566,8 @@
   .plog .body { padding: 10px 14px 14px; }
   .plog .cmd { color: #e6eef0; overflow: hidden; text-overflow: ellipsis; margin-bottom: 8px; }
   .plog .cmd b { font-weight: 300; color: #5fd08a; }
-  .plog .ln { overflow: hidden; text-overflow: ellipsis; }
+  .plog .cmd, .plog .ln { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }  /* 長い行は折り返して、全部読めるように */
+  .plog .ln { overflow: hidden; }
   .plog .ln.new { animation: plogin .35s ease-out; }
   .plog .tr { color: #6b787c; margin-right: .6em; }
   .plog em { font-style: normal; color: #5fd08a; }
@@ -750,9 +751,11 @@
   body.remote #usage .rs { grid-column: 1 / -1; font-size: 16px; opacity: 1; margin-top: 0; }
   body.remote #usage .uh:only-child, body.remote #usage .uh + .rs:last-child { margin: 0; }
   body.remote #home { gap: 16px; overflow: hidden; }
-  body.remote #home { justify-content: flex-start; padding-top: calc(env(safe-area-inset-top) + 24px); }
+  body.remote #home { justify-content: flex-start; padding-top: calc(env(safe-area-inset-top) + 56px); }
   body.remote #home-progress { display: none; order: 5; margin-top: 0; width: min(100%, 520px); max-height: 28vh; overflow: hidden auto; }
   body.remote #home-progress.on { display: block; }
+  /* スマホのログは、1行に収まらない分を折り返して、全部読めるようにする */
+  body.remote #home-progress .cmd, body.remote #home-progress .ln { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; }
   body.remote #home #orb { order: 1; transform: translateY(-12px); }
   body.remote #home #label { order: 2; }
   body.remote #home #text { order: 3; }
@@ -1675,7 +1678,7 @@ $("night").addEventListener("click", () => post("/api/ask", { text: "おやす�
    Ray 本体が送る steps（{text, sec} の並び）を、LOCAL TIME の下に「├ 読んでいます  app.py」の形で出す。
    「手順 2/5」があればその割合、無ければ経った時間で少しずつ埋まる四角のバー */
 const PLOG = { steps: [], on: false, t0: 0, done: false, q: "" };
-const PLOG_LINES = 6, PLOG_CELLS = 28;
+const PLOG_LINES = 6, PLOG_HOME_LINES = 14, PLOG_CELLS = 28;
 let plogShown = "";
 function takeSteps(s) {
   // 考えている間に加え、話しながら作業を続けているとき（steps がある）も出しておく
@@ -1696,14 +1699,14 @@ function fillLog() {
   if (!L) return;
   L.classList.toggle("on", PLOG.on);
   if (!PLOG.on) return;
-  const rows = PLOG.steps.slice(-PLOG_LINES);
+  const rows = PLOG.steps.slice(-PLOG_HOME_LINES);
   const key = PLOG.q + "\n" + rows.map((r) => r.text).join("\n");
   if (key === plogShown && L.firstChild) return;
   const fresh = PLOG.steps.length && key !== plogShown;
   plogShown = key;
   L.innerHTML = `<div class="bar"><div class="nm">RAY INSTANCE<br>TERMINAL</div><div class="tab on">DESK1</div><div class="tab">LOG</div></div><div class="body">`
     + `<div class="cmd">ray@desk:~ $ <b>ask</b> ${esc(PLOG.q || "…")}</div>`
-    + rows.map((r, i) => `<div class="ln${fresh && i === rows.length - 1 ? " new" : ""}"><span class="tr">${i === rows.length - 1 ? "└" : "├"}</span>${plogLine(r.text)}</div>`).join("")
+    + rows.map((r, i) => `<div class="ln${fresh && i === rows.length - 1 ? " new" : ""}"><span class="tr">${r.sec != null ? esc(Number(r.sec).toFixed(1)) + "s" : ""} ${i === rows.length - 1 ? "└" : "├"}</span>${plogLine(r.text)}</div>`).join("")
     + `<div class="hd">考えています… <i class="cur"></i><span id="a-log-sec">0.0s</span></div><div class="pb" id="a-log-bar">${"<i></i>".repeat(PLOG_CELLS)}</div></div>`;
   tickLog();
 }
@@ -1712,11 +1715,11 @@ function fillHomeProgress() {
   if (!L) return;
   L.classList.toggle("on", document.body.classList.contains("remote") && PLOG.on);
   if (!PLOG.on) { L.replaceChildren(); return; }
-  const rows = PLOG.steps.slice(-PLOG_LINES);
+  const rows = PLOG.steps.slice(-PLOG_HOME_LINES);  // スマホは下に広いので、多めに出す
   const fresh = PLOG.steps.length && PLOG.q + "\n" + rows.map((r) => r.text).join("\n") !== plogShown;
   L.innerHTML = `<div class="bar"><div class="nm">RAY INSTANCE<br>TERMINAL</div><div class="tab on">DESK1</div><div class="tab">LOG</div></div><div class="body">`
     + `<div class="cmd">ray@desk:~ $ <b>ask</b> ${esc(PLOG.q || "…")}</div>`
-    + rows.map((r, i) => `<div class="ln${fresh && i === rows.length - 1 ? " new" : ""}"><span class="tr">${i === rows.length - 1 ? "└" : "├"}</span>${plogLine(r.text)}</div>`).join("")
+    + rows.map((r, i) => `<div class="ln${fresh && i === rows.length - 1 ? " new" : ""}"><span class="tr">${r.sec != null ? esc(Number(r.sec).toFixed(1)) + "s" : ""} ${i === rows.length - 1 ? "└" : "├"}</span>${plogLine(r.text)}</div>`).join("")
     + `<div class="hd">考えています… <i class="cur"></i><span class="home-log-sec">0.0s</span></div><div class="pb">${"<i></i>".repeat(PLOG_CELLS)}</div></div>`;
   const sec = (Date.now() - PLOG.t0) / 1000;
   L.querySelector(".home-log-sec").textContent = `${sec.toFixed(1)}s`;
@@ -1771,6 +1774,9 @@ setTimeout(() => { layoutAnnot(); tickAnnot(); }, 0);
    - 何か話しかけた・絵が出た間は、小さい札（上のバー、円の画面では右上）に縮める。絵の進行はそのまま続く
    - 札を押すと、話していないときだけ大きい表示に戻る */
 let timers = [], ended = [], timerFull = false, timerWant = false, tvShown = false, tvKey = "", ringing = null, timerPeek = 0;
+// 描き直した直後の押下は受けない：止めた・閉じたときの2回目のタップが、入れ替わった「消去」に当たってタイマーが消えていた（2026-12-07）
+let tvDrawnAt = 0;
+const TV_GUARD_MS = 700;
 const TIMER_PEEK_MS = 1500;  // 始めたときに大きく見せる長さ。そのあと小さい札に縮める
 const tsvg = (inner) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
 const ICON_TIMER = tsvg('<line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/>');
@@ -1826,7 +1832,7 @@ function timerFollow(s) {  // 大きい表示にするか、小さい札にす�
 function timerStage() {  // 大きい表示を、タイマーの顔ぶれ・状態が変わったときだけ描く
   const rows = timerRows(), key = rows.map((r) => r.id + (r.clock ? "c" : "") + (r.done ? "!" : "") + (r.ring ? "r" : "") + (r.alarm === false ? "-" : "") + (r.paused ? "p" : "")).join(",");
   if (key === tvKey && $("stage").querySelector(".tv")) return;
-  tvKey = key;
+  tvKey = key; tvDrawnAt = Date.now();
   $("stage").innerHTML = `<div class="tv${rows.length > 1 ? " many" : ""}">${rows.map((r) => {
     const on = r.alarm !== false;
     const btn = (tv, icon, label, cls = "", extra = "") => `<button type="button" data-tv="${tv}"${cls ? ` class="${cls}"` : ""} aria-label="${label}" title="${label}"${extra}>${icon}</button>`;
@@ -1876,6 +1882,7 @@ $("stage").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-tv]");
   if (!b) return;
   const id = b.closest(".tc")?.dataset.id || "";
+  if (b.dataset.tv !== "silence" && Date.now() - tvDrawnAt < TV_GUARD_MS) return;  // 描き直した直後のタップは、前の画面に向けたもの
   if (b.dataset.tv === "small") { timerFull = false; timerPeek = 0; apply(lastApplied); return; }
   timerPeek = 0;  // 押して操作している間は、自分で縮めない
   if (b.dataset.tv === "alarm") { post("/api/timer", { op: "alarm", id, on: b.getAttribute("aria-pressed") !== "true" }).catch(() => {}); return; }

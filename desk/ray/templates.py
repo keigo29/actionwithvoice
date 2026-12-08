@@ -31,6 +31,11 @@ class Template:
     lines: list = field(default_factory=list)   # そのまま書く行（記録。Ray が自分で書くとき用）
 
 
+def count(n: int) -> str:
+    """数え方：9までは「2つ」、10からは「12件」（「12つ」とは言わない）"""
+    return f"{n}つ" if n < 10 else f"{n}件"
+
+
 def _n(text: str) -> str:
     return unicodedata.normalize("NFKC", text)
 
@@ -214,7 +219,7 @@ def timer(text: str, root: Path, now: datetime) -> Template | None:
     got = reminders.parse_timer(text)
     if not got:
         return None
-    what = {"set": f"{reminders.say_dur(got.get('seconds', 0))}のタイマーを始める", "clock": f"{got.get('hour')}時{got.get('minute')}分のアラームをかける", "cancel": "タイマーを止める", "ask": "タイマーの残りを答える",
+    what = {"set": f"{reminders.say_dur(got.get('seconds', 0))}のタイマーを始める", "clock": f"{got.get('hour')}時{got.get('minute')}分のアラームをかける", "cancel": "タイマーを止める", "restart": f"タイマーを止めて、{reminders.say_dur(got.get('seconds', 0))}で始め直す", "ask": "タイマーの残りを答える",
             "pause": "タイマーを一時停止する", "resume": "タイマーを再開する"}[got["op"]]
     prompt = "\n".join([HEADER, f"作業：{what}（Ray が自分で動かす。Cmd のファイルは変えない）", "終わったら、短く言い返す。"])
     return Template("timer", prompt, got)

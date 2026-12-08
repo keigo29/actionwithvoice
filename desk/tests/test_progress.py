@@ -11,7 +11,7 @@ class ProgressTest(unittest.TestCase):
         progress.set_sink(None)
 
     def test_tool_lines(self):
-        self.assertEqual(progress.tool("Read", {"file_path": "/a/b/デイリー.md"}), "読んでいます：デイリー.md")
+        self.assertEqual(progress.tool("Read", {"file_path": "/a/b/デイリー.md"}), "読んでいます：b／デイリー.md")
         self.assertEqual(progress.tool("Edit", {"file_path": "x/index.html"}), "書きかえています：index.html")
         self.assertIn("「天気」", progress.tool("WebSearch", {"query": "天気"}))
         self.assertEqual(progress.tool("WebFetch", {"url": "https://example.com/a?b"}), "ページを読んでいます：example.com")
@@ -32,7 +32,7 @@ class ProgressTest(unittest.TestCase):
                      {"type": "tool_use", "name": "Read", "input": {"file_path": "/x/Inbox.md"}}]}}),
                  json.dumps({"type": "result", "subtype": "success", "result": "はい。"})]
         brain.parse_stream(lines, lambda t: None)
-        self.assertEqual(got, ["読んでいます：Inbox.md"])
+        self.assertEqual(got, ["読んでいます：x／Inbox.md"])
 
     def test_answer_line_carries_steps(self):
         st = [{"text": "Claude に頼みました", "sec": 0}, {"text": "まとめました", "sec": 3.2}]

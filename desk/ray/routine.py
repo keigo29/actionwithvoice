@@ -38,6 +38,7 @@ LOUD_RE = re.compile(r"^声かけ(?:を)?(?:して|再開|戻して)[。.!！]?$
 MORNING_RE = re.compile(r"^(?:おはよう(?:ございます)?|朝のまとめ(?:を)?(?:お願い|して|教えて)?)[。.!！]?$")
 
 MOOD_Q = "今日もおつかれさまでした。今日の気分は、5段階でいくつですか？"
+MOOD_AGAIN_Q = "さっきの続きです。今日の気分は、5段階でいくつですか？"
 SLEEP_Q = "ゆうべは何時に寝て、何時に起きましたか？"
 KANJI = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5}
 KANA = {"いち": 1, "に": 2, "さん": 3, "よん": 4, "し": 4, "ご": 5}
@@ -102,7 +103,16 @@ def weather_part(cfg: dict, today: dt.date) -> str:
     pop = max((h["pop"] for h in day), default=0)
     s = f"おはようございます。今日の{w['place']}は{sky[0][0] + '、' if sky else ''}最高{w['max']}度、最低{w['min']}度です。"
     if pop >= 30:
-        s += f"雨の確率は{pop}パーセントです。" + ("傘を持っていくと安心です。" if pop >= 50 else "")
+        # 空模様は一日でいちばん多い天気、確率は一日の最大なので、「晴れ」と「雨100パーセント」が並んでいた（2026-12-08）
+        # 雨の時間が一日の半分より短ければ、その時間帯を言う
+        wet = [h for h in day if h["pop"] >= min(50, pop)]
+        if wet and len(wet) * 2 < len(day):
+            a, b = int(wet[0]["time"][:2]), int(wet[-1]["time"][:2])
+            when = f"{a}時ごろ" if a == b else f"{a}時から{b}時ごろ"
+            s += f"{when}に、雨の確率が{pop}パーセントになります。"
+        else:
+            s += f"雨の確率は{pop}パーセントです。"
+        s += "傘を持っていくと安心です。" if pop >= 50 else ""
     return "@画面 weather " + json.dumps({"date": today.isoformat()}) + "\n" + s
 
 
@@ -113,9 +123,13 @@ def todos_part(root: Path, within: int = 3) -> str:
         s = f"期限が{within}日以内のやることはありません。"
     else:
         late = sum(1 for i in items if i.get("overdue"))
-        s = f"期限が{within}日以内のやることは{len(items)}つです。"
-        if late:
-            s += f"そのうち{late}つは、期限を過ぎています。"
+        # 「12つ」とは言わない。全部が期限切れなら「3日以内の」と言わず1文にまとめる（2026-12-08）
+        if late == len(items):
+            s = f"期限を過ぎたやることが{templates.count(late)}あります。"
+        else:
+            s = f"期限が{within}日以内のやることは{templates.count(len(items))}です。"
+            if late:
+                s += f"そのうち{templates.count(late)}は、期限を過ぎています。"
         s += f"いちばん近いのは、{items[0]['title']}です。"
     return "@画面 todos " + json.dumps({"due_within": within}) + "\n" + s
 
@@ -153,10 +167,21 @@ class State:
         with self.lock:
             return key in self._day(day)["done"]
 
-    def mark(self, day: str, key: str) -> None:
+    def mark(self, day: str, key: str, now: dt.datetime | None = None) -> None:
         with self.lock:
-            self._day(day)["done"].append(key)
+            d = self._day(day)
+            d["done"].append(key)
+            if now is not None:  # いつ済ませたか（聞き直しまでの間を数える）
+                d.setdefault("at", {})[key] = now.isoformat()
             self._save()
+
+    def when(self, day: str, key: str, default: dt.datetime) -> dt.datetime:
+        with self.lock:
+            v = self._day(day).get("at", {}).get(key)
+        try:
+            return dt.datetime.fromisoformat(v) if v else default
+        except ValueError:
+            return default
 
     def quiet(self, day: str) -> bool:
         with self.lock:
@@ -220,13 +245,17 @@ class Routine:
         self._sync_timers(now)  # 画面のタイマーを、変わったときだけ更新する
         for it in self.rem.due(now, "timer"):
             what = it.get("what") or ""
-            line = f"タイマーです。{what + 'の時間です。' if what else '時間になりました。'}"
-            sent = self._push(line, title="タイマー", tag="timer-" + it["id"])
+            if it.get("clock"):  # 時刻のアラーム：「タイマーです」とは言わず、時刻を言う（2026-12-08）
+                at = dt.datetime.fromisoformat(it["at"])
+                line, title = f"{at.hour}時{'半' if at.minute == 30 else f'{at.minute}分' if at.minute else ''}です。アラームの時間です。", "アラーム"
+            else:
+                line, title = f"タイマーです。{what + 'の時間です。' if what else '時間になりました。'}", "タイマー"
+            sent = self._push(line, title=title, tag="timer-" + it["id"])
             ring = it.get("alarm", self.cfg.get("timer", {}).get("alarm", True))
             if self.a.idle():
                 self.rem.mark(it["id"])
                 self._sync_timers(now)
-                self.a.announce(line, title="タイマー", source="ray")
+                self.a.announce(line, title=title, source="ray")
                 if ring:
                     self.alarm.start(it["id"], what)  # 話し終えてから、止めるまでくり返す
                 return "timer"
@@ -298,12 +327,24 @@ class Routine:
             return None
         ev = self.c.get("evening", {})
         if ev.get("enabled", True) and not self.state.done(day, "evening") and hm(ev.get("at", "22:00")) <= t < hm(ev.get("until", "23:59")):
-            self.state.mark(day, "evening")
+            self.state.mark(day, "evening", now)
             daily = daily_text(Path(self.cfg["cmd_dir"]), now.date())
             if daily is not None and re.search(r"^\s*-\s+気分", daily, re.M):
                 return None  # もう書いてある
             self.a.ask_back(MOOD_Q, "mood", title="夜のふりかえり")
             return "evening"
+        # 答えがないまま流れたら、again_min 分あとに一度だけ聞き直す（2026-12-07：22時32分に聞いて、答えずに別の話になった）
+        again = int(ev.get("again_min", 30))
+        first = dt.datetime.combine(now.date(), hm(ev.get("at", "22:00")))
+        if (ev.get("enabled", True) and again > 0 and self.state.done(day, "evening") and not self.state.done(day, "evening-again")
+                and (first + dt.timedelta(minutes=again)).time() <= t < hm(ev.get("until", "23:59"))
+                and self.state.when(day, "evening", first) + dt.timedelta(minutes=again) <= now):
+            self.state.mark(day, "evening-again")
+            daily = daily_text(Path(self.cfg["cmd_dir"]), now.date())
+            if daily is None or re.search(r"^\s*-\s+気分", daily, re.M):
+                return None  # 答えてくれた（デイリーが無い日は聞かない）
+            self.a.ask_back(MOOD_AGAIN_Q, "mood", title="夜のふりかえり")
+            return "evening-again"
         return None
 
     def _remind_due(self, now: dt.datetime, here: bool) -> str | None:

@@ -58,7 +58,7 @@ class MorningTest(Base):
         self.idle[0] = 5
         self.assertEqual(self.r.tick(), "morning")
         said = " ".join(self.s.said)
-        self.assertIn("最高15度、最低7度です。雨の確率は60パーセントです。傘を持っていくと安心です。", said)
+        self.assertIn("最高15度、最低7度です。15時ごろに、雨の確率が60パーセントになります。傘を持っていくと安心です。", said)
         self.assertIn("今日の予定は2つです。", said)
         self.assertIn("期限が3日以内のやることは1つです。いちばん近いのは、資料を送るです。", said)
         self.assertIn(routine.SLEEP_Q, said)
@@ -205,12 +205,34 @@ class TimerTest(Base):
         self.assertIsNone(p("今日の予定を教えて"))
         self.assertEqual(reminders.say_dur(90), "1分30秒")
 
+    def test_misheard_timer_and_restart(self):
+        # 空耳の「タイム」もタイマーとして受ける。「止めて、スタート」は始め直す（2026-12-08）
+        from ray import reminders
+        p = reminders.parse_timer
+        self.assertEqual(p("5分のタイムはけど")["seconds"], 300)
+        self.assertEqual(p("10秒のタイムを設定")["seconds"], 10)
+        self.assertIsNone(p("タイムラインを見せて"))
+        self.assertEqual(p("5分ものタイマーストップ、スタート"), {"op": "restart", "seconds": 300, "label": ""})
+        self.assertEqual(p("5分のタイマー止めて"), {"op": "cancel"})
+        self.a.actions.run("5分タイマー")
+        self.assertEqual(self.a.actions.run("5分のタイマーストップ、スタート").text, "タイマーを止めて、5分のタイマーを始めました。")
+        self.assertEqual(len(self.r.rem.upcoming(self.t[0], "timer")), 1)
+        self.a.actions.run("1分タイマー")
+        self.assertEqual(self.a.actions.run("タイマー止めて").text, "タイマーを2つ止めました。")
+
+    def test_clock_alarm_says_the_time(self):
+        self.a.actions.run("6時半にアラームをかけて")
+        self.t[0] = self.t[0].replace(hour=6, minute=30) + dt.timedelta(days=1)
+        self.r.timer_tick(self.t[0])
+        self.assertEqual(self.s.said[-1], "6時半です。アラームの時間です。")
+        self.a.stop_alarm()
+
     def test_set_ask_cancel_and_ring_to_the_second(self):
         done = self.a.actions.run("3分タイマー")
         self.assertEqual(done.text, "3分のタイマーを始めました。")
         self.t[0] = self.t[0] + dt.timedelta(seconds=30)
         self.assertEqual(self.a.actions.run("タイマーあと何分？").text, "あと2分30秒です。")
-        self.assertEqual(self.a.actions.run("タイマー止めて").text, "タイマーを止めました。")
+        self.assertEqual(self.a.actions.run("タイマー止めて").text, "3分のタイマーを止めました。")  # 何を止めたかを言う
         self.assertEqual(self.a.actions.run("タイマー止めて").text, "動いているタイマーはありません。")
 
         self.a.actions.run("1分タイマー")
@@ -271,7 +293,7 @@ class TimerTest(Base):
         self.a.stop_alarm()
         self.a.actions.run("3分タイマー")
         self.assertEqual(self.a.actions.run("タイマー一時停止").text, "タイマーを一時停止しました。")
-        self.assertEqual(self.a.actions.run("タイマー止めて").text, "タイマーを止めました。")  # 一時停止中も消せる
+        self.assertEqual(self.a.actions.run("タイマー止めて").text, "3分のタイマーを止めました。")  # 一時停止中も消せる
 
     def test_screen_gets_running_timers_only_on_change(self):
         sets = []
@@ -316,6 +338,23 @@ class EveningTest(Base):
 
     def test_skips_when_mood_already_written(self):
         self.daily.write_text("## メモ\n- 気分 3/5\n", encoding="utf-8")
+        self.assertIsNone(self.r.tick())
+
+    def test_asks_again_once_when_not_answered(self):
+        # 答えないまま別の話になったら、30分あとに一度だけ聞き直す（2026-12-08）
+        self.assertEqual(self.r.tick(), "evening")
+        self.at(22, 20)
+        self.assertIsNone(self.r.tick())
+        self.at(22, 36)
+        self.assertEqual(self.r.tick(), "evening-again")
+        self.assertEqual(self.s.said[-1], routine.MOOD_AGAIN_Q)
+        self.at(23, 10)
+        self.assertIsNone(self.r.tick())             # 聞き直すのは一度だけ
+
+    def test_no_second_ask_after_answer(self):
+        self.r.tick()
+        self.a.handle_text("4かな")
+        self.at(22, 40)
         self.assertIsNone(self.r.tick())
 
     def test_answer_too_late_is_a_normal_question(self):

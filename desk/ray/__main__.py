@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import errno
 import importlib.util
 import json
 import os
@@ -396,8 +397,16 @@ def run(cfg: dict, use_ui: bool) -> None:
                 vision.start()
             assistant.vision = vision
             local["gesture"] = lambda on: assistant.set_gesture(on, quiet=True)
-        serve(hub, cfg["ui"]["port"], on_notify=assistant.notify if notify else None, notify_cfg=cfg["notify"],
-              local=local, vision=vision if show else None, chat=cfg["ui"].get("chat_dir") if show else None)
+        try:
+            serve(hub, cfg["ui"]["port"], on_notify=assistant.notify if notify else None, notify_cfg=cfg["notify"],
+                  local=local, vision=vision if show else None, chat=cfg["ui"].get("chat_dir") if show else None)
+        except OSError as e:
+            if e.errno != errno.EADDRINUSE:
+                raise
+            # 2026-12-08：もう動いている Ray があるのに、もう1つ起動しようとして長いエラーが出た
+            print(f"Ray はもう動いています（{cfg['ui']['port']} 番を使っています）。動いている Ray をそのまま使うか、"
+                  "止めてから起動してください。")
+            sys.exit(1)
     if notify:
         print(f"n8n からの知らせを受けます：POST http://127.0.0.1:{cfg['ui']['port']}/notify")
         listen = cfg["notify"].get("listen", "")

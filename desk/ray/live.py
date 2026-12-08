@@ -196,6 +196,7 @@ class LiveDesk:
         """カメラモードに入る。読み上げが終わってからマイクを開ける（自分の声を Gemini に聞かせないため）"""
         why = self.available()
         if why:
+            print(f"🔊 {why}")
             self.speaker.say(why)
             self.hub.set(state="idle", question=question, answer=why, text="")
             return why
@@ -204,6 +205,7 @@ class LiveDesk:
             n, self.active, self.memos = self.id, True, 0
         said = "カメラで見ますね。終わるときは、終わりと言ってください"
         self.hub.set(state="thinking", question=question, text="カメラモードを始めます…", scene=None)
+        print(f"🔊 {said}")  # ログとチャットの会話にも残す（2026-12-07：言っていたのに、ログでは無言に見えた）
         self.speaker.say(said)
 
         def go():
