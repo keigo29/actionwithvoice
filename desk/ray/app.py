@@ -15,7 +15,7 @@ import re
 from . import alarm as alarm_mod
 from . import actions, canned, progress, cmdlog, guard, live, n8n, routine, scenes, shots, speech, stt, visuals
 from .audio import MIN_SEC, duration, save_wav
-from .brain import RESET_RE, Result, classify_reply, is_confirm
+from .brain import RESET_RE, Result, classify_reply, describe_denied, is_confirm
 
 SOURCE_SHOTS = 3  # 調べたページの一覧で写真を撮る数（1件 数秒かかるので上位だけ）
 
@@ -603,6 +603,14 @@ class Assistant:
                 if steps:
                     steps.append({"text": "まとめました", "sec": round(time.monotonic() - t0, 1)})
         raw = res.answer
+        # 許可がなくて操作を断られたのに、頭脳が「確認です。」の形で聞かなかったとき：Ray が代わりに聞いて、確認待ちにする。
+        # （「はい」を受けて、次の1回だけ全部のコマンドを許す仕組みは、返事が「確認です。」で始まらないと働かない。どの頭脳でも同じにする 2026-12-08）
+        denied = getattr(res, "denied", None)
+        if denied and not confirmed and not res.is_error and not is_confirm(raw):
+            ask = describe_denied(denied)
+            raw = (raw.rstrip() + "\n" if raw.strip() else "") + ask
+            res.answer = raw
+            on_text(ask)
         if not res.is_error and not hit and not done:
             self.last_qa = (question, raw)
         res.answer = guard.to_japanese(scenes.strip_directives(raw)) or raw

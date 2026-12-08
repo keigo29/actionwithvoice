@@ -270,6 +270,34 @@ class Result:
     rewrite: dict | None = None  # Claude に回す前のプロンプト変換の記録（rewrite.py）
     search: dict | None = None   # 調べものの経路と結果（search.py）
     usage: dict | None = None    # 実際に使った量（トークン・時間・往復の回数）。プロンプトの効率を確かめる用（promptcheck.py）
+    denied: list = field(default_factory=list)  # 許可がなくて断られた操作（tool_name・tool_input）。確認待ちにする元（2026-12-08）
+
+
+def describe_denied(denied: list) -> str:
+    """断られた操作を、持ち主に聞く1文にする（日本語だけ。声でも読めるように）"""
+    what: list[str] = []
+    for d in denied or []:
+        name = str((d or {}).get("tool_name") or "")
+        inp = (d or {}).get("tool_input") or {}
+        cmd = str(inp.get("command") or "") if isinstance(inp, dict) else ""
+        if name == "Bash":
+            if re.search(r"\bgit\b.*\bpush\b", cmd):
+                s = "変更をギットハブに送る"
+            elif "launchctl" in cmd or "kickstart" in cmd:
+                s = "レイを再起動する"
+            elif re.search(r"\bgit\b.*\bcommit\b", cmd):
+                s = "変更をコミットする"
+            elif re.search(r"\b(rm|mv)\b", cmd):
+                s = "ファイルを消す、または動かす"
+            else:
+                s = "コマンドを動かす"
+        elif name in ("Edit", "MultiEdit", "Write", "NotebookEdit"):
+            s = "ファイルを書きかえる"
+        else:
+            s = "許可のいる操作をする"
+        if s not in what:
+            what.append(s)
+    return f"確認です。{'と'.join(what) or '許可のいる操作をする'}ことをします。よいですか？"
 
 
 _SENT_END = re.compile(r"[。？！?!\n]")
@@ -372,6 +400,7 @@ def parse_stream(lines: Iterable[str], on_text: Callable[[str], None]) -> Result
         elif ev.get("type") == "result":
             sents.finish()
             res.is_error = bool(ev.get("is_error")) or ev.get("subtype") != "success"
+            res.denied = [d for d in (ev.get("permission_denials") or []) if isinstance(d, dict)]
             u = ev.get("usage") or {}
             res.usage = {
                 "input": u.get("input_tokens", 0),

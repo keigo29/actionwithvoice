@@ -80,6 +80,19 @@ class RouteTest(unittest.TestCase):
             self.assertEqual(res.by, "claude", q)
         self.assertEqual(cx.calls, [])
 
+    def test_permission_work_goes_to_claude(self):
+        # 送る・再起動などは Codex の囲いの中ではできない。Claude へ（断られたら Ray が確認待ちにする）（2026-12-08）
+        h, claude, cx, _ = make()
+        for q in ["関数のバグを直してプッシュして", "このコードを直したら再起動して"]:  # 手順を聞くだけの「ギット」は、ここに入れない
+            self.assertEqual(h.ask(q, lambda t: None).by, "claude", q)
+        self.assertEqual(cx.calls, [])
+
+    def test_codex_blocked_answer_goes_to_claude(self):
+        h, claude, cx, _ = make()
+        cx.ask = lambda text, on_text, history=None, **kw: brain.Result(
+            answer="許可がなくて実行できませんでした。", spoken=["許可がなくて実行できませんでした。"], by="codex")
+        self.assertEqual(h.ask("関数のバグを直して", lambda t: None).by, "claude")
+
     def test_codex_failure_falls_back_to_claude(self):
         h, claude, cx, _ = make(cx=FakeCodex(fail=True))
         res = h.ask("このコードのバグを探して", lambda t: None)

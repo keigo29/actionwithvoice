@@ -40,5 +40,25 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(item["steps"], st)
 
 
+class DeniedTest(unittest.TestCase):
+    """許可がなくて断られた操作を、Ray が「確認です。」の形で聞き直す（2026-12-08）"""
+
+    def test_denials_are_read_from_result(self):
+        lines = [json.dumps({"type": "result", "subtype": "success", "result": "送れませんでした。",
+                             "permission_denials": [{"tool_name": "Bash", "tool_input": {"command": "git -C /x push"}}]})]
+        res = brain.parse_stream(lines, lambda t: None)
+        self.assertEqual(len(res.denied), 1)
+
+    def test_question_is_a_confirm(self):
+        q = brain.describe_denied([{"tool_name": "Bash", "tool_input": {"command": "git -C /x push"}},
+                                   {"tool_name": "Bash", "tool_input": {"command": "launchctl kickstart -k gui/501/a"}}])
+        self.assertEqual(q, "確認です。変更をギットハブに送るとレイを再起動することをします。よいですか？")
+        self.assertTrue(brain.is_confirm("送れませんでした。\n" + q))
+
+    def test_no_denials(self):
+        res = brain.parse_stream([json.dumps({"type": "result", "subtype": "success", "result": "はい。"})], lambda t: None)
+        self.assertEqual(res.denied, [])
+
+
 if __name__ == "__main__":
     unittest.main()

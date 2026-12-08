@@ -43,7 +43,12 @@ SEARCH_HANDOFF = "@検索"  # 無料枠が「ウェブで今の情報を調べ�
 CONNECTING = "クロードに接続します。"  # Claude を起動するあいだに言うひとこと
 CONNECTING_CODEX = "コーデックスに接続します。"
 # Codex が長くかかるときの、時間稼ぎの一言（かかった秒数, 言うこと）
-CODEX_WAIT_WORDS = [(20, "まだ調べています。"), (50, "もう少しかかります。そのままお待ちください。")]
+# 許可がいる操作（送る・再起動・消すなど）は、Codex の囲いの中ではできない。Codex では受けず Claude へ回す。
+# Claude は許可のない操作を断られると、Ray が「確認です。」を足して確認待ちにする（brain.describe_denied）。どの頭脳でも同じ確認になる（2026-12-08）
+NEEDS_PERMISSION_RE = re.compile(r"プッシュ(?:して|を)|push\s*して|再起動|起動し直|kickstart|launchctl|コミットして|削除して|消して|rm\s|sudo")
+# Codex 自身が「許可がなくてできなかった」と答えたとき（これも答えにせず Claude へ）
+CODEX_BLOCKED_RE = re.compile(r"許可(?:が|を)?(?:ない|なく|され|必要|求め)|権限(?:が)?(?:ない|なく|足り)|拒否され|書き込めませ|実行できませんでした|ネットワーク(?:に|が)?(?:つなが|接続でき)")
+CODEX_WAIT_WORDS =[(20, "まだ調べています。"), (50, "もう少しかかります。そのままお待ちください。")]
 CLAUDE_LIMIT = "クロードが使える量の上限に達しました。お金や予定の話は、上限が戻ってから聞いてください。"
 WEEKDAYS = "月火水木金土日"
 
@@ -1693,6 +1698,9 @@ class HybridBrain:
         Ray のフォルダ（self）で動くときは、Claude と Cmd の Codex が答えたもの（お金・予定などを含みうる）を渡さない"""
         if self.cut.is_set() or self._codex_resting():
             return None
+        if NEEDS_PERMISSION_RE.search(text):
+            print("（許可のいる操作なので、Codex ではなく Claude に回します）")
+            return None
         if where == "self":
             history = [(q, a) for q, a, by in self.history if by not in ("claude", "codex_cmd")]
         on_text(CONNECTING_CODEX)
@@ -1719,6 +1727,9 @@ class HybridBrain:
             return None  # 回す合図は答えではない：読み上げずに Claude へ（2026-12-07）
         if "書き換えが必要な頼みでした" in res.answer:
             return None  # 中身のない返事：次の担当（Claude）へ
+        if CODEX_BLOCKED_RE.search(res.answer):
+            print("（Codex が「許可がなくてできない」と返しました。Claude に回します）")
+            return None
         self.codex_limited_at = None
         by = "codex_cmd" if where == "cmd" else "codex"
         print(f"（Codex{'（Cmd）' if where == 'cmd' else ''}で答えました）")
