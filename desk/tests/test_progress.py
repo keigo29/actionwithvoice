@@ -55,6 +55,12 @@ class DeniedTest(unittest.TestCase):
         self.assertEqual(q, "確認です。変更をギットハブに送るとレイを再起動することをします。よいですか？")
         self.assertTrue(brain.is_confirm("送れませんでした。\n" + q))
 
+    def test_confirm_survives_candidate_line(self):
+        # 声の整形で「候補：」が「候補、」になっても、確認の問いかけとして読む
+        self.assertTrue(brain.is_confirm("確認です。送ることをします。よいですか？\n候補：はい｜やめておく"))
+        self.assertTrue(brain.is_confirm("確認です。送ることをします。よいですか？候補、はい｜やめておく"))
+        self.assertFalse(brain.is_confirm("送りました。候補：はい｜いいえ"))
+
     def test_no_denials(self):
         res = brain.parse_stream([json.dumps({"type": "result", "subtype": "success", "result": "はい。"})], lambda t: None)
         self.assertEqual(res.denied, [])

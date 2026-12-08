@@ -626,7 +626,7 @@ class Assistant:
         if res.is_error and not res.spoken:
             on_text(res.answer)
         outside = bool(done) and done.log.get("name") == "n8n"  # 外の返事の「〜しますか？」への「はい」を、Claude への許可にしない
-        self.awaiting_confirm = (not res.is_error) and not outside and is_confirm(res.answer)
+        self.awaiting_confirm = (not res.is_error) and not outside and (is_confirm(res.answer) or is_confirm(raw))
         self.log(self.cfg, question, res.answer,
                  extra={"raw": raw if raw.strip() != res.answer else "", "trimmed": budget.overflow,
                         "brain": getattr(res, "by", ""), "rewrite": getattr(res, "rewrite", None),

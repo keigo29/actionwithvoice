@@ -152,7 +152,8 @@ def classify_reply(text: str) -> str:
 
 def is_confirm(answer: str) -> bool:
     """確認の問いかけか。報告のあとに「確認です。…よいですか？」が続く返事も、確認として扱う"""
-    a = re.sub(r"\n\s*候補[：:][^\n]*$", "", answer.strip()).strip()  # チャットの最後の「候補：…」の行は、問いかけの外
+    # チャットの最後の「候補：…」の行は、問いかけの外。声の整形で「候補、…」（コロンが読点）になった形も同じ扱い（2026-12-08：確認待ちにならなかった）
+    a = re.sub(r"\s*候補[：:、,][^\n]*$", "", answer.strip()).strip()
     if a.startswith(CONFIRM_PREFIX):
         return True
     return CONFIRM_PREFIX in a and a.rstrip("」』）) ").endswith(("よいですか？", "よいですか?", "いいですか？", "いいですか?"))
