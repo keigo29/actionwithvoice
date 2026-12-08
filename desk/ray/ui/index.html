@@ -752,6 +752,8 @@
   body.remote #usage .uh:only-child, body.remote #usage .uh + .rs:last-child { margin: 0; }
   body.remote #home { gap: 16px; overflow: hidden; }
   body.remote #home { justify-content: flex-start; padding-top: calc(env(safe-area-inset-top) + 56px); }
+  /* スマホのタイマーの札：円より上（上の余白の中）の真ん中に置く */
+  body.remote #tchip-home { top: calc(env(safe-area-inset-top) + 4px); right: auto; left: 50%; transform: translateX(-50%); }
   body.remote #home-progress { display: none; order: 5; margin-top: 0; width: min(100%, 520px); max-height: 28vh; overflow: hidden auto; }
   body.remote #home-progress.on { display: block; }
   /* スマホのログは、1行に収まらない分を折り返して、全部読めるようにする */
@@ -2974,8 +2976,12 @@ if (REMOTE) {  // 裏に回して戻ったとき：切れたままのことが�
     document.body.classList.toggle("keys", !!keys);
     if (keys) document.body.style.setProperty("--vh", `${Math.round(vv.height)}px`); else document.body.style.removeProperty("--vh");
     window.scrollTo(0, 0);
+    // iPhone はキーボードを出すとき、見える範囲を下へずらす。その分だけ画面も下げて、入力欄をキーボードの上に置く
+    if (keys && vv.offsetTop > 0) document.body.style.top = `${Math.round(vv.offsetTop)}px`; else document.body.style.removeProperty("top");
   };
   if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); }
+  // 入力欄を押した直後は、キーボードが上がりきる前なので、少しの間くり返し合わせる
+  $("ask").addEventListener("focus", () => { [0, 60, 150, 300, 500, 800].forEach((ms) => setTimeout(fit, ms)); });
 }
 </script>
 </body>
