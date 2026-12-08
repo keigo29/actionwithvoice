@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import progress, recall, visuals
+from . import news, progress, recall, visuals
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .aider import AiderBrain
@@ -1336,6 +1336,17 @@ class HybridBrain:
         """調べもの：ふだんは検索 API → Gemini 無料枠で要約。要約できなければ Claude
         深い検索と、検索 API が使えないときは、これまでどおり Gemini の検索。だめなら Claude（WebSearch）"""
         deep = needs_deep_search(text)
+        if (self.cfg.get("news") or {}).get("voice") and news.is_plain_news_ask(text):
+            # 「ニュース教えて」：RSS から、重要な一般ニュース → 選んだ用語・別の出どころの知らせの順に話す（検索 API を使わない）
+            try:
+                lines = news.voice_digest(Path(self.cfg["cmd_dir"]).expanduser())
+            except Exception as e:  # noqa: BLE001 読めなければ、これまでどおり検索で答える
+                print(f"RSS のニュースを読めませんでした：{e}")
+                lines = []
+            if lines:
+                for s in lines:
+                    on_text(s)
+                return self._done(text, "".join(lines), "news", search={"route": "rss"}), {"route": "rss"}
         if not deep:
             found = self.search.ask(text, history, on_text)
             search_log = found.log

@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import actions, visuals
+from . import actions, news, visuals
 
 PULL_SEC = 60
 TITLE_MAX = 200
@@ -61,6 +61,8 @@ class Views:
             from .diary import Diary
             diary = Diary(cfg, save=save, pull=pull)
         self.diary = diary  # 記録タブの日記（行った場所とデイリー）
+        self.news = news.SHARED
+        self.exported = -1e9
         self.pulled = -1e9
         self.lock = threading.Lock()
 
@@ -75,7 +77,7 @@ class Views:
 
     def get(self, kind: str, params: dict) -> dict | None:
         fn = {"calendar": self.calendar, "todos": self.todos, "money": self.money, "workout": self.workout,
-              "diary": self.diary.day, "diary-photo": self.photo,
+              "diary": self.diary.day, "news": self.news_view, "diary-photo": self.photo,
               "diary-setup": lambda p: self.diary.setup()}.get(kind)
         if not fn:
             return None
@@ -84,6 +86,30 @@ class Views:
             return fn(params)
         except Exception as e:  # noqa: BLE001 1つのタブが読めなくても、ほかは動く
             return {"error": f"読めませんでした（{e}）"}
+
+    def news_view(self, params: dict) -> dict:
+        d = self.news.get(news.read_settings(self.root))
+        # 読んだニュースを Cmd の Data/news.json に置く（1時間に1回まで。コミットを増やしすぎない）
+        if d["items"] and self.clock() - self.exported >= news.EXPORT_SEC:
+            self.exported = self.clock()
+            try:
+                with self.lock:
+                    p = news.export_json(self.root, d)
+                self.save(self.cfg, p, "RayChat：ニュースのデータを更新")
+            except OSError as e:
+                print(f"ニュースのデータを Cmd に置けませんでした：{e}")
+        return d
+
+    def news_save(self, d: dict) -> tuple[bool, str]:
+        """選んだ出どころ・用語を Notes/ニュースの設定.md に書く"""
+        s, why = news.clean_settings(d)
+        if s is None:
+            return False, why
+        with self.lock:
+            self.pull(self.root)
+            p = news.write_settings(self.root, s)
+        self.save(self.cfg, p, "RayChat：ニュースの設定を変える")
+        return True, ""
 
     def calendar(self, params: dict) -> dict:
         month = _month(params.get("month"))

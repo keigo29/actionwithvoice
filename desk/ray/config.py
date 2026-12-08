@@ -128,6 +128,8 @@ DEFAULTS: dict = {
              "model": "", "key_env": "OPENROUTER_API_KEY", "daily_limit": 45, "reset_hour": 9},
         ],
     },
+    # 声のニュース（news.py）：「ニュース教えて」に、RSS から重要な一般ニュース → 選んだ用語・別の出どころの知らせの順で答える
+    "news": {"voice": True},
     # 検索の受け皿（search.py）：検索 API（Tavily）で取り → Gemini 無料枠で要約 → だめなら Claude
     # 鍵は環境変数 TAVILY_API_KEY か、config.toml の api_key（config.toml は Git に入らない）
     "search": {
@@ -159,6 +161,8 @@ DEFAULTS: dict = {
         "mirror": True,          # 映像を鏡のように左右反転して見せる（カメラを上から机に向けるときは false）
         "vision_model": "lite2",  # 物の見分け役：lite2（似た物を見分けやすい）／lite0（軽い）
         "vision": True,          # 画面の中で物と手を見つけて枠を出す（MediaPipe。最初に約30MB取ってくる。映像は外に送らない）
+        "photo": True,           # 「メモして」のとき、そのときの映像を1枚、写真としてノートに添える（Cmd の中に置く）
+        "recall": False,         # true にすると、過去の「カメラで相談.md」の行を Google に渡して思い出せる（既定は渡さない）
     },
     # 手で操作するモード：「手で操作して」で、カメラで手の形を見て Ray を動かす（👍 はい・👎 いいえ・✋ 止める・左右に払って次／前）
     # カメラは Mac の中だけで使う（映像は外に送らない）。手が見えないまま idle_minutes 分たつと止まる

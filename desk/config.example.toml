@@ -93,8 +93,11 @@ health_outside = false       # 体調の記録を無料枠に渡さない（2026
 # key_env = "OPENROUTER_API_KEY"
 # daily_limit = 45
 
+[news]
+voice = true                 # 「ニュース教えて」に、RSS の重要な一般ニュース → 選んだ用語の知らせ の順で答える（出どころ・用語は RayChat のニュースタブで選ぶ）
+
 [search]
-enabled = true               # 調べものは検索 API（Tavily）で取り、Gemini 無料枠で要約する（だめなら Claude）
+enabled = true              # 調べものは検索 API（Tavily）で取り、Gemini 無料枠で要約する（だめなら Claude）
 api_key = ""                 # Tavily の鍵。環境変数 TAVILY_API_KEY でもよい（config.toml は Git に入らない）
 near = ""                    # 「近く」と言ったときの場所（例 "上星川駅"）。空なら [weather] place。検索の言葉として外に出る
 monthly_limit = 1400         # Tavily のプラン（月1,500クレジット）より少し手前で止める
@@ -125,6 +128,8 @@ max_minutes = 30             # 1回の長さの上限
 mirror = true                # 映像を鏡のように左右反転して見せる（カメラを上から机に向けるときは false）
 vision = true                # 画面の中で物と手を見つけて枠を出す
 vision_model = "lite2"       # 物の見分け役：lite2（スマホとリモコンのような似た物を見分けやすい）／lite0（軽い）（MediaPipe。最初に約30MB取ってくる。映像は外に送らない）
+photo = true                 # 「メモして」のとき、そのときの映像を1枚、写真としてノートに添える（Cmd の中に置く）
+recall = false               # true にすると、過去の「カメラで相談.md」の行を Google に渡して思い出せる（既定は渡さない）
 
 [gesture]
 enabled = true               # 「手で操作して」で、👍 はい・👎 いいえ・✋ 止める・左右に払って次／前（カメラは Mac の中だけ）

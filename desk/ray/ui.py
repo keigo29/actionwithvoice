@@ -263,7 +263,9 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             self._command(path, local, self._body())
 
         def _body(self) -> bytes:
-            limit = 12 * 1024 * 1024 if self.path.split("?", 1)[0] in ("/api/image", "/api/audio") else 262144  # カメラモードの会話の記録も受ける
+            route = self.path.split("?", 1)[0]
+            # カメラモードの会話の記録も受ける。写真つきのメモは JPEG（400KB まで）を base64 にして送るので大きめ
+            limit = 12 * 1024 * 1024 if route in ("/api/image", "/api/audio") else 786432 if route == "/api/live/memo" else 262144
             n = min(int(self.headers.get("Content-Length") or 0), limit)
             return self.rfile.read(n) if n > 0 else b""
 
@@ -328,6 +330,8 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                                        str(d.get("raw") or ""), d.get("done") is True)
             elif kind == "todo/add":
                 ok, msg = views.add(str(d.get("text") or ""), str(d.get("due") or ""))
+            elif kind == "news/set":
+                ok, msg = views.news_save(d)
             elif kind == "place" and getattr(views, "diary", None) is not None:  # 日記の行った場所の名前を直す
                 ok, msg = views.diary.rename(str(d.get("date") or ""), d.get("i"), str(d.get("name") or ""), str(d.get("link") or ""))
             else:
@@ -528,7 +532,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             if path == "/api/location" and (remote or local):
                 self._location(remote or local)
                 return
-            live_paths = ("/api/live/token", "/api/live/memo", "/api/live/end", "/api/live/say") if local and local.get("live") else ()
+            live_paths = ("/api/live/token", "/api/live/memo", "/api/live/todo", "/api/live/recall", "/api/live/end", "/api/live/say") if local and local.get("live") else ()
             live_paths += ("/api/gesture",) if local and local.get("gesture") else ()
             live_paths += ("/api/timer",) if local and local.get("timer") else ()
             chats_path = (path == "/api/chats" or path.startswith(("/api/chats/", "/api/view/", "/api/push/")))

@@ -177,6 +177,7 @@ class RouteTest(Base):
 
     def test_country_retry_and_news_topic(self):
         net = FakeNet(tavily=[400, RAMEN], gemini=[["今日のニュースです。"]])
+        self.cfg["news"]["voice"] = False  # 声のニュース（RSS）を切って、検索 API の経路を確かめる
         h, _ = self.hybrid(net)
         h.ask("今日のニュースを教えて", lambda t: None)
         first, second = net.urls("tavily")[:2]
