@@ -233,6 +233,8 @@ _DUR = re.compile(r"(?:(\d{1,2})時間)?(?:(\d{1,3})分)?(?:(\d{1,3})秒)?")
 _TIMER_SET = re.compile(r"タイマー|(?:\d|間)(?:分|秒)[、\s]*(?:測|計|はか)って")
 _TIMER_CANCEL = re.compile(r"止めて|とめて|キャンセル|消して|やめて|解除|ストップ|リセット")
 _TIMER_ASK = re.compile(r"あと|残り|のこり|何分|なんぷん|どれ(?:くらい|ぐらい)|経過|確認|[？?]")
+# タイマーの「作り・見え方」の話（「タイマーの表示が見えない、なぜ？」）は、残りを聞かれたのではない。Claude に回す（2026-12-08）
+_TIMER_META = re.compile(r"表示|画面|見え|見れ|映|修正|直し|直す|なぜ|なんで|どうして|原因|再起動|バグ|おかしい|出ない|出て|反映|変更|コード|スマホ|パソコン|アプリ")
 _TIMER_MAX = 24 * 3600
 _TIMER_PAUSE = re.compile(r"一時停止|いちじ停止|ポーズ|いったん止め|一旦止め")
 _TIMER_RESUME = re.compile(r"再開|続きから|つづきから|再生")
@@ -295,7 +297,7 @@ def parse_timer(text: str) -> dict | None:
             return {"op": "restart", "seconds": seconds, "label": ""}
         return {"op": "cancel"}
     if seconds <= 0:
-        return {"op": "ask"} if "タイマー" in t and _TIMER_ASK.search(t) else None
+        return {"op": "ask"} if "タイマー" in t and _TIMER_ASK.search(t) and not _TIMER_META.search(t) else None
     if seconds > _TIMER_MAX:
         return None
     label = ""

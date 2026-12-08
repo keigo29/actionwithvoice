@@ -202,6 +202,9 @@ class TimerTest(Base):
         self.assertEqual(p("5分測って")["seconds"], 300)
         self.assertEqual(p("タイマー止めて"), {"op": "cancel"})
         self.assertEqual(p("タイマーあと何分？"), {"op": "ask"})
+        # 作りや見え方の話は、残りを聞かれたのではない（2026-12-08：「表示が見れない？」に残り時間を答えた）
+        self.assertIsNone(p("タイマーの表示が見れない再起動できてないから？"))
+        self.assertIsNone(p("先程のタイマーを表示するみたいな修正を加えたが見えないなぜ？"))
         self.assertIsNone(p("今日の予定を教えて"))
         self.assertEqual(reminders.say_dur(90), "1分30秒")
 
