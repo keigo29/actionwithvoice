@@ -608,14 +608,29 @@
   #liveview.mirror video { transform: scaleX(-1); }  /* 鏡のように見せる（[live] mirror） */
   #liveview canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   #liveview .lvbar { position: absolute; left: 16px; right: 16px; top: 16px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-    padding: 8px 16px; border-radius: 12px; background: rgba(5, 8, 11, .55); border: 1px solid rgba(141, 255, 106, .5);
-    color: #8dff6a; font: 16px/24px var(--font); text-shadow: 0 0 4px rgba(141, 255, 106, .5); }
+    padding: 8px 16px; border-radius: 16px; border: 1px solid rgba(141, 255, 106, .45);
+    /* グラスモーフィズム：すりガラス（後ろの映像と検出の文字をぼかす）＋ふちの光 */
+    background: linear-gradient(135deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .04)), rgba(5, 8, 11, .45);
+    -webkit-backdrop-filter: blur(20px) saturate(160%); backdrop-filter: blur(20px) saturate(160%);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .35);
+    color: #8dff6a; font: 16px/24px var(--font); text-shadow: 0 1px 3px rgba(0, 0, 0, .6), 0 0 4px rgba(141, 255, 106, .5); }
   #liveview .lvbar b { display: flex; align-items: center; gap: 8px; font-weight: 700; }
   #liveview .lvbar svg { color: #8dff6a; flex: none; animation: lvblink 1.6s steps(1) infinite; }
   #liveview .lvbar .lvnote { opacity: .85; }
   #liveview .lvbar #livestat { opacity: .85; }
   #liveview .lvbar #livetime { margin-left: auto; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
   @keyframes lvblink { 50% { opacity: .35; } }
+  #liveview .lvbar #liveflip { display: none; height: 40px; padding: 0 14px; margin-right: 8px; border-radius: 12px; border: 1px solid #8dff6a; background: rgba(255, 255, 255, .08); color: #8dff6a; font: 16px var(--font); cursor: pointer; }
+  body.remote #liveview .lvbar #liveflip { display: inline-block; }
+  #liveview .lvbar #liveend { height: 40px; padding: 0 16px; border-radius: 12px; border: 1px solid #8dff6a; background: rgba(255, 255, 255, .08); color: #8dff6a; font: 16px var(--font); cursor: pointer; }
+  /* iPhone のカメラモード：映像を画面いっぱいに。入力バーは隠す（話しかけるのは Gemini。マイクを押すと止まってしまう） */
+  #camerabtn { display: none; }
+  body.remote #remote #camerabtn { display: grid; order: 1; }
+  body.typing #remote #camerabtn { display: none; }  /* 机の Ray は「カメラで見て」と言う（Mac のカメラ） */
+  body.remote.live-on #remote { display: none; }
+  body.remote.live-on #liveview { margin: 0 0 calc(8px + env(safe-area-inset-bottom)); border-radius: 0; }
+  body.remote #liveview .lvbar { left: 8px; right: 8px; top: calc(8px + env(safe-area-inset-top)); gap: 8px; font-size: 14px; line-height: 20px; }
+  body.remote #liveview .lvbar .lvnote { display: none; }
 
   /* ================= 手で操作するモード（ジェスチャー）。カメラは Mac の中だけ（外に送らない） =================
      Design/共通ルール.md：文字は 16px、余白は 8 の倍数、カードの丸みは 16px、ボタン・帯の丸みは 12px、アイコンは Lucide 24px */
@@ -828,7 +843,7 @@
     <main id="stage"></main>
     <div id="liveview" aria-live="polite"><video id="livecam" muted playsinline autoplay></video><canvas id="livehud"></canvas>
       <div class="lvbar"><b><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>カメラモード</b>
-        <span class="lvnote">映像と声が Google に届いています</span><span id="livestat"></span><span id="livetime">00:00</span></div></div>
+        <span class="lvnote">映像と声が Google に届いています</span><span id="livestat"></span><span id="livetime">00:00</span><button type="button" id="liveflip" aria-label="インカメラと外のカメラを切りかえる">切替</button><button type="button" id="liveend" aria-label="カメラモードを終わる">終わる</button></div></div>
   </div>
 <div id="usage"></div>
 <div id="gesture" aria-live="polite"><video id="gcam" muted playsinline autoplay></video>
@@ -844,6 +859,7 @@
   <div id="micline" role="status" aria-live="polite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg><span></span><i aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></i></div>
   <div id="askbar">
   <button type="button" class="mic" id="mic" title="話す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
+  <button type="button" id="camerabtn" title="カメラで見てもらう" aria-label="カメラで見てもらう"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg></button>
   <button type="button" id="attachbtn" title="画像を添付" aria-label="画像を添付"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
   <input id="imagefile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
   <input id="ask" enterkeyhint="send" placeholder="話すか、ここに書く">
@@ -2236,7 +2252,7 @@ async function record(asked, onEnd) {
 }
 function setupRemote() {
   document.body.classList.add("remote");
-  for (const ev of ["touchend", "click"]) document.addEventListener(ev, (e) => { if (!listening && !e.target.closest("#mic")) unlock(); });  // 最初に触れたとき、起動の音（話すボタンなら鳴らさない）
+  for (const ev of ["touchend", "click"]) document.addEventListener(ev, (e) => { if (!listening && !LIVE.on && !e.target.closest("#mic, #camerabtn")) unlock(); });  // 最初に触れたとき、起動の音（話すボタンなら鳴らさない）
   $("remote").addEventListener("submit", (e) => { e.preventDefault(); unlock(true); send($("ask").value); });
   $("stopbtn").addEventListener("click", () => { stopVoice(); post("/api/stop"); });
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -2459,9 +2475,10 @@ function livePost(path, body) {
     .catch(() => ({ ok: false, error: "Ray につながりません" }));
 }
 function liveFollow(s) {
-  // Ray から届いた live の合図で、始める・止める（iPhone から開いた画面や、裏にあるタブでは始めない）
+  // Ray から届いた live の合図で、始める・止める（裏にあるタブでは始めない）
+  // iPhone の画面（サーバーの Ray）では、iPhone のカメラ・マイク・スピーカーを使う（2026-12-09）
   const L = s.live;
-  if (!L || REMOTE) return;
+  if (!L) return;
   if (L.on && !LIVE.on && L.id !== LIVE.id && !document.hidden) liveStart(L.id);
   else if (!L.on && LIVE.on && L.id === LIVE.id) liveStop(L.reason || "key");
 }
@@ -2478,19 +2495,25 @@ function down16k(f32, rate) {
 }
 async function liveAudio() {
   const AC = window.AudioContext || window.webkitAudioContext;
-  LIVE.outCtx = new AC();   // Gemini の声（24kHz）。大きさを測って、円の内側を光らせる
+  // iPhone は、押したときに鳴らせるようにした音の箱（actx）を使い回す。押した直後でない箱は、鳴らせないことがある
+  const shared = REMOTE && actx ? actx : null;
+  LIVE.outCtx = shared || new AC();   // Gemini の声（24kHz）。大きさを測って、円の内側を光らせる
   LIVE.gain = LIVE.outCtx.createGain(); LIVE.analyser = LIVE.outCtx.createAnalyser(); LIVE.analyser.fftSize = 512;
   LIVE.lvl = new Float32Array(LIVE.analyser.fftSize);
   LIVE.gain.connect(LIVE.analyser); LIVE.analyser.connect(LIVE.outCtx.destination);
-  LIVE.inCtx = new AC();    // マイク（こだま消しずみ）→ 0.1秒ずつ 16kHz で送る
+  LIVE.inCtx = shared || new AC();    // マイク（こだま消しずみ）→ 0.1秒ずつ 16kHz で送る
   await Promise.all([LIVE.outCtx.resume(), LIVE.inCtx.resume()]).catch(() => {});
   const rate = LIVE.inCtx.sampleRate;
   const code = 'class P extends AudioWorkletProcessor { process(i) { const c = i[0] && i[0][0]; if (c) this.port.postMessage(c.slice(0)); return true; } } registerProcessor("ray-mic", P);';
-  await LIVE.inCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+  if (!LIVE.inCtx.rayMic) {  // 同じ箱に2回入れると失敗する（iPhone は箱を使い回す）
+    await LIVE.inCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+    LIVE.inCtx.rayMic = true;
+  }
   const src = LIVE.inCtx.createMediaStreamSource(LIVE.media);
   const node = new AudioWorkletNode(LIVE.inCtx, "ray-mic");
   const mute = LIVE.inCtx.createGain(); mute.gain.value = 0;  // 自分の声はスピーカーから出さない
   src.connect(node); node.connect(mute); mute.connect(LIVE.inCtx.destination);
+  LIVE.nodes = [src, node, mute, LIVE.gain, LIVE.analyser];  // 終わるときに外す（使い回す箱に残さない）
   let acc = [], n = 0;
   node.port.onmessage = (e) => {
     acc.push(e.data); n += e.data.length;
@@ -2558,7 +2581,7 @@ async function liveConnect() {
   const d = await livePost("/api/live/token", { handle: LIVE.handle });
   if (!d.ok || !d.url) throw new Error(d.error || "合鍵をもらえませんでした");
   LIVE.vv = d.voice === "voicevox";
-  LIVE.fps = d.fps || 1; LIVE.idleSec = d.idle_sec || 180; LIVE.maxSec = d.max_sec || 1800; LIVE.vision = !!d.vision; LIVE.mirror = d.mirror !== false; LIVE.visionModel = d.vision_model || "efficientdet_lite2.tflite";
+  LIVE.fps = d.fps || 1; LIVE.idleSec = d.idle_sec || 180; LIVE.maxSec = d.max_sec || 1800; LIVE.vision = !!d.vision; LIVE.mirror = !REMOTE && d.mirror !== false; LIVE.visionModel = d.vision_model || "efficientdet_lite2.tflite";  // iPhone は外向きのカメラなので、鏡にしない
   $("liveview").classList.toggle("mirror", LIVE.mirror);
   LIVE.ready = false; LIVE.goAway = false;
   const ws = new WebSocket(d.url); LIVE.ws = ws;
@@ -2579,7 +2602,7 @@ async function liveConnect() {
   };
 }
 function liveOn(m) {
-  if (m.setupComplete) { LIVE.ready = true; LIVE.last = Date.now(); liveStatus("「終わり」か Esc で終わります"); }
+  if (m.setupComplete) { LIVE.ready = true; LIVE.last = Date.now(); liveStatus(REMOTE ? "「終わり」と言うか、終わるを押します" : "「終わり」か Esc で終わります"); }
   const sc = m.serverContent;
   if (sc) {
     if (sc.interrupted) liveHush();  // 話の途中で持ち主が話したら、すぐ黙る
@@ -2642,17 +2665,29 @@ function liveWatch() {
   const sec = Math.floor((now - LIVE.t0) / 1000);
   $("livetime").textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
 }
+function liveMedia(front) {
+  // iPhone は外向きのカメラ（手元や物を映す）。Mac は前のカメラ
+  return navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    video: REMOTE ? { facingMode: { ideal: front ? "user" : "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }
+      : { width: { ideal: 1280 }, height: { ideal: 720 } } });
+}
 async function liveStart(id) {
   if (LIVE.on) return;
-  Object.assign(LIVE, { on: true, id, turns: [], q: "", a: "", handle: "", error: "", t0: Date.now(), last: Date.now(), endAt: 0, goAway: false });
+  Object.assign(LIVE, { on: true, id, front: false, turns: [], q: "", a: "", handle: "", error: "", t0: Date.now(), last: Date.now(), endAt: 0, goAway: false });
   document.body.classList.add("live-on");
   setStage(true);
   liveShow(); liveStatus("カメラとマイクを準備しています…");
   try {
     if (!navigator.mediaDevices || !window.WebSocket) throw new Error("このブラウザではカメラが使えません");
-    LIVE.media = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-      video: { width: { ideal: 1280 }, height: { ideal: 720 } } });
+    if (REMOTE) {  // 「カメラで見ますね」を言い終えてから、マイクを開ける（自分の声を Gemini に聞かせない）
+      for (let i = 0; i < 80 && (nowUtter || pumping || utterQ.length); i++) await new Promise((r) => setTimeout(r, 100));
+      if (!LIVE.on) return;
+    }
+    const pre = REMOTE && LIVE.pre && Date.now() - LIVE.pre.at < 30000 ? LIVE.pre.media : null;  // カメラのボタンを押したときに頼んだもの
+    LIVE.pre = null;
+    LIVE.media = (pre && await pre.catch(() => null)) || await liveMedia();
+    if (REMOTE) { granted = true; session("play-and-record"); }  // iPhone：声を鳴らしながらマイクも使う
     if (!LIVE.on) { LIVE.media.getTracks().forEach((t) => t.stop()); return; }
     const v = $("livecam"); v.srcObject = LIVE.media; await v.play().catch(() => {});
     await liveAudio();
@@ -2835,7 +2870,9 @@ function liveStop(reason) {
   liveHush();
   if (LIVE.media) LIVE.media.getTracks().forEach((t) => t.stop());
   LIVE.media = null; $("livecam").srcObject = null;
-  for (const k of ["inCtx", "outCtx"]) { try { if (LIVE[k]) LIVE[k].close(); } catch (e) {} LIVE[k] = null; }
+  for (const n of LIVE.nodes || []) { try { n.disconnect(); } catch (e) {} } LIVE.nodes = [];
+  for (const k of ["inCtx", "outCtx"]) { try { if (LIVE[k] && LIVE[k] !== actx) LIVE[k].close(); } catch (e) {} LIVE[k] = null; }
+  if (REMOTE) session("playback");  // マナーモードでも、いつもの声を鳴らす
   LIVE.analyser = null;
   HUD.tracks = []; HUD.hands = []; HUD.points = [];
   document.body.classList.remove("live-on");
@@ -2843,6 +2880,44 @@ function liveStop(reason) {
   livePost("/api/live/end", { id: LIVE.id, reason, error: LIVE.error, seconds: Math.round((Date.now() - LIVE.t0) / 1000), turns: LIVE.turns });
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && LIVE.on) liveStop("key"); });
+$("liveflip").addEventListener("click", async () => {
+  // iPhone：インカメラと外のカメラを切りかえる。マイクはそのまま、映像だけ入れかえる
+  if (!LIVE.on || !LIVE.media || LIVE.flipping) return;
+  LIVE.flipping = true;
+  try {
+    const front = !LIVE.front;
+    const ns = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: { facingMode: { ideal: front ? "user" : "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    LIVE.media.getVideoTracks().forEach((t) => { t.stop(); LIVE.media.removeTrack(t); });
+    ns.getVideoTracks().forEach((t) => LIVE.media.addTrack(t));
+    LIVE.front = front; LIVE.mirror = front;  // インカメラは鏡のように見せる（枠も合わせて反転）
+    $("liveview").classList.toggle("mirror", front);
+    HUD.tracks = []; HUD.hands = [];
+    // 同じ入れ物のまま映像だけ替えると、iPhone の Safari が前の大きさのまま小さく出すことがある。いったん空にして、新しい映像の大きさが分かるまで待つ
+    const v = $("livecam"); v.srcObject = null;
+    const ready = new Promise((ok) => { v.addEventListener("loadedmetadata", ok, { once: true }); setTimeout(ok, 1500); });
+    v.srcObject = LIVE.media; await ready; await v.play().catch(() => {});
+    HUD.tracks = []; HUD.hands = [];  // 待つあいだに古い大きさで出た枠も消す
+  } catch (e) { liveStatus("カメラを切りかえられません"); }
+  finally { LIVE.flipping = false; }
+});
+$("liveend").addEventListener("click", () => { if (LIVE.on) liveStop("key"); });
+$("camerabtn").addEventListener("click", () => {
+  // iPhone：押した直後に、カメラ・マイクの許可と音を頼んでおく（あとで頼むと、断られたり鳴らなかったりする）
+  if (LIVE.on) return;
+  stopVoice();
+  const media = navigator.mediaDevices && navigator.mediaDevices.getUserMedia ? liveMedia() : null;
+  if (media) {
+    media.catch(() => {});
+    const pre = LIVE.pre = { media, at: Date.now() };
+    setTimeout(() => {  // カメラモードが始まらなかった（Ray が断った・つながらない）：カメラを閉じる
+      if (LIVE.pre !== pre) return;
+      LIVE.pre = null; media.then((m) => m.getTracks().forEach((t) => t.stop())).catch(() => {});
+    }, 30000);
+  }
+  unlock(true, true);
+  post("/api/ask", { text: "カメラで見て" }).catch(() => {});
+});
 window.__live = LIVE;
 
 let events = null;
