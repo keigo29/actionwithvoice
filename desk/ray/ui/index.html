@@ -594,6 +594,7 @@
   #annot.dim svg { opacity: 0; }  /* 待機中は輪が散っているので、引き出し線は消しておき、呼ばれたら引く */
   #annot svg, #annot .read { transition: opacity .6s ease; }
   @media (max-width: 860px) { [data-theme="blueprint"] #annot { display: none; } }
+  body.remote #annot { display: none !important; }  /* iPhone・iPad の画面：状態は話すボタンの上の行に出すので、机の札（STATE・時刻など）は出さない（iPad の幅で二重に出ていた。2026-12-09） */
 
   /* ================= カメラモード（Gemini Live）=================
      プレゼンの画面と同じ形：円は上のバーへ移り、カメラの映像を大きく出して、見つけた物に枠を重ねる（アイアンマン風）
@@ -2737,8 +2738,23 @@ async function camRefresh() {
 }
 async function liveSwapVideo(video) {
   // マイクはそのまま、映像だけ入れかえる
-  const ns = await navigator.mediaDevices.getUserMedia({ audio: false, video });
-  LIVE.media.getVideoTracks().forEach((t) => { t.stop(); LIVE.media.removeTrack(t); });
+  // Android（Redmi Pad など）：カメラを開いたまま別のカメラは開けない。先に今のカメラを止めて、失敗したら元のカメラに戻す
+  let ns;
+  if (/Android/i.test(navigator.userAgent)) {
+    const old = LIVE.media.getVideoTracks()[0];
+    const prev = old && old.getSettings ? old.getSettings() : {};
+    LIVE.media.getVideoTracks().forEach((t) => { t.stop(); LIVE.media.removeTrack(t); });
+    try { ns = await navigator.mediaDevices.getUserMedia({ audio: false, video }); }
+    catch (err) {
+      const back = prev.deviceId ? { deviceId: { exact: prev.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } } : { width: { ideal: 1280 }, height: { ideal: 720 } };
+      ns = await navigator.mediaDevices.getUserMedia({ audio: false, video: back }).catch(() => null);
+      if (ns) ns.getVideoTracks().forEach((t) => LIVE.media.addTrack(t));
+      throw err;
+    }
+  } else {
+    ns = await navigator.mediaDevices.getUserMedia({ audio: false, video });
+    LIVE.media.getVideoTracks().forEach((t) => { t.stop(); LIVE.media.removeTrack(t); });
+  }
   ns.getVideoTracks().forEach((t) => LIVE.media.addTrack(t));
   HUD.tracks = []; HUD.hands = []; HUD.points = [];
   // 同じ入れ物のまま映像だけ替えると、前の大きさのまま小さく出すことがある。いったん空にして、新しい映像の大きさが分かるまで待つ
@@ -3221,7 +3237,11 @@ $("liveflip").addEventListener("click", async () => {
   try {
     if (REMOTE) {
       const front = !LIVE.front;
-      await liveSwapVideo({ facingMode: { ideal: front ? "user" : "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } });
+      const want = front ? "user" : "environment";
+      const size = { width: { ideal: 1280 }, height: { ideal: 720 } };
+      // exact で向きをはっきり頼む（ideal だと Android は今と同じカメラを返すことがある）。だめなら ideal
+      try { await liveSwapVideo({ facingMode: { exact: want }, ...size }); }
+      catch (e) { await liveSwapVideo({ facingMode: { ideal: want }, ...size }); }
       LIVE.front = front; LIVE.mirror = front;  // インカメラは鏡のように見せる（枠も合わせて反転）
       $("liveview").classList.toggle("mirror", front);
     } else {
