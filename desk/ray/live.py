@@ -410,6 +410,7 @@ class LiveDesk:
         return {"ok": True, "url": ws_url(token), "setup": setup_message(self.cfg, handle), "voice": self._speaker(),
                 "fps": c.get("fps", 1), "idle_sec": c.get("idle_sec", 180), "max_sec": c.get("max_minutes", 30) * 60,
                 "vision": bool(self.vision and self.vision.status == "ready"), "mirror": bool(c.get("mirror", True)),
+                "camera": str(c.get("camera") or "")[:60],  # Mac：使いたいカメラの名前の一部（連係カメラの iPhone・デスクビューなど）
                 "recall": bool(c.get("recall")),  # 過去のメモを Google に渡す道具を使うか（画面に「渡します」と出す）
                 "gesture": bool(self.cfg.get("gesture", {}).get("enabled", True)),  # 手の合図で次へ・待って・もう一度
                 "vision_model": getattr(self.vision, "object_model", "efficientdet_lite2.tflite")}

@@ -622,6 +622,7 @@
   @keyframes lvblink { 50% { opacity: .35; } }
   #liveview .lvbar #liveflip { display: none; height: 40px; padding: 0 14px; margin-right: 8px; border-radius: 12px; border: 1px solid #8dff6a; background: rgba(255, 255, 255, .08); color: #8dff6a; font: 16px var(--font); cursor: pointer; }
   body.remote #liveview .lvbar #liveflip { display: inline-block; }
+  #liveview.multicam .lvbar #liveflip { display: inline-block; }  /* Mac：カメラが2つ以上（連係カメラの iPhone・デスクビューなど）あるときだけ */
   #liveview .lvbar #liveend { height: 40px; padding: 0 16px; border-radius: 12px; border: 1px solid #8dff6a; background: rgba(255, 255, 255, .08); color: #8dff6a; font: 16px var(--font); cursor: pointer; }
   /* iPhone のカメラモード：映像を画面いっぱいに。入力バーは隠す（話しかけるのは Gemini。マイクを押すと止まってしまう） */
   #camerabtn { display: none; }
@@ -843,7 +844,7 @@
     <main id="stage"></main>
     <div id="liveview" aria-live="polite"><video id="livecam" muted playsinline autoplay></video><canvas id="livehud"></canvas>
       <div class="lvbar"><b><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>カメラモード</b>
-        <span class="lvnote">映像と声が Google に届いています</span><span id="livestat"></span><span id="livetime">00:00</span><button type="button" id="liveflip" aria-label="インカメラと外のカメラを切りかえる">切替</button><button type="button" id="liveend" aria-label="カメラモードを終わる">終わる</button></div></div>
+        <span class="lvnote">映像と声が Google に届いています</span><span id="livestat"></span><span id="livetime">00:00</span><button type="button" id="liveflip" aria-label="カメラを切りかえる">切替</button><button type="button" id="liveend" aria-label="カメラモードを終わる">終わる</button></div></div>
   </div>
 <div id="usage"></div>
 <div id="gesture" aria-live="polite"><video id="gcam" muted playsinline autoplay></video>
@@ -2581,8 +2582,9 @@ async function liveConnect() {
   const d = await livePost("/api/live/token", { handle: LIVE.handle });
   if (!d.ok || !d.url) throw new Error(d.error || "合鍵をもらえませんでした");
   LIVE.vv = d.voice === "voicevox";
-  LIVE.fps = d.fps || 1; LIVE.idleSec = d.idle_sec || 180; LIVE.maxSec = d.max_sec || 1800; LIVE.vision = !!d.vision; LIVE.mirror = !REMOTE && d.mirror !== false; LIVE.visionModel = d.vision_model || "efficientdet_lite2.tflite";  // iPhone は外向きのカメラなので、鏡にしない
+  LIVE.fps = d.fps || 1; LIVE.idleSec = d.idle_sec || 180; LIVE.maxSec = d.max_sec || 1800; LIVE.vision = !!d.vision; LIVE.mirrorBase = d.mirror !== false; LIVE.mirror = !REMOTE && d.mirror !== false; LIVE.camera = d.camera || ""; LIVE.visionModel = d.vision_model || "efficientdet_lite2.tflite";  // iPhone は外向きのカメラなので、鏡にしない
   $("liveview").classList.toggle("mirror", LIVE.mirror);
+  camApplyMirror();  // Mac：デスクビューなら鏡にしない
   LIVE.ready = false; LIVE.goAway = false;
   const ws = new WebSocket(d.url); LIVE.ws = ws;
   ws.onopen = () => ws.send(JSON.stringify(d.setup));
@@ -2665,12 +2667,63 @@ function liveWatch() {
   const sec = Math.floor((now - LIVE.t0) / 1000);
   $("livetime").textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
 }
+const CAM_KEY = "ray.liveCamera";  // Mac：最後に選んだカメラ（deviceId）。この Mac のブラウザだけに残す
+function camSaved() { try { return localStorage.getItem(CAM_KEY) || ""; } catch (e) { return ""; } }
+function camSave(id) { try { id ? localStorage.setItem(CAM_KEY, id) : localStorage.removeItem(CAM_KEY); } catch (e) {} }
+function camVideo(id) { return id ? { deviceId: { exact: id }, width: { ideal: 1280 }, height: { ideal: 720 } } : { width: { ideal: 1280 }, height: { ideal: 720 } }; }
+function deskView(label) { return /desk ?view|デスクビュー/i.test(label || ""); }  // 連係カメラのデスクビュー：机を真上から映すので鏡にしない
 function liveMedia(front) {
-  // iPhone は外向きのカメラ（手元や物を映す）。Mac は前のカメラ
-  return navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
-    video: REMOTE ? { facingMode: { ideal: front ? "user" : "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }
-      : { width: { ideal: 1280 }, height: { ideal: 720 } } });
+  // iPhone は外向きのカメラ（手元や物を映す）。Mac は最後に選んだカメラ（無ければ Mac の既定）
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+  if (REMOTE) return navigator.mediaDevices.getUserMedia({ audio, video: { facingMode: { ideal: front ? "user" : "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+  const id = camSaved();
+  const plain = () => navigator.mediaDevices.getUserMedia({ audio, video: camVideo("") });
+  if (!id) return plain();
+  // 選んだカメラが今は無い（iPhone が近くにない など）：忘れて、既定のカメラで始める
+  return navigator.mediaDevices.getUserMedia({ audio, video: camVideo(id) }).catch(() => { camSave(""); return plain(); });
+}
+function camLabel() { const t = LIVE.media && LIVE.media.getVideoTracks()[0]; return t ? t.label || "" : ""; }
+function camApplyMirror() {
+  // Mac：内蔵や前を向いたカメラは鏡のように（[live] mirror）、デスクビューはそのまま
+  if (REMOTE) return;
+  LIVE.mirror = LIVE.mirrorBase !== false && !deskView(camLabel());
+  $("liveview").classList.toggle("mirror", LIVE.mirror);
+}
+async function camList() {
+  try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput"); } catch (e) { return []; }
+}
+async function camRefresh() {
+  // Mac：カメラが2つ以上あるときだけ「カメラ」のボタンを出す（名前は許可のあとでないと読めない）
+  if (REMOTE) return;
+  const n = (await camList()).length;
+  $("liveview").classList.toggle("multicam", n > 1);
+}
+async function liveSwapVideo(video) {
+  // マイクはそのまま、映像だけ入れかえる
+  const ns = await navigator.mediaDevices.getUserMedia({ audio: false, video });
+  LIVE.media.getVideoTracks().forEach((t) => { t.stop(); LIVE.media.removeTrack(t); });
+  ns.getVideoTracks().forEach((t) => LIVE.media.addTrack(t));
+  HUD.tracks = []; HUD.hands = []; HUD.points = [];
+  // 同じ入れ物のまま映像だけ替えると、前の大きさのまま小さく出すことがある。いったん空にして、新しい映像の大きさが分かるまで待つ
+  const v = $("livecam"); v.srcObject = null;
+  const ready = new Promise((ok) => { v.addEventListener("loadedmetadata", ok, { once: true }); setTimeout(ok, 1500); });
+  v.srcObject = LIVE.media; await ready; await v.play().catch(() => {});
+  HUD.tracks = []; HUD.hands = []; HUD.points = [];  // 待つあいだに古い大きさで出た枠も消す
+}
+async function camUse(dev) {
+  await liveSwapVideo(camVideo(dev.deviceId));
+  camSave(dev.deviceId);
+  camApplyMirror();
+  liveStatus(`カメラ：${camLabel() || dev.label || "切りかえました"}`);
+}
+async function camPrefer(name) {
+  // [live] camera（例 "iPhone"・"デスクビュー"）：まだ自分で選んでいなければ、名前に合うカメラを使う
+  if (REMOTE || !name || camSaved() || !LIVE.media) return;
+  const want = name.toLowerCase();
+  if (camLabel().toLowerCase().includes(want)) return;
+  const dev = (await camList()).find((d) => (d.label || "").toLowerCase().includes(want));
+  if (!dev) return liveStatus(`「${name}」のカメラが見つかりません。いつものカメラで見ます`);
+  try { await liveSwapVideo(camVideo(dev.deviceId)); camApplyMirror(); } catch (e) {}
 }
 async function liveStart(id) {
   if (LIVE.on) return;
@@ -2693,6 +2746,8 @@ async function liveStart(id) {
     await liveAudio();
     liveStatus("Gemini につないでいます…");
     await liveConnect();
+    await camPrefer(LIVE.camera);
+    camRefresh();
     LIVE.timers.push(setInterval(liveFrame, 1000 / Math.max(.2, LIVE.fps)), setInterval(liveWatch, 1000));
     if (LIVE.vision) visionInit();  // 物と手を見つける枠（Mac の中だけで動く）
   } catch (e) {
@@ -2881,23 +2936,23 @@ function liveStop(reason) {
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && LIVE.on) liveStop("key"); });
 $("liveflip").addEventListener("click", async () => {
-  // iPhone：インカメラと外のカメラを切りかえる。マイクはそのまま、映像だけ入れかえる
+  // iPhone：インカメラと外のカメラを切りかえる。Mac：つながっているカメラ（内蔵・連係カメラの iPhone・デスクビューなど）を順に切りかえる
   if (!LIVE.on || !LIVE.media || LIVE.flipping) return;
   LIVE.flipping = true;
   try {
-    const front = !LIVE.front;
-    const ns = await navigator.mediaDevices.getUserMedia({ audio: false,
-      video: { facingMode: { ideal: front ? "user" : "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } });
-    LIVE.media.getVideoTracks().forEach((t) => { t.stop(); LIVE.media.removeTrack(t); });
-    ns.getVideoTracks().forEach((t) => LIVE.media.addTrack(t));
-    LIVE.front = front; LIVE.mirror = front;  // インカメラは鏡のように見せる（枠も合わせて反転）
-    $("liveview").classList.toggle("mirror", front);
-    HUD.tracks = []; HUD.hands = [];
-    // 同じ入れ物のまま映像だけ替えると、iPhone の Safari が前の大きさのまま小さく出すことがある。いったん空にして、新しい映像の大きさが分かるまで待つ
-    const v = $("livecam"); v.srcObject = null;
-    const ready = new Promise((ok) => { v.addEventListener("loadedmetadata", ok, { once: true }); setTimeout(ok, 1500); });
-    v.srcObject = LIVE.media; await ready; await v.play().catch(() => {});
-    HUD.tracks = []; HUD.hands = [];  // 待つあいだに古い大きさで出た枠も消す
+    if (REMOTE) {
+      const front = !LIVE.front;
+      await liveSwapVideo({ facingMode: { ideal: front ? "user" : "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } });
+      LIVE.front = front; LIVE.mirror = front;  // インカメラは鏡のように見せる（枠も合わせて反転）
+      $("liveview").classList.toggle("mirror", front);
+    } else {
+      const cams = await camList();
+      if (cams.length < 2) { liveStatus("ほかのカメラが見つかりません"); return; }
+      const t = LIVE.media.getVideoTracks()[0];
+      const now = t && t.getSettings ? t.getSettings().deviceId : "";
+      const i = cams.findIndex((d) => d.deviceId === now);
+      await camUse(cams[(i + 1) % cams.length]);
+    }
   } catch (e) { liveStatus("カメラを切りかえられません"); }
   finally { LIVE.flipping = false; }
 });

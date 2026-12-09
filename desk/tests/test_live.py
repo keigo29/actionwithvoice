@@ -204,6 +204,15 @@ class VisionFlagTest(DeskTest):
         r = d.handle("token", {})
         self.assertEqual((r["vision"], r["mirror"], r["vision_model"]), (True, False, "efficientdet_lite2.tflite"))
 
+    def test_token_passes_camera_name(self):
+        # Mac で使うカメラの名前（連係カメラの iPhone など）。空なら既定、長すぎる名前は切る
+        d = live.LiveDesk(live_cfg(self.tmp.name), self.hub, self.sp, urlopen=self.api, env={})
+        self.assertEqual(d.handle("token", {})["camera"], "")
+        d = live.LiveDesk(live_cfg(self.tmp.name, camera="iPhone"), self.hub, self.sp, urlopen=self.api, env={})
+        self.assertEqual(d.handle("token", {})["camera"], "iPhone")
+        d = live.LiveDesk(live_cfg(self.tmp.name, camera="x" * 100), self.hub, self.sp, urlopen=self.api, env={})
+        self.assertEqual(len(d.handle("token", {})["camera"]), 60)
+
 
 class AssistantTest(unittest.TestCase):
     def test_phrase_starts_live_without_brain_and_key_stops_it(self):
