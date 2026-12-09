@@ -2870,16 +2870,40 @@ function visionStep(v, now) {
     } catch (e) {}
   }
 }
+// Gemini の枠の位置は不正確なことがある。Mac の中で見つけた同じ名前の枠が近くにあれば、そちらの位置に合わせる
+const JA_ALIAS = { "人参": "carrot", "にんじん": "carrot", "お皿": "bowl", "皿": "bowl", "お椀": "bowl", "茶碗": "bowl", "鉢": "bowl", "小鉢": "bowl",
+  "スマートフォン": "cell phone", "携帯": "cell phone", "パソコン": "laptop", "ノートパソコン": "laptop", "コップ": "cup", "カップ": "cup" };
+function classOfLabel(label) {
+  const s = String(label || "");
+  for (const [k, v] of Object.entries(JA_ALIAS)) if (s.includes(k)) return v;
+  for (const [en, ja] of Object.entries(JA)) if (s.includes(ja)) return en;
+  return "";
+}
+function snapToTrack(box, label, used, vw) {
+  const cls = classOfLabel(label); if (!cls) return box;
+  const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+  let best = null, bd = vw * .35;  // 画面の幅の35パーセントより遠い枠は、別の物とみなす
+  for (const t of HUD.tracks) {
+    if (used.has(t) || (t.label && t.label.name) !== cls) continue;
+    const d = Math.hypot(t.box.x + t.box.w / 2 - cx, t.box.y + t.box.h / 2 - cy);
+    if (d < bd) { bd = d; best = t; }
+  }
+  if (!best) return box;
+  used.add(best);
+  return { x: best.box.x, y: best.box.y, w: best.box.w, h: best.box.h };
+}
 function hudPoint(items) {
   // Gemini の point_at：box_2d は送った映像の中の [上, 左, 下, 右]（0〜1000）
   const v = $("livecam"); if (!v.videoWidth) return 0;
-  const now = performance.now(); let n = 0;
+  const now = performance.now(); let n = 0; const used = new Set();
   for (const it of items.slice(0, 4)) {
     const b = it.box_2d || it.box || [];
     if (b.length !== 4 || b.some((x) => typeof x !== "number")) continue;
     const [y0, x0, y1, x1] = b.map((x) => Math.max(0, Math.min(1000, x)) / 1000);
     if (x1 <= x0 || y1 <= y0) continue;
-    HUD.points.push({ label: String(it.label || "ここ").slice(0, 20), box: { x: x0 * v.videoWidth, y: y0 * v.videoHeight, w: (x1 - x0) * v.videoWidth, h: (y1 - y0) * v.videoHeight }, t0: now });
+    const label = String(it.label || "ここ").slice(0, 20);
+    const box = snapToTrack({ x: x0 * v.videoWidth, y: y0 * v.videoHeight, w: (x1 - x0) * v.videoWidth, h: (y1 - y0) * v.videoHeight }, label, used, v.videoWidth);
+    HUD.points.push({ label, box, t0: now });
     n++;
   }
   HUD.points = HUD.points.slice(-6);
