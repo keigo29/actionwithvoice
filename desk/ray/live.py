@@ -160,6 +160,47 @@ def create_token(key: str, urlopen=urllib.request.urlopen, now: datetime | None 
     return name
 
 
+# Live の枠（おおよその位置）は渡さない：渡すと、写真を見ずにその数字を写して返すことがあった（2026-12-09）。
+# 当てはまる物をぜんぶ答えてもらい、Live の枠にいちばん近いものを、こちらで選ぶ
+LOCATE_PROMPT = """画像の中の「{label}」の位置を、[{{"box_2d": [上, 左, 下, 右]}}, ...]（それぞれ 0〜1000）の JSON の配列で答えてください。
+当てはまる物が複数あれば、ぜんぶ。見えていなければ []。"""
+
+
+def _nearest(boxes: list[list[int]], hint: list | None) -> list[int]:
+    if not boxes:
+        return []
+    if not (hint and len(hint) == 4):
+        return boxes[0]
+    hy, hx = (hint[0] + hint[2]) / 2, (hint[1] + hint[3]) / 2
+    return min(boxes, key=lambda b: ((b[0] + b[2]) / 2 - hy) ** 2 + ((b[1] + b[3]) / 2 - hx) ** 2)
+
+
+def locate(key: str, image_b64: str, label: str, hint: list | None = None, model: str = "gemini-flash-lite-latest",
+           urlopen=urllib.request.urlopen, timeout: float = 8, raw: list | None = None) -> list[int]:
+    """カメラモードの枠の取り直し（2026-12-09）：Gemini Live の位置は粗いので、細かい写真1枚をふつうの Gemini に見せて、
+    物の位置を [上, 左, 下, 右]（0〜1000）で聞き直す。見つからなければ []"""
+    body = {"contents": [{"role": "user", "parts": [{"inlineData": {"mimeType": "image/jpeg", "data": image_b64}},
+                                                    {"text": LOCATE_PROMPT.format(label=label[:40])}]}],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0}}
+    req = urllib.request.Request(f"{API}/v1beta/models/{model}:generateContent", json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "x-goog-api-key": key})
+    with urlopen(req, timeout=timeout) as r:
+        d = json.loads(r.read())
+    text = "".join(p.get("text", "") for p in (d.get("candidates") or [{}])[0].get("content", {}).get("parts", []))
+    if raw is not None:
+        raw.append(text)  # 見つからなかったときに、何と答えたかを残す（確かめ用）
+    got = json.loads(text or "[]")
+    found = []
+    for it in got if isinstance(got, list) else [got]:  # {"box_2d": [...]} 1つだけの形でも返ってくる
+        b = it.get("box_2d") if isinstance(it, dict) else it if isinstance(it, list) else None  # [上, 左, 下, 右] だけで返すこともある
+        if not (isinstance(b, list) and len(b) == 4 and all(isinstance(x, (int, float)) for x in b)):
+            continue
+        b = [max(0, min(1000, int(round(x)))) for x in b]
+        if b[2] > b[0] and b[3] > b[1]:
+            found.append(b)
+    return _nearest(found, hint)
+
+
 def ws_url(token: str) -> str:
     """ブラウザがつなぐ先（合鍵は access_token として渡す）"""
     return f"{WS}/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained?access_token={token}"
@@ -352,6 +393,9 @@ class LiveDesk:
         self.todos = 0
         c = cfg["live"]
         self.photos = looks.LocalPhotos(c.get("photo_dir") or "~/.ray/photos", c.get("photo_keep", 200))
+        from .liveusage import LiveUsage
+        self.gemini = None  # ふつうの Ray の GeminiBrain（枠の取り直しの回数を、同じ無料枠に数える。__main__・server がつなぐ）
+        self.usage = LiveUsage(c.get("usage_file") or "~/.ray/live-usage.json", reset_hour=cfg.get("gemini", {}).get("reset_hour", 17))  # 今日どれだけ使ったか（状態の画面に出す）
         self.looks = looks.LocalPhotos(c.get("look_dir") or "~/.ray/looks", c.get("look_keep", 30))
 
     def available(self) -> str:
@@ -395,7 +439,7 @@ class LiveDesk:
         self.hub.set(live={"on": False, "id": n, "reason": reason})
 
     def handle(self, what: str, body: dict) -> dict:
-        """画面からの頼み（/api/live/token・memo・end）"""
+        """画面からの頼み（/api/live/token・memo・todo・recall・look・locate・box・end）"""
         if what == "token":
             return self._token(str(body.get("handle") or ""))
         if what == "memo":
@@ -410,6 +454,11 @@ class LiveDesk:
             return self._look_save(body)
         if what == "look_last":
             return self._look_last()
+        if what == "locate":
+            return self._locate(body)
+        if what == "box":  # Gemini の枠と Mac の枠を並べた記録（位置のずれを測る。boxes.py）
+            from . import boxes
+            return boxes.save(body)
         if what == "end":
             return self._end(body)
         return {"ok": False, "error": "知らない頼みです"}
@@ -422,15 +471,57 @@ class LiveDesk:
             token = create_token(self.key, urlopen=self.urlopen)
         except (OSError, ValueError, urllib.error.URLError) as e:
             print(f"カメラモードの合鍵を作れませんでした：{e}")
+            self.usage.add(error=str(e))
             return {"ok": False, "error": "Gemini につながりませんでした"}
+        if not handle:  # 約10分ごとのつなぎ直し（handle あり）は、同じ回として数えない
+            self.usage.add(sessions=1)
         c = self.cfg["live"]
         return {"ok": True, "url": ws_url(token), "setup": setup_message(self.cfg, handle), "voice": self._speaker(),
                 "fps": c.get("fps", 1), "idle_sec": c.get("idle_sec", 180), "max_sec": c.get("max_minutes", 30) * 60,
-                "vision": bool(self.vision and self.vision.status == "ready"), "mirror": bool(c.get("mirror", True)),
+                "vision": bool(self.vision and self.vision.status == "ready"), "locate": bool(c.get("locate", True)), "mirror": bool(c.get("mirror", True)),
                 "camera": str(c.get("camera") or "")[:60],  # Mac：使いたいカメラの名前の一部（連係カメラの iPhone・デスクビューなど）
                 "recall": bool(c.get("recall")),  # 過去のメモを Google に渡す道具を使うか（画面に「渡します」と出す）
                 "gesture": bool(self.cfg.get("gesture", {}).get("enabled", True)),  # 手の合図で次へ・待って・もう一度
                 "vision_model": getattr(self.vision, "object_model", "efficientdet_lite2.tflite")}
+
+    def _locate(self, body: dict) -> dict:
+        """枠の取り直し（画面が、細かい写真と物の名前を送ってくる）"""
+        c = self.cfg["live"]
+        image, label = str(body.get("image") or ""), str(body.get("label") or "").strip()
+        if not (self.active and c.get("locate", True) and self.key and image and label):
+            return {"ok": False, "error": "取り直せません"}
+        model = c.get("locate_model", "gemini-flash-lite-latest")
+        if self.gemini is not None and not self.gemini.spend(model):  # ふつうの Ray と同じ Flash-Lite の枠なら、そちらにも数える
+            return {"ok": False, "error": "Gemini の今日の無料枠を使い切りました"}
+        hint = body.get("hint") if isinstance(body.get("hint"), list) else None
+        try:
+            raw: list = []
+            box = locate(self.key, image, label, hint, model=model, urlopen=self.urlopen, raw=raw)
+            self.usage.add(locate=1)
+            if not box:
+                self._locate_miss(label, image, raw[0] if raw else "")
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, urllib.error.URLError) as e:
+            print(f"カメラモードの枠を取り直せませんでした：{e}")
+            if getattr(e, "code", None) == 429 and self.gemini is not None and model == self.gemini.c.get("model"):
+                self.gemini.hit_limit()
+            return {"ok": False, "error": "取り直せませんでした"}
+        return {"ok": bool(box), "box": box}
+
+    def _locate_miss(self, label: str, image: str, text: str) -> None:
+        """取り直しで見つからなかった回を、確かめ用に残す（この Mac の中。写真は新しい5枚まで）"""
+        import base64
+        d = Path(self.cfg["live"].get("locate_miss_dir") or "~/.ray/locate-miss").expanduser()
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now(JST).strftime("%Y%m%d-%H%M%S-%f")
+            (d / f"{stamp}.jpg").write_bytes(base64.b64decode(image))
+            with (d / "misses.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"at": stamp, "label": label, "answer": text[:500]}, ensure_ascii=False) + "\n")
+            for old in sorted(d.glob("*.jpg"))[:-5]:
+                old.unlink()
+        except (OSError, ValueError) as e:
+            print(f"取り直しの記録を残せませんでした：{e}")
+        print(f"（カメラモード：「{label}」の位置を取り直せませんでした。答え：{text[:80]}）")
 
     def _speaker(self) -> str:
         """この回に話す声。VOICEVOX が動いていなければ（起動は裏で頼んで）Gemini の声"""
@@ -542,6 +633,14 @@ class LiveDesk:
         reason = str(body.get("reason") or "")[:40]
         objs = [tidy(o) for o in (body.get("objects") or []) if isinstance(o, str)][:30]
         secs = int(body.get("seconds") or 0)
+        try:  # 今日どれだけ使ったか（トークンは、画面が Live の usageMetadata を足したもの）
+            self.usage.add(error=str(body.get("error") or ""), seconds=max(0, secs), tokens=max(0, int(body.get("tokens") or 0)),
+                           peak_tpm=max(0, int(body.get("peak_tpm") or 0)))
+            raw = body.get("usage_raw")
+            if isinstance(raw, list) and raw:  # Live が返したトークンの数そのもの（数え方を確かめる用。新しい 50 回分）
+                self.usage.keep_raw(raw[:60])
+        except (TypeError, ValueError):
+            pass
         try:  # 終わりの「振り返り」を、その日のノートに足す（Mac の中でまとめるだけ。外には送らない）
             sp = write_summary(self.cfg["cmd_dir"], turns, objs, secs, self.memos, self.todos)
             if sp:

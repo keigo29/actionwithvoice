@@ -1114,6 +1114,24 @@ class GeminiBrain(_Cancelable):
             system += screen_lite(self.cfg, data)  # 説明や手順には、画面（手順・表・図）をつける
         return self._run(for_chat(system), contents, on_text, search)
 
+    def spend(self, model: str = "") -> bool:
+        """ほかの係（カメラモードの枠の取り直し）が、同じ無料枠を1回使う。枠が残っていなければ False。
+        model が Ray の Gemini と別のモデルなら、別の枠なので数えない"""
+        if model and model != self.c.get("model"):
+            return True
+        self._load()  # 別に動いている Ray が使った分も入れる
+        if not self.available():
+            return False
+        self.count += 1
+        self._save()
+        return True
+
+    def hit_limit(self) -> None:
+        """ほかの係が 429（上限）を受けた。日本時間17時まで、ふつうの質問も Claude に回す"""
+        print("Gemini の無料枠の上限に当たりました（日本時間17時まで Claude に回します）")
+        self.exhausted_day = self._quota_day()
+        self._save()
+
     def summarize(self, system: str, history: list[tuple[str, str]], text: str,
                   on_text: Callable[[str], None]) -> str | None:
         """検索結果の要約（search.py の受け皿）。Google 検索は使わない（検索の枠を減らさない）"""
@@ -1724,7 +1742,9 @@ class HybridBrain:
             t.daemon = True
             t.start()
         try:
-            res = self.codex.ask(text, on_text, history=history[-n:] if n else [], where=where, data=data, **kw)
+            # 「書き換えが必要な頼みでした」は次へ回す合図。読み上げない（2026-12-09：声に出ていた）
+            say = lambda t: None if "書き換えが必要な頼みでした" in t else on_text(t)  # noqa: E731
+            res = self.codex.ask(text, say, history=history[-n:] if n else [], where=where, data=data, **kw)
         finally:
             for t in fillers:
                 t.cancel()

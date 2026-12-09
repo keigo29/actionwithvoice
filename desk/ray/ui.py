@@ -265,7 +265,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
         def _body(self) -> bytes:
             route = self.path.split("?", 1)[0]
             # カメラモードの会話の記録も受ける。写真つきのメモは JPEG（400KB まで）を base64 にして送るので大きめ
-            limit = 12 * 1024 * 1024 if route in ("/api/image", "/api/audio") else 786432 if route in ("/api/live/memo", "/api/live/look_save") else 262144
+            limit = 12 * 1024 * 1024 if route in ("/api/image", "/api/audio") else 786432 if route in ("/api/live/memo", "/api/live/look_save", "/api/live/locate") else 262144
             n = min(int(self.headers.get("Content-Length") or 0), limit)
             return self.rfile.read(n) if n > 0 else b""
 
@@ -533,14 +533,16 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 self._location(remote or local)
                 return
             live_paths = ("/api/live/token", "/api/live/memo", "/api/live/todo", "/api/live/recall", "/api/live/end", "/api/live/say",
-                          "/api/live/look", "/api/live/look_save", "/api/live/look_last") if local and local.get("live") else ()
+                          "/api/live/look", "/api/live/look_save", "/api/live/look_last", "/api/live/box", "/api/live/locate") if local and local.get("live") else ()
             live_paths += ("/api/gesture",) if local and local.get("gesture") else ()
             live_paths += ("/api/timer",) if local and local.get("timer") else ()
             chats_path = (path == "/api/chats" or path.startswith(("/api/chats/", "/api/view/", "/api/push/")))
             if local and not remote and (chats_path or path in ("/api/ask", "/api/stop", "/api/image", "/api/restart", "/api/quit") + live_paths):
                 self._local_post(path)
                 return
-            if remote and (chats_path or path in ("/login", "/api/ask", "/api/stop", "/api/image", "/api/audio", "/api/diag")):
+            phone_live = ("/api/live/token", "/api/live/memo", "/api/live/todo", "/api/live/recall", "/api/live/end",
+                          "/api/live/say", "/api/live/box", "/api/live/locate") if remote and remote.get("live") else ()  # iPhone のカメラモード
+            if remote and (chats_path or path in ("/login", "/api/ask", "/api/stop", "/api/image", "/api/audio", "/api/diag") + phone_live):
                 self._remote_post(path)
                 return
             if path != "/notify" or not on_notify:

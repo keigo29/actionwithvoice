@@ -221,16 +221,19 @@ class Routine:
                                     else getattr(assistant, "sfx", None)),
                            hub=getattr(assistant, "hub", None), max_sec=float(t.get("alarm_sec", 60)))
 
-    def start(self) -> None:
-        threading.Thread(target=self._loop, daemon=True).start()
+    def start(self, timers_only: bool = False) -> None:
+        """timers_only：タイマーとアラームだけ動かす（サーバーの Ray 用。朝のまとめなどの声かけはしない）"""
+        threading.Thread(target=self._loop, args=(timers_only,), daemon=True).start()
 
-    def _loop(self) -> None:
+    def _loop(self, timers_only: bool = False) -> None:
         n = 0
         while not self.stop_flag.wait(1):  # タイマーは秒まで合わせたいので、1秒ごとに見る
             try:
                 self.timer_tick(self.now())
             except Exception as e:  # noqa: BLE001
                 print(f"タイマーのエラー：{e}")
+            if timers_only:
+                continue
             n += 1
             if n < TICK_SEC:
                 continue

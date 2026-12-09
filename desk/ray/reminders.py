@@ -256,7 +256,8 @@ def parse_clock_alarm(text: str) -> dict | None:
     t = _n(text)
     if len(t) > 40 or not re.search(r"アラーム|目覚まし", t) or "タイマー" in t or _CLOCK_NO.search(t):
         return None
-    if not re.search(r"セット|かけ|掛け|お願い|設定|鳴らし|つけて|して|ください", t):
+    # 「7時にアラーム」のように動詞がなくても、時刻のすぐあとにアラームで終われば受ける（2026-12-09：Codex に回った）
+    if not re.search(r"セット|かけ|掛け|お願い|設定|鳴らし|つけて|して|ください", t) and not re.search(r"(?:時|半|分)(?:に|で)?(?:アラーム|目覚まし)[。.!！]?$", t):
         return None
     m = _CLOCK_ALARM.search(t)
     if not m:

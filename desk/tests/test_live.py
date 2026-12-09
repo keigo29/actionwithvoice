@@ -37,7 +37,9 @@ class FakeApi:
 def live_cfg(tmp, **over):
     c = cfg(cmd_dir=tmp)
     c["gemini"]["api_key"] = "real-key"
-    c["live"].update(look_dir=str(Path(tmp) / "looks"), photo_dir=str(Path(tmp) / "photos"))  # ~/.ray に書かない
+    c["live"].update(look_dir=str(Path(tmp) / "looks"), photo_dir=str(Path(tmp) / "photos"),
+                     usage_file=str(Path(tmp) / "live-usage.json"),
+                     locate_miss_dir=str(Path(tmp) / "locate-miss"))  # ~/.ray に書かない
     c["live"].update(over)
     return c
 

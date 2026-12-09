@@ -93,6 +93,8 @@ class TimerAlarmStoreTest(unittest.TestCase):
     def test_clock_alarm(self):
         p = reminders.parse_timer
         self.assertEqual(p("6時半にアラームをかけて"), {"op": "clock", "hour": 6, "minute": 30})
+        self.assertEqual(p("7時にアラーム"), {"op": "clock", "hour": 7, "minute": 0})
+        self.assertIsNone(p("7時にアラームって鳴る？"))
         self.assertEqual(p("明日の7時にアラームをセットして"), {"op": "clock", "hour": 7, "minute": 0, "day": 1})
         self.assertEqual(p("午後3時15分にアラーム設定して")["hour"], 15)
         self.assertIsNone(p("アラームを止めて"))  # 鳴っている間の「止めて」は alarm.py が受ける
