@@ -126,10 +126,18 @@ voice = ""                   # speaker = "gemini" のときの声の名前（Kor
 idle_sec = 180               # この秒数だれも話さなければ終わる
 max_minutes = 30             # 1回の長さの上限
 mirror = true                # 映像を鏡のように左右反転して見せる（カメラを上から机に向けるときは false）
+camera = ""                  # Mac で使うカメラの名前の一部（例 "iPhone"・"デスクビュー"）。空なら Mac の既定。画面の「切替」で選んだものが先
 vision = true                # 画面の中で物と手を見つけて枠を出す
 vision_model = "lite2"       # 物の見分け役：lite2（スマホとリモコンのような似た物を見分けやすい）／lite0（軽い）（MediaPipe。最初に約30MB取ってくる。映像は外に送らない）
 photo = true                 # 「メモして」のとき、そのときの映像を1枚、写真としてノートに添える（Cmd の中に置く）
 recall = false               # true にすると、過去の「カメラで相談.md」の行を Google に渡して思い出せる（既定は渡さない）
+looks = true                 # 身だしなみチェック（髪・服を見てもらう。3方向・全身の案内・前回との比べ・あとでもう一度）
+look_context = true          # 身だしなみを見るときだけ、天気・今日の予定・クローゼットの台帳を Google に渡す（false で渡さない）
+look_dir = "~/.ray/looks"    # OK だった写真の置き場（この Mac の中。Cmd には入れない）
+look_keep = 30               # OK だった写真を残す枚数（新しいものから。古いものは消す）
+photo_store = "local"        # メモの写真の置き場：local（この Mac の中）／cmd（Cmd のその日のフォルダ。リポジトリがふくらむ）
+photo_dir = "~/.ray/photos"
+photo_keep = 200             # メモの写真を残す枚数（新しいものから）
 
 [gesture]
 enabled = true               # 「手で操作して」で、👍 はい・👎 いいえ・✋ 止める・左右に払って次／前（カメラは Mac の中だけ）

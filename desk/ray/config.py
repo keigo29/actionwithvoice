@@ -159,10 +159,19 @@ DEFAULTS: dict = {
         "idle_sec": 180,         # この秒数だれも話さなければ終わる
         "max_minutes": 30,       # 1回の長さの上限
         "mirror": True,          # 映像を鏡のように左右反転して見せる（カメラを上から机に向けるときは false）
+        "camera": "",            # Mac で使うカメラの名前の一部（例 "iPhone"・"デスクビュー"）。空なら Mac の既定。画面の「切替」で選んだものが先
         "vision_model": "lite2",  # 物の見分け役：lite2（似た物を見分けやすい）／lite0（軽い）
         "vision": True,          # 画面の中で物と手を見つけて枠を出す（MediaPipe。最初に約30MB取ってくる。映像は外に送らない）
         "photo": True,           # 「メモして」のとき、そのときの映像を1枚、写真としてノートに添える（Cmd の中に置く）
-        "recall": False,         # true にすると、過去の「カメラで相談.md」の行を Google に渡して思い出せる（既定は渡さない）
+        "recall": False,
+        # 身だしなみチェック（looks.py）：髪・服を見てもらう。look_check の道具で、天気・今日の予定・持っている服を Gemini に渡す
+        "looks": True,
+        "look_context": True,    # 天気・今日の予定・クローゼットの台帳を渡す（持ち主が許可した。false で渡さない）
+        "look_dir": "~/.ray/looks",  # OK だった写真の置き場（この Mac の中。Cmd には入れない）
+        "look_keep": 30,         # 残す枚数（新しいものから）
+        "photo_store": "local",  # メモの写真の置き場：local（この Mac の中・既定）／cmd（Cmd のその日のフォルダ。リポジトリがふくらむ）
+        "photo_dir": "~/.ray/photos",
+        "photo_keep": 200,       # メモの写真を残す枚数（新しいものから）         # true にすると、過去の「カメラで相談.md」の行を Google に渡して思い出せる（既定は渡さない）
     },
     # 手で操作するモード：「手で操作して」で、カメラで手の形を見て Ray を動かす（👍 はい・👎 いいえ・✋ 止める・左右に払って次／前）
     # カメラは Mac の中だけで使う（映像は外に送らない）。手が見えないまま idle_minutes 分たつと止まる

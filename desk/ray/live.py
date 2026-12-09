@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import cmdlog, speech
+from . import cmdlog, looks, speech
 
 JST = timezone(timedelta(hours=9))
 API = "https://generativelanguage.googleapis.com"
@@ -106,11 +106,19 @@ RECALL_TOOL = {"name": "recall_past",
 
 
 def tools_for(cfg: dict) -> list:
-    """Gemini に渡す道具。過去のメモを渡す recall_past は、[live] recall = true のときだけ"""
+    """Gemini に渡す道具。過去のメモを渡す recall_past は、[live] recall = true のときだけ。
+    身だしなみチェックの道具（looks.py）は [live] looks = true（既定）のとき"""
     decls = list(TOOLS[0]["functionDeclarations"])
     if cfg["live"].get("recall"):
         decls.insert(-1, RECALL_TOOL)  # end_session の前に
+    if cfg["live"].get("looks", True):
+        decls[-1:-1] = looks.LOOK_TOOLS
     return [{"functionDeclarations": decls}]
+
+
+def prompt_for(cfg: dict) -> str:
+    """Gemini への指示。身だしなみチェックを使うときは、その進め方を足す"""
+    return LIVE_PROMPT + (looks.LOOK_PROMPT if cfg["live"].get("looks", True) else "")
 
 
 def tidy(text) -> str:
@@ -174,7 +182,7 @@ def setup_message(cfg: dict, handle: str = "") -> dict:
     setup = {
         "model": model,
         "generationConfig": gen,
-        "systemInstruction": {"parts": [{"text": LIVE_PROMPT}]},
+        "systemInstruction": {"parts": [{"text": prompt_for(cfg)}]},
         "tools": tools_for(cfg),
         "inputAudioTranscription": {},
         "outputAudioTranscription": {},
@@ -342,6 +350,9 @@ class LiveDesk:
         self.ended: set[int] = set()
         self.memos = 0
         self.todos = 0
+        c = cfg["live"]
+        self.photos = looks.LocalPhotos(c.get("photo_dir") or "~/.ray/photos", c.get("photo_keep", 200))
+        self.looks = looks.LocalPhotos(c.get("look_dir") or "~/.ray/looks", c.get("look_keep", 30))
 
     def available(self) -> str:
         """使えない理由（使えるなら空）"""
@@ -393,6 +404,12 @@ class LiveDesk:
             return self._todo(str(body.get("text") or ""))
         if what == "recall":
             return self._recall(str(body.get("query") or ""))
+        if what == "look":
+            return self._look(str(body.get("kind") or "all"))
+        if what == "look_save":
+            return self._look_save(body)
+        if what == "look_last":
+            return self._look_last()
         if what == "end":
             return self._end(body)
         return {"ok": False, "error": "知らない頼みです"}
@@ -410,6 +427,7 @@ class LiveDesk:
         return {"ok": True, "url": ws_url(token), "setup": setup_message(self.cfg, handle), "voice": self._speaker(),
                 "fps": c.get("fps", 1), "idle_sec": c.get("idle_sec", 180), "max_sec": c.get("max_minutes", 30) * 60,
                 "vision": bool(self.vision and self.vision.status == "ready"), "mirror": bool(c.get("mirror", True)),
+                "camera": str(c.get("camera") or "")[:60],  # Mac：使いたいカメラの名前の一部（連係カメラの iPhone・デスクビューなど）
                 "recall": bool(c.get("recall")),  # 過去のメモを Google に渡す道具を使うか（画面に「渡します」と出す）
                 "gesture": bool(self.cfg.get("gesture", {}).get("enabled", True)),  # 手の合図で次へ・待って・もう一度
                 "vision_model": getattr(self.vision, "object_model", "efficientdet_lite2.tflite")}
@@ -436,10 +454,17 @@ class LiveDesk:
             return {"ok": False, "error": "空のメモです"}
         try:
             now = datetime.now(JST)
-            photo = save_photo(self.cfg["cmd_dir"], photo_b64, now) if photo_b64 and self.cfg["live"].get("photo", True) else ""
-            p = write_memo(self.cfg["cmd_dir"], text, now, photo)
+            c = self.cfg["live"]
+            photo, kept = "", ""
+            if photo_b64 and c.get("photo", True):
+                if c.get("photo_store", "local") == "cmd":  # 前のやり方：Cmd の、その日のフォルダに置く（リポジトリがふくらむ）
+                    photo = save_photo(self.cfg["cmd_dir"], photo_b64, now)
+                else:  # 既定：この Mac の中に置き、古いものから消す（Cmd には文字だけ）
+                    kept = self.photos.add(photo_b64, {"memo": text[:200]}, now)
+            p = write_memo(self.cfg["cmd_dir"], text + (f"（写真はこの Mac に保存：{kept}）" if kept else ""), now, photo)
             self.memos += 1
             files = [p] + ([p.parent / photo] if photo else [])
+            photo = photo or kept
             msg = f"Ray のカメラモードのメモ {p.parent.name}"
             threading.Thread(target=lambda: [self.save(f, msg) for f in files], daemon=True).start()
             print(f"（カメラモードのメモを残しました：{text[:40]}{'・写真つき' if photo else ''}）")
@@ -468,6 +493,39 @@ class LiveDesk:
         rows = recall(self.cfg["cmd_dir"], query)
         print(f"（カメラモードが過去のメモを探しました：{len(rows)}件 → Google に渡します）")
         return {"ok": True, "result": rows or "近い過去のメモは見つかりませんでした"}
+
+    def _look(self, kind: str) -> dict:
+        """身だしなみチェックの始め：見る所の一覧と、天気・今日の予定・持っている服（持ち主が許可した分）"""
+        ctx = looks.context(self.cfg)
+        sent = [k for k in ("weather", "schedule", "closet") if k in ctx]
+        print(f"（身だしなみチェック：{kind}。Google に渡すもの：{'・'.join(sent) or 'なし'}）")
+        return {"ok": True, "result": {"checklist": looks.checklist(kind), **ctx}}
+
+    def _look_save(self, body: dict) -> dict:
+        """結論が OK の写真を Mac の中に残し、Cmd の「カメラで相談.md」には文字だけ残す"""
+        verdict = "ok" if str(body.get("verdict") or "") == "ok" else "fix"
+        summary = " ".join(str(body.get("summary") or "").split())[:100]
+        items = [i for i in (body.get("items") or []) if isinstance(i, dict)][:12]
+        now = datetime.now(JST)
+        name = ""
+        if verdict == "ok" and body.get("photo"):
+            name = self.looks.add(str(body["photo"]), {"date": now.strftime("%Y-%m-%d %H:%M"), "summary": summary,
+                                                       "items": items, "kind": str(body.get("kind") or "")[:10]}, now)
+        try:
+            p = write_memo(self.cfg["cmd_dir"], looks.note_line(verdict, summary, items), now)
+            threading.Thread(target=self.save, args=(p, f"Ray のカメラモードの身だしなみチェック {p.parent.name}"), daemon=True).start()
+        except OSError as e:
+            return {"ok": False, "error": f"残せませんでした：{e}"}
+        return {"ok": True, "saved": bool(name), "result": "写真をこの Mac に残しました" if name else "結果をノートに残しました"}
+
+    def _look_last(self) -> dict:
+        """前回 OK だった写真（いちばん新しいもの）"""
+        last = self.looks.latest()
+        if not last:
+            return {"ok": True, "found": False, "result": "前回 OK だった写真はまだありません"}
+        meta = last.get("meta") or {}
+        return {"ok": True, "found": True, "photo": last["photo"], "date": str(meta.get("date") or last["name"][:10]),
+                "summary": str(meta.get("summary") or "")}
 
     def _end(self, body: dict) -> dict:
         """画面から「終わった」が来た。会話を Data/ray に残し、待機に戻す（同じ回は1度だけ）"""
