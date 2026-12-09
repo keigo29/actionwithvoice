@@ -359,7 +359,7 @@ def run(cfg: dict, use_ui: bool) -> None:
         from .usage import UsageWatcher
         if cfg["ui"].get("usage", True):
             UsageWatcher(hub, gemini=getattr(brain, "gemini", None), search=getattr(brain, "search", None),
-                         codex=cfg["codex"], free=getattr(brain, "free", None)).start()
+                         codex=cfg["codex"], free=getattr(brain, "free", None), cfg=cfg).start()
     if show or notify:
         local = None
         vision = None
@@ -389,6 +389,7 @@ def run(cfg: dict, use_ui: bool) -> None:
                     vision = Vision(model=cfg["live"].get("vision_model", "lite2"))
                     vision.start()
                 assistant.live = LiveDesk(cfg, hub, speaker, voice=voice, vision=vision, transcribe=assistant.transcribe)
+                assistant.live.gemini = getattr(brain, "gemini", None)  # 枠の取り直しも、Gemini の無料枠に数える
                 local["live"] = assistant.live.handle
                 local["live_say"] = assistant.live.say
                 local["live_hear"] = assistant.live.hear  # 自作のカメラモード（[live] engine = "ray"）の聞き取り
@@ -480,6 +481,41 @@ def open_page(url: str, app: str = "", run=subprocess.run) -> None:
     webbrowser.open(url)
 
 
+ITERM_APP = Path("/Applications/iTerm.app")
+
+
+def iterm_command(argv: list[str], cwd: Path | None = None, restarted: bool = False) -> str:
+    """iTerm で打つ、Ray を起動するコマンド（今と同じ Python・同じ引数）
+    restarted：再起動から来た印を引き継ぐ（画面のタブを増やさない）"""
+    import shlex
+    here = cwd or Path(__file__).resolve().parent.parent  # desk/
+    mark = f"{RESTARTED}=1 " if restarted else ""
+    return f"cd {shlex.quote(str(here))} && {mark}{shlex.quote(sys.executable)} -m ray" + "".join(" " + shlex.quote(x) for x in argv)
+
+
+def hand_to_iterm(argv: list[str], env=os.environ, run=subprocess.run, app: Path = ITERM_APP) -> bool:
+    """iTerm の外（ほかのアプリ・裏）で起動されたら、iTerm の新しい窓で起動し直す。渡せたら True（この Ray は終わる）
+    キーの入力を見る許可（入力監視）は iTerm にだけ出してあるので、ほかから起動すると Option キーが効かない（2026-12-08）
+    止めたいときは RAY_STAY=1"""
+    if sys.platform != "darwin" or env.get("TERM_PROGRAM") == "iTerm.app" or env.get("RAY_STAY") == "1":
+        return False
+    if env.get("SSH_CONNECTION") or not app.exists():
+        return False
+    cmd = iterm_command(argv, restarted=env.get(RESTARTED) == "1").replace("\\", "\\\\").replace('"', '\\"')
+    script = ('tell application "iTerm"\nactivate\nset w to (create window with default profile)\n'
+              f'tell current session of w to write text "{cmd}"\nend tell')
+    try:
+        r = run(["osascript", "-e", script], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"iTerm で開けませんでした（このまま動きますが、キーは効かないかもしれません）：{e}")
+        return False
+    if r.returncode != 0:
+        print(f"iTerm で開けませんでした（このまま動きますが、キーは効かないかもしれません）：{(r.stderr or '').strip()[:200]}")
+        return False
+    print("iTerm の外で起動されたので、iTerm の新しい窓で起動し直します（キーの許可は iTerm にあるため）")
+    return True
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="ray", description="デスク常駐型の音声アシスタント")
     p.add_argument("--config", help="設定ファイル（既定：desk/config.toml）")
@@ -524,6 +560,8 @@ def main(argv=None) -> int:
         answer = assistant.handle_text(" ".join(a.text))
         print(answer or "")
         speaker.wait(timeout=120)
+        return 0
+    if hand_to_iterm(sys.argv[1:] if argv is None else list(argv)):
         return 0
     run(cfg, use_ui=not a.no_ui)
     return 0

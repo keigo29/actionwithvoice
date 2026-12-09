@@ -6,6 +6,7 @@
 - Gemini：Ray が数えている回数（GeminiBrain.count）と、上限（daily_limit）から出す
 - Tavily（検索 API）：Tavily に今のプランの使用回数と上限を聞く（/usage。検索の枠は使わない）。鍵は Tavily にだけ送る
 - 無料枠の多段（Groq・Mistral・Cloudflare・OpenRouter）：Ray が数えている段ごとの今日の回数（FreeTierBrain）と、上限（daily_limit）から出す
+- Gemini Live（カメラモード）：残りを聞く口がないので、Ray が数えた今日の分（liveusage.py）を出す
 - Codex：codex app-server に account/rateLimits/read で聞く（ログインは Codex が持つ。Ray は鍵に触れない。利用枠は使わない）
 """
 
@@ -244,8 +245,9 @@ class UsageWatcher:
 
     def __init__(self, hub, gemini=None, claude_every: float = 300, every: float = 30,
                  fetch_claude=shared_claude_usage, clock=time.monotonic, search=None, fetch_tavily=tavily_usage,
-                 codex: dict | None = None, fetch_codex=codex_usage, free=None):
+                 codex: dict | None = None, fetch_codex=codex_usage, free=None, cfg: dict | None = None):
         self.hub = hub
+        self.cfg = cfg  # Gemini Live（カメラモード）の今日の分を出すのに使う（liveusage.py）
         self.free = free
         self.codex_cfg = codex
         self.fetch_codex = fetch_codex
@@ -270,9 +272,16 @@ class UsageWatcher:
             self.codex = self.fetch_codex(self.codex_cfg)  # Codex も同じ間隔
             self.claude_at = now
         usage = {"claude": self.claude, "gemini": gemini_usage(self.gemini), "tavily": self.tavily, "codex": self.codex,
-                 "free": free_usage(self.free), "checked": datetime.now().strftime("%H:%M")}
+                 "free": free_usage(self.free), "live": self._live(), "checked": datetime.now().strftime("%H:%M")}
         self.hub.set(usage=usage)
         return usage
+
+    def _live(self) -> dict | None:
+        from .liveusage import live_usage
+        try:
+            return live_usage(self.cfg)
+        except Exception as e:  # 数えたファイルが壊れていても、ほかの残りは出す
+            return {"ok": False, "why": f"数えられませんでした：{e}"[:80]}
 
     def start(self) -> None:
         threading.Thread(target=self._loop, daemon=True).start()

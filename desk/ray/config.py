@@ -177,6 +177,14 @@ DEFAULTS: dict = {
         "vision": True,          # 画面の中で物と手を見つけて枠を出す（MediaPipe。最初に約30MB取ってくる。映像は外に送らない）
         "photo": True,           # 「メモして」のとき、そのときの映像を1枚、写真としてノートに添える（Cmd の中に置く）
         "recall": False,
+        # 1日の目安（状態の画面の「GEMINI LIVE」に出す）。Gemini は残りを教えてくれないので Ray が数える。0 は目安なし（使った分だけ出す）
+        "tpm_limit": 65000,      # Live の無料枠の上限：1分あたりのトークン（AI Studio の Rate limits。1日の回数は無制限）
+        "daily_minutes": 0,
+        "daily_tokens": 0,
+        "usage_file": "~/.ray/live-usage.json",  # 数えた分の置き場（机の Ray と iPhone 用の Ray で同じにする）
+        # 枠の取り直し：Gemini Live の位置は粗いので、示したときに細かい写真1枚をふつうの Gemini に見せて位置を聞き直す
+        "locate": True,
+        "locate_model": "gemini-flash-lite-latest",
         # 身だしなみチェック（looks.py）：髪・服を見てもらう。look_check の道具で、天気・今日の予定・持っている服を Gemini に渡す
         "looks": True,
         "look_context": True,    # 天気・今日の予定・クローゼットの台帳を渡す（持ち主が許可した。false で渡さない）

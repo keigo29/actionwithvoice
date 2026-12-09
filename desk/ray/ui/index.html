@@ -1574,6 +1574,24 @@ function renderUsage(u) {
       html += `<div class="u"><div class="uh"><b>GEMINI</b><span class="st">${esc(g.why || "")}</span></div></div>`;
     }
   }
+  const lv = u.live;  // Gemini Live（カメラモード）：残りを聞く口がないので、Ray が数えた今日の分。目安があれば残りも
+  if (lv) {
+    if (lv.ok) {
+      const tok = (n) => n >= 10000 ? `${Math.round(n / 1000)}k` : String(n);
+      const rows = [
+        lv.limit_minutes ? uRow("時間", 100 * Math.max(0, lv.limit_minutes - lv.minutes) / lv.limit_minutes, `${Math.max(0, Math.round(lv.limit_minutes - lv.minutes))}分`)
+          : `<div class="ur"><span>時間</span><span>今日 ${lv.sessions}回・${lv.minutes}分 使用</span><span class="v"></span></div>`,
+        lv.limit_tokens ? uRow("トークン", 100 * Math.max(0, lv.limit_tokens - lv.tokens) / lv.limit_tokens, tok(Math.max(0, lv.limit_tokens - lv.tokens)))
+          : `<div class="ur"><span>トークン</span><span>今日 ${tok(lv.tokens)} 使用</span><span class="v"></span></div>`,
+        lv.limit_tpm ? uRow("1分の最大", 100 * Math.max(0, lv.limit_tpm - lv.peak_tpm) / lv.limit_tpm, `${tok(lv.peak_tpm)}/${tok(lv.limit_tpm)}`) : "",
+        lv.locate ? `<div class="ur"><span>枠の取り直し</span><span>今日 ${lv.locate}回</span><span class="v"></span></div>` : ""].join("");
+      html += `<div class="u"><div class="uh"><b>GEMINI LIVE</b><span>${lv.quota_at ? "" : "カメラモード"}</span>${lv.quota_at ? `<span class="st">${esc(lv.quota_at)} に上限</span>` : ""}</div>${rows}
+        <div class="rs">${lv.quota_at ? `上限に当たりました・${lv.reset_hour}:00 に戻る` : `1日の回数は無制限・上限は1分 ${tok(lv.limit_tpm || 0)} トークン`}</div></div>`;
+      short.push(lv.quota_at ? "Live 上限" : `Live ${lv.limit_minutes ? Math.max(0, Math.round(lv.limit_minutes - lv.minutes)) + "分" : lv.minutes + "分使用"}`);
+    } else {
+      html += `<div class="u"><div class="uh"><b>GEMINI LIVE</b><span class="st">${esc(lv.why || "")}</span></div></div>`;
+    }
+  }
   const fr = u.free;  // 無料枠の多段（Gemini のあとに順に試す）。上限が分からない段は「今日 N回」
   if (fr && fr.length) {
     const label = n => esc({groq: "Groq", mistral: "Mistral", cloudflare: "Cloudflare", openrouter: "OpenRouter"}[n] || n);
@@ -2708,7 +2726,7 @@ async function liveConnect() {
   const d = await livePost("/api/live/token", { handle: LIVE.handle });
   if (!d.ok || (!d.url && d.engine !== "ray")) throw new Error(d.error || "合鍵をもらえませんでした");  // 自作（ray）はつなぐ先がない
   LIVE.vv = d.voice === "voicevox";
-  LIVE.fps = d.fps || 1; LIVE.idleSec = d.idle_sec || 180; LIVE.maxSec = d.max_sec || 1800; LIVE.vision = !!d.vision; LIVE.mirrorBase = d.mirror !== false; LIVE.mirror = !REMOTE && d.mirror !== false; LIVE.camera = d.camera || ""; LIVE.visionModel = d.vision_model || "efficientdet_lite2.tflite";  // iPhone は外向きのカメラなので、鏡にしない
+  LIVE.fps = d.fps || 1; LIVE.idleSec = d.idle_sec || 180; LIVE.maxSec = d.max_sec || 1800; LIVE.vision = !!d.vision; LIVE.mirrorBase = d.mirror !== false; LIVE.mirror = !REMOTE && d.mirror !== false; LIVE.camera = d.camera || ""; LIVE.visionModel = d.vision_model || "efficientdet_lite2.tflite"; LIVE.locate = !!d.locate;  // iPhone は外向きのカメラなので、鏡にしない
   $("liveview").classList.toggle("mirror", LIVE.mirror);
   camApplyMirror();  // Mac：デスクビューなら鏡にしない
   LIVE.ready = false; LIVE.goAway = false;
@@ -2759,6 +2777,20 @@ function liveOn(m) {
     if (sc.turnComplete && (LIVE.q || LIVE.a)) { LIVE.turns.push({ q: LIVE.q, a: LIVE.a }); LIVE.q = ""; LIVE.a = ""; }
   }
   if (m.toolCall) liveTools(m.toolCall.functionCalls || []);
+  if (m.usageMetadata) {  // 今日どれだけ使ったか（終わりに Ray へ渡す）。上限は1分あたりのトークンなので、直近1分の合計の最大も見る
+    // Live は返事のたびに、それまでの会話全体の数（promptTokenCount）を返す。道具を使った回だけ、ときどき大きな数が挟まる。
+    // Google の上限（1分 65K）に効くのは新しく増えた分だけ（2026-12-09、AI Studio の数と比べて確かめた）。
+    // なので、直前2回の小さいほう（大きな数を外した、会話の量）が増えた分と、返事の分だけを数える。元の数字も確かめ用に Ray へ渡す
+    const um = m.usageMetadata, total = um.totalTokenCount || 0, t = Date.now(), pr = um.promptTokenCount || 0;
+    const base = LIVE.lastPrompt ? Math.min(pr, LIVE.lastPrompt) : pr;
+    const n = Math.max(0, base - (LIVE.lastBase || 0)) + (um.responseTokenCount || 0);
+    LIVE.lastPrompt = pr; LIVE.lastBase = Math.max(LIVE.lastBase || 0, base);
+    (LIVE.usageRaw = LIVE.usageRaw || []).push({ s: Math.round((t - LIVE.t0) / 1000), p: um.promptTokenCount || 0, r: um.responseTokenCount || 0, t: total });
+    if (LIVE.usageRaw.length > 60) LIVE.usageRaw.shift();
+    LIVE.tokens = (LIVE.tokens || 0) + n;
+    LIVE.tokLog = (LIVE.tokLog || []).filter(([at]) => t - at < 60000); LIVE.tokLog.push([t, n]);
+    LIVE.peakTpm = Math.max(LIVE.peakTpm || 0, LIVE.tokLog.reduce((a, [, k]) => a + k, 0));
+  }
   if (m.goAway) LIVE.goAway = true;
   const u = m.sessionResumptionUpdate;
   if (u && u.resumable && u.newHandle) LIVE.handle = u.newHandle;
@@ -2792,6 +2824,8 @@ function liveFrame() {
   c.width = 768; c.height = Math.round(768 * v.videoHeight / v.videoWidth);
   c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
   lookLight(c);  // 暗すぎないか（Mac の中で見るだけ）
+  // 位置のずれを測る記録用：送った映像と同じときの、Mac で見つけた枠（hudPoint で Gemini の枠と並べる）
+  LIVE.sent = { t: performance.now(), w: c.width, h: c.height, tracks: boxTracks() };
   liveSend({ realtimeInput: { video: { data: c.toDataURL("image/jpeg", .7).split(",")[1], mimeType: "image/jpeg" } } });
 }
 function liveWatch() {
@@ -2885,7 +2919,7 @@ async function camPrefer(name) {
 }
 async function liveStart(id) {
   if (LIVE.on) return;
-  Object.assign(LIVE, { on: true, id, front: false, turns: [], q: "", a: "", handle: "", error: "", t0: Date.now(), last: Date.now(), endAt: 0, goAway: false });
+  Object.assign(LIVE, { on: true, id, front: false, turns: [], tokens: 0, tokLog: [], peakTpm: 0, lastPrompt: 0, lastBase: 0, usageRaw: [], q: "", a: "", handle: "", error: "", t0: Date.now(), last: Date.now(), endAt: 0, goAway: false });
   document.body.classList.add("live-on");
   setStage(true);
   liveShow(); liveStatus("カメラとマイクを準備しています…");
@@ -3021,6 +3055,61 @@ function snapToTrack(box, label, used, vw) {
   used.add(best);
   return { x: best.box.x, y: best.box.y, w: best.box.w, h: best.box.h };
 }
+function boxTracks() {
+  // Mac で見つけた枠を、0〜1000 の [上, 左, 下, 右] で（Gemini の box_2d と同じ形）
+  const v = $("livecam"), W = v.videoWidth || 1, H = v.videoHeight || 1;
+  const n = (ys, xs) => [Math.min(...ys) / H, Math.min(...xs) / W, Math.max(...ys) / H, Math.max(...xs) / W].map((x) => Math.round(x * 1000));
+  const out = HUD.tracks.map((t) => ({ name: (t.label && t.label.name) || "",
+    box: [t.box.y / H, t.box.x / W, (t.box.y + t.box.h) / H, (t.box.x + t.box.w) / W].map((x) => Math.round(x * 1000)) }));
+  for (const h of HUD.hands) {  // 手（21点ぜんぶ）と人差し指（付け根〜指先の4点）も、比べる相手にする
+    out.push({ name: "hand", box: n(h.map((p) => p.y), h.map((p) => p.x)) });
+    const f = h.slice(5, 9);
+    out.push({ name: "index finger", box: n(f.map((p) => p.y), f.map((p) => p.x)) });
+  }
+  return out;
+}
+// 手と指は、Mac の中（MediaPipe）で見つけた手の点に合わせる（Gemini Live の位置は粗い。2026-12-09 に測った）
+const FINGERS = [[/親指/, [1, 2, 3, 4]], [/人差し指|人さし指/, [5, 6, 7, 8]], [/中指/, [9, 10, 11, 12]], [/薬指/, [13, 14, 15, 16]],
+  [/小指/, [17, 18, 19, 20]], [/指先|ゆびさき/, [8]], [/^(?:右手|左手|手|手のひら|てのひら|両手)$|^(?:hand|palm)$/i, null]];  // 「手帳」「手袋」は手ではない
+function snapHand(box, label) {
+  const f = FINGERS.find(([re]) => re.test(label));
+  if (!f || !HUD.hands.length) return null;
+  const v = $("livecam"), cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+  const span = (pts) => { const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; };
+  // Gemini の枠にいちばん近い手（画面の幅の半分より遠い手は、別の物を指しているとみなす）
+  let best = null, bd = v.videoWidth * .5;
+  for (const h of HUD.hands) {
+    const r = span(h), d = Math.hypot(r.x + r.w / 2 - cx, r.y + r.h / 2 - cy);
+    if (d < bd) { bd = d; best = h; }
+  }
+  if (!best) return null;
+  const r = span(f[1] ? f[1].map((i) => best[i]) : best), pad = Math.max(12, v.videoWidth * .015);  // 細い指でも枠が見えるよう少し広げる
+  return { x: r.x - pad, y: r.y - pad, w: r.w + pad * 2, h: r.h + pad * 2 };
+}
+function hudLocate(p, label, hint) {
+  // Gemini Live の位置は粗いので、細かい写真1枚をふつうの Gemini に見せて位置を聞き直す（Mac が中継。鍵は画面に渡さない）
+  const image = lookGrab(1280); if (!image) { p.refining = false; return; }
+  // 「リモコン1」「リモコン2」のような番号は Live が付けたものなので、聞き直すときは外す
+  livePost("/api/live/locate", { label: label.replace(/\s*[0-9０-９]+$/, "") || label, hint: hint.map((x) => Math.round(x)), image }).then((d) => {
+    p.refining = false;
+    const b = d.ok && d.box;
+    if (!b || b.length !== 4) return;
+    const v = $("livecam"), [y0, x0, y1, x1] = b.map((x) => x / 1000);
+    p.box = { x: x0 * v.videoWidth, y: y0 * v.videoHeight, w: (x1 - x0) * v.videoWidth, h: (y1 - y0) * v.videoHeight };
+    p.t0 = performance.now();  // 取り直した位置で、もう一度ロックオンして見せる
+    try { boxLog({ label }, b, null, "locate"); } catch (e) {}
+  });
+}
+function boxLog(it, raw, box, source) {
+  // Gemini の枠と Mac の枠を並べて、Mac に残す（~/.ray/live-boxes.jsonl。映像は送らない。python -m ray.boxes で集計）
+  const v = $("livecam"), sent = LIVE.sent || {};
+  const lb = String(it.label || ""), hand = /人差し指|指先|index/i.test(lb) ? "index finger" : /手|hand/i.test(lb) ? "hand" : "";
+  livePost("/api/live/box", { label: lb, cls: classOfLabel(it.label) || hand, gemini: raw.map((x) => Math.round(x)),
+    video: [v.videoWidth, v.videoHeight], sent: [sent.w || 0, sent.h || 0], mirror: LIVE.mirror !== false,
+    age_ms: sent.t ? Math.round(performance.now() - sent.t) : -1, snapped: box !== null, source: source || "live",
+    at_send: sent.tracks || [], now: boxTracks() }).catch(() => {});
+}
 function hudPoint(items) {
   // Gemini の point_at：box_2d は送った映像の中の [上, 左, 下, 右]（0〜1000）
   const v = $("livecam"); if (!v.videoWidth) return 0;
@@ -3031,8 +3120,12 @@ function hudPoint(items) {
     const [y0, x0, y1, x1] = b.map((x) => Math.max(0, Math.min(1000, x)) / 1000);
     if (x1 <= x0 || y1 <= y0) continue;
     const label = String(it.label || "ここ").slice(0, 20);
-    const box = snapToTrack({ x: x0 * v.videoWidth, y: y0 * v.videoHeight, w: (x1 - x0) * v.videoWidth, h: (y1 - y0) * v.videoHeight }, label, used, v.videoWidth);
-    HUD.points.push({ label, box, t0: now });
+    const raw = { x: x0 * v.videoWidth, y: y0 * v.videoHeight, w: (x1 - x0) * v.videoWidth, h: (y1 - y0) * v.videoHeight };
+    const hand = snapHand(raw, label), box = hand || snapToTrack(raw, label, used, v.videoWidth);
+    try { boxLog(it, b, box === raw ? null : box, hand ? "live+hand" : "live"); } catch (e) {}
+    const p = { label, box, t0: now, refining: box === raw && !!LIVE.locate };  // Mac の枠に合わせられなかった物は、位置を聞き直す
+    HUD.points.push(p);
+    if (p.refining) hudLocate(p, label, b);
     n++;
   }
   HUD.points = HUD.points.slice(-6);
@@ -3305,7 +3398,7 @@ function hudFrame(now) {
   }
   HUD.points = HUD.points.filter((p) => now - p.t0 < 6000);
   for (const p of HUD.points) {  // Gemini が示した物：太めの角の枠が縮んで止まり（ロックオン）、名前は緑の札。6秒で消える
-    const age = now - p.t0, s = 1 + .35 * Math.max(0, 1 - age / 400), fade = age > 5000 ? 1 - (age - 5000) / 1000 : 1;
+    const age = now - p.t0, s = 1 + .35 * Math.max(0, 1 - age / 400), fade = (age > 5000 ? 1 - (age - 5000) / 1000 : 1) * (p.refining ? .35 : 1);  // 聞き直している間は薄く
     const r0 = rect(p.box), r = { x: r0.x + r0.w * (1 - s) / 2, y: r0.y + r0.h * (1 - s) / 2, w: r0.w * s, h: r0.h * s };
     brackets(r, 3, 24, fade);
     reticle(r.x + r.w / 2, r.y + r.h / 2, 24, fade * .9);
@@ -3341,7 +3434,7 @@ function liveStop(reason) {
   lookReset();
   document.body.classList.remove("live-on");
   if (!lastApplied.scene) setStage(false);
-  livePost("/api/live/end", { id: LIVE.id, reason, error: LIVE.error, seconds: Math.round((Date.now() - LIVE.t0) / 1000), turns: LIVE.turns });
+  livePost("/api/live/end", { id: LIVE.id, reason, error: LIVE.error, seconds: Math.round((Date.now() - LIVE.t0) / 1000), turns: LIVE.turns, tokens: LIVE.tokens || 0, peak_tpm: LIVE.peakTpm || 0, usage_raw: LIVE.usageRaw || [] });
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && LIVE.on) liveStop("key"); });
 $("liveflip").addEventListener("click", async () => {

@@ -329,6 +329,22 @@ def limit_self_improve(cfg: dict) -> None:
         cfg["self_improve"]["enabled"] = False
 
 
+def live_for_phone(cfg: dict, hub: StateHub, assistant: Assistant, voice: VoiceMaker | None, vision_cls=None) -> tuple[dict, object]:
+    """iPhone のカメラモード（2026-12-09）：iPhone のカメラ・マイク・スピーカーで、Gemini Live につなぐ。
+    Mac 側の係（合鍵・メモ・終わりの記録）は机の Ray と同じ LiveDesk。声は iPhone が鳴らすので VOICEVOX の声を渡す"""
+    if not cfg["live"].get("enabled", True):
+        return {}, None
+    from .live import LiveDesk
+    vision = None
+    if cfg["live"].get("vision", True):  # 物と手を見つける枠（MediaPipe は iPhone の中で動く。ここはファイルを渡すだけ）
+        if vision_cls is None:
+            from .vision import Vision as vision_cls
+        vision = vision_cls(model=cfg["live"].get("vision_model", "lite2"))
+        vision.start()
+    assistant.live = LiveDesk(cfg, hub, assistant.speaker, voice=voice, vision=vision)
+    return {"live": assistant.live.handle, "live_say": assistant.live.say}, vision
+
+
 def run(cfg: dict) -> None:
     from .__main__ import make_brain
 
@@ -359,13 +375,22 @@ def run(cfg: dict) -> None:
     if cfg["ui"].get("usage", True):
         from .usage import UsageWatcher
         UsageWatcher(hub, gemini=getattr(brain, "gemini", None), search=getattr(brain, "search", None),
-                     codex=cfg["codex"], free=getattr(brain, "free", None)).start()
+                     codex=cfg["codex"], free=getattr(brain, "free", None), cfg=cfg).start()
+    extra, vision = live_for_phone(cfg, hub, assistant, voice)
+    if assistant.live is not None:
+        assistant.live.gemini = getattr(brain, "gemini", None)  # 枠の取り直しも、Gemini の無料枠に数える
+    # タイマーとアラーム：画面へ一覧を送り、時間が来たら知らせる（声かけの係のうち、タイマーの部分だけ）
+    from .routine import Routine
+    assistant.push = remote.push
+    assistant.routine = Routine(cfg, assistant)
+    assistant.routine.start(timers_only=True)
     serve(hub, s["port"], host=s["listen"],
           on_notify=assistant.notify if cfg["notify"]["enabled"] else None, notify_cfg=cfg["notify"],
           remote={"token": s["token"], "ask": remote.ask, "stop": remote.stop, "audio": remote.audio,
                   "log": talk.since, "brains": getattr(brain, "choices", None), "chats": remote.chats,
                   "tasks": remote.tasks, "views": Views(cfg), "push": remote.push,
-                  "voice": voice.get if voice else None, "sfx": lambda name: sounds.paths.get(name), "volume": sounds.volume},
-          chat=cfg["ui"].get("chat_dir"))
+                  "voice": voice.get if voice else None, "sfx": lambda name: sounds.paths.get(name), "volume": sounds.volume,
+                  **extra},
+          vision=vision, chat=cfg["ui"].get("chat_dir"))
     print(f"Ray（サーバー）を起動しました：http://{s['listen']}:{s['port']}/  （iPhone では tailscale serve の https のアドレスで開く）")
     threading.Event().wait()
