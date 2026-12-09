@@ -4,7 +4,7 @@
   物の見分け役は [live] vision_model で選ぶ：lite2（既定。少し重いが、スマホとリモコンのような似た物を見分けやすい）／lite0（軽い）
 - 動くのは画面（ブラウザ）の中だけ。カメラの映像はどこにも送らない
 - 置き場所は ~/.cache/ray/vision。Ray の画面は /vision/<名前> で読む（決まった名前だけ）
-- 取ってくるのは最初の1回だけ（約30MB）。取れなかったときは、枠なしでカメラモードを続ける
+- 取ってくるのは最初の1回だけ（約40MB）。取れなかったときは、枠なしでカメラモードを続ける
 """
 
 from __future__ import annotations
@@ -35,13 +35,16 @@ FROM_URL = {
     "hand_landmarker.task": f"{MODELS}/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
     # 手の形（👍・👎・✋ など）を見分ける。手で操作するモード（ジェスチャー）に使う
     "gesture_recognizer.task": f"{MODELS}/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
+    # 体の形（頭・肩・足首など）を見つける。身だしなみチェックで「全身が入っているか」を案内する（約6MB）
+    "pose_landmarker_lite.task": f"{MODELS}/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
 }
 FILES = {**{k: "npm" for k in FROM_NPM}, **{k: "url" for k in FROM_URL}}
 
 
 def needed(model: str = "lite2") -> list[str]:
     """選んだ見分け役で要るもの（本体・wasm・物のモデル・手のモデル）"""
-    return [*FROM_NPM, OBJECT_MODELS.get(model, OBJECT_MODELS["lite2"]), "hand_landmarker.task", "gesture_recognizer.task"]
+    return [*FROM_NPM, OBJECT_MODELS.get(model, OBJECT_MODELS["lite2"]), "hand_landmarker.task", "gesture_recognizer.task",
+            "pose_landmarker_lite.task"]
 TYPES = {".mjs": "text/javascript; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".wasm": "application/wasm",
          ".tflite": "application/octet-stream", ".task": "application/octet-stream"}
 
