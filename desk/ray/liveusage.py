@@ -92,6 +92,8 @@ def live_usage(cfg: dict | None, store: LiveUsage | None = None) -> dict | None:
     """状態の画面に出す形。カメラモードを使わない設定なら None（出さない）"""
     if not cfg or not cfg.get("live", {}).get("enabled", True):
         return None
+    if str(cfg["live"].get("engine") or "").lower() in ("ray", "own", "self"):  # 自作のカメラモードは Gemini Live を使わない
+        return None
     store = store or LiveUsage(cfg["live"].get("usage_file") or FILE, reset_hour=cfg.get("gemini", {}).get("reset_hour", 17))
     d = store.today()
     c = cfg["live"]

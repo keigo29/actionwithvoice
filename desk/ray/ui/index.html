@@ -869,7 +869,7 @@
     <main id="stage"></main>
     <div id="liveview" aria-live="polite"><video id="livecam" muted playsinline autoplay></video><canvas id="livehud"></canvas>
       <div class="lvbar"><b><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>カメラモード</b>
-        <span class="lvnote">映像と声が Google に届いています</span><span id="livestat"></span><span id="livetime">00:00</span><button type="button" id="liveflip" aria-label="カメラを切りかえる">切替</button><button type="button" id="liveend" aria-label="カメラモードを終わる">終わる</button></div>
+        <span class="lvnote" id="livenote">映像と声が Google に届いています</span><span id="livestat"></span><span id="livetime">00:00</span><button type="button" id="liveflip" aria-label="カメラを切りかえる">切替</button><button type="button" id="liveend" aria-label="カメラモードを終わる">終わる</button></div>
       <div id="lookguide" class="lookglass" role="status" hidden></div>
       <div id="lookcount" hidden><b id="lookcountn"></b><span id="lookcountt" class="lookglass"></span></div>
       <aside id="lookcard" class="lookglass" aria-label="身だしなみチェックの結果" hidden></aside>
@@ -2505,7 +2505,10 @@ const LIVE = { on: false, id: 0, ws: null, media: null, inCtx: null, outCtx: nul
 const liveBusy = () => !!(LIVE.outCtx && (LIVE.nextT > LIVE.outCtx.currentTime + .05 || (LIVE.vv && (LIVE.saying || LIVE.sayQ.length))));  // VOICEVOX の声を作っている間も「話している」
 function b64(bytes) { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
 function unb64(str) { const s = atob(str), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
-function liveSend(msg) { if (LIVE.ws && LIVE.ws.readyState === 1 && LIVE.ready) LIVE.ws.send(JSON.stringify(msg)); }
+function liveSend(msg) {
+  if (LIVE.own) { if (LIVE.ready) ownSend(msg); return; }  // 自作のカメラモード
+  if (LIVE.ws && LIVE.ws.readyState === 1 && LIVE.ready) LIVE.ws.send(JSON.stringify(msg));
+}
 // 聞き取った言葉は単語ごとに空白が入るので詰める（「マジ か ?」→「マジか?」）
 function liveTidy(t) { return t.replace(/([^\x00-\x7f])\s+(?=[^\x00-\x7f])/g, "$1").replace(/\s+(?=[、。,.!?！？])/g, "").trim(); }
 // 「カメラモード終了」「終わり」：Gemini が end_session を呼ばないことがあるので、画面の側でも閉じる（最後のひとことは話させる）
@@ -2569,6 +2572,7 @@ async function liveAudio() {
     const all = new Float32Array(n); let o = 0; for (const a of acc) { all.set(a, o); o += a.length; }
     acc = []; n = 0;
     const pcm = down16k(all, rate);
+    if (LIVE.own) { ownMic(pcm); return; }  // 自作：話し終わりまでためて、Mac の Whisper へ
     liveSend({ realtimeInput: { audio: { data: b64(new Uint8Array(pcm.buffer)), mimeType: "audio/pcm;rate=16000" } } });
   };
 }
@@ -2625,14 +2629,115 @@ async function liveSayPump() {
   }
   if (gen === LIVE.sayGen) LIVE.saying = false;
 }
+/* ---------- 自作のカメラモード（[live] engine = "ray"。Gemini Live を使わない） ----------
+   - 聞く：マイクの音の大きさで、話し始めと話し終わり（0.8秒の無音）を見分け、1回分を Mac に送る（/api/live/hear → Whisper）
+   - 見る：話し終えたときの映像を1枚だけ添える（流しっぱなしにしない）
+   - 考える：Mac の Ray が画像AIに聞き、返事の文と道具の頼みを返す（/api/live/turn）
+   Gemini Live と同じ形の知らせ（inputTranscription・outputTranscription・toolCall・turnComplete）にして liveOn に渡すので、
+   画面・道具・VOICEVOX の読み上げは Gemini Live のときと同じものを使う。Ray が話している間は聞かない（割りこみなし） */
+const OWN = { on: false, frame: "", pre: [], rec: [], speaking: false, loud: 0, quiet: 0, floor: .004, cut: 0, chain: Promise.resolve(), hearing: 0 };
+function ownReset() {
+  Object.assign(OWN, { on: false, frame: "", pre: [], rec: [], speaking: false, loud: 0, quiet: 0, floor: .004, hearing: 0, thinking: false, muteAt: 0 });
+  OWN.cut++; OWN.chain = Promise.resolve();
+}
+function ownIdle() { liveStatus(REMOTE ? "話しかけてください（「終わり」か、終わるを押します）" : "話しかけてください（「終わり」か Esc で終わります）"); }
+function ownSend(msg) {
+  // liveSend の代わり：Gemini Live 向けの知らせを、自作の流れに渡す
+  const rt = msg.realtimeInput;
+  if (rt && rt.video) { OWN.frame = rt.video.data; return; }  // 最新の1枚だけ持っておく
+  if (msg.clientContent) {  // 画面からの文字（手の合図・身だしなみの案内・写真）
+    const parts = (msg.clientContent.turns || []).flatMap((t) => t.parts || []);
+    const text = parts.filter((p) => p.text).map((p) => p.text).join("\n");
+    const imgs = parts.filter((p) => p.inlineData).map((p) => p.inlineData.data);
+    ownTurn({ text, images: imgs.length ? imgs : (OWN.frame ? [OWN.frame] : []) });
+    return;
+  }
+  if (msg.toolResponse) ownTurn({ results: msg.toolResponse.functionResponses || [] });
+}
+function ownMic(pcm) {
+  // 0.1秒ごとの音（16kHz）。大きさで話し始め・話し終わりを見分ける
+  let s = 0; for (let i = 0; i < pcm.length; i++) s += pcm[i] * pcm[i];
+  const rms = Math.sqrt(s / Math.max(1, pcm.length)) / 32768;
+  if (!OWN.on || liveBusy()) { OWN.speaking = false; OWN.rec = []; OWN.pre = []; OWN.loud = 0; OWN.muteAt = Date.now(); return; }  // Ray が話している間は聞かない
+  if (Date.now() - (OWN.muteAt || 0) < 400) return;  // 話し終えた直後の響きは聞かない
+  const thr = Math.max(.012, OWN.floor * 3);
+  if (!OWN.speaking) {
+    if (rms < thr) OWN.floor = OWN.floor * .95 + rms * .05;  // まわりの音の大きさに合わせる
+    OWN.pre.push(pcm); if (OWN.pre.length > 4) OWN.pre.shift();  // 話し始めの少し前から残す
+    OWN.loud = rms > thr ? OWN.loud + 1 : 0;
+    if (OWN.loud >= 2) { OWN.speaking = true; OWN.rec = OWN.pre.slice(); OWN.pre = []; OWN.quiet = 0; liveStatus("聞いています…"); LIVE.last = Date.now(); }
+    return;
+  }
+  OWN.rec.push(pcm);
+  OWN.quiet = rms > thr * .7 ? 0 : OWN.quiet + 1;
+  if (OWN.quiet >= 8 || OWN.rec.length >= 250) ownHeard();  // 0.8秒黙った・25秒たった
+}
+async function ownHeard() {
+  const parts = OWN.rec; OWN.rec = []; OWN.speaking = false; OWN.loud = 0;
+  const n = parts.reduce((a, p) => a + p.length, 0);
+  if (n < 16000 * .4) { ownIdle(); return; }  // 短すぎる音は物音
+  const all = new Int16Array(n); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
+  liveFrame();  // 話し終えたときの映像を、最新の1枚にする
+  const frame = OWN.frame, cut = ++OWN.cut;
+  OWN.hearing++; liveStatus("聞き取っています…");
+  let d = { ok: false };
+  try {
+    const r = await fetch("/api/live/hear", { method: "POST", headers: { "Content-Type": "application/octet-stream", "X-Ray": "1" }, body: all.buffer });
+    d = await r.json().catch(() => ({ ok: false }));
+  } catch (e) { d = { ok: false, error: "Ray につながりません" }; }
+  OWN.hearing--;
+  if (!LIVE.on || !OWN.on) return;
+  const text = d.ok ? liveTidy(d.text || "") : "";
+  if (!text) { liveStatus(d.ok ? "聞き取れませんでした。もう一度どうぞ" : (d.error || "聞き取れませんでした")); return; }
+  if (LIVE.a) { LIVE.turns.push({ q: LIVE.q, a: LIVE.a }); LIVE.q = ""; LIVE.a = ""; }
+  liveOn({ serverContent: { inputTranscription: { text } } });
+  if (LIVE.endAt) { liveOn({ serverContent: { outputTranscription: { text: "はい、終わりますね。" }, turnComplete: true } }); return; }  // 「終わり」は AI に聞かずに閉じる
+  ownTurn({ text, images: frame ? [frame] : [] }, cut);
+}
+function ownTurn(body, cut) {
+  // 1つずつ順に Mac へ（道具の答えと次の話しかけが入れちがわないように）。話しかけで打ち切った分の返事は出さない
+  const mine = cut || OWN.cut;
+  OWN.chain = OWN.chain.then(async () => {
+    if (!LIVE.on || !OWN.on) return;
+    liveStatus("考えています…");
+    for (const id of ["orb", "orb2"]) $(id).dataset.state = "thinking";
+    OWN.thinking = true;
+    const d = await livePost("/api/live/turn", Object.assign({ id: LIVE.id }, body));
+    OWN.thinking = false;
+    if (!LIVE.on || !OWN.on) return;
+    LIVE.last = Date.now();
+    if (mine !== OWN.cut) return;  // そのあと話しかけられた
+    if (!d.ok) { liveStatus(d.error || "うまく答えられませんでした"); liveOn({ serverContent: { turnComplete: true } }); return; }
+    if (d.text) liveOn({ serverContent: { outputTranscription: { text: d.text } } });
+    if (d.calls && d.calls.length) {
+      if (d.text) liveOn({ serverContent: { generationComplete: true } });  // 道具の前に、ここまでを読み上げる
+      liveOn({ toolCall: { functionCalls: d.calls } });
+    } else liveOn({ serverContent: { turnComplete: true } });
+    if (!LIVE.endAt && !OWN.speaking) ownIdle();
+  });
+  return OWN.chain;
+}
+function ownOpen() {
+  // Gemini Live の WebSocket の代わり（liveStop が close を呼ぶ）
+  ownReset(); OWN.on = true;
+  return { readyState: 1, send() {}, close() { OWN.on = false; OWN.cut++; } };
+}
 async function liveConnect() {
   const d = await livePost("/api/live/token", { handle: LIVE.handle });
-  if (!d.ok || !d.url) throw new Error(d.error || "合鍵をもらえませんでした");
+  if (!d.ok || (!d.url && d.engine !== "ray")) throw new Error(d.error || "合鍵をもらえませんでした");  // 自作（ray）はつなぐ先がない
   LIVE.vv = d.voice === "voicevox";
   LIVE.fps = d.fps || 1; LIVE.idleSec = d.idle_sec || 180; LIVE.maxSec = d.max_sec || 1800; LIVE.vision = !!d.vision; LIVE.mirrorBase = d.mirror !== false; LIVE.mirror = !REMOTE && d.mirror !== false; LIVE.camera = d.camera || ""; LIVE.visionModel = d.vision_model || "efficientdet_lite2.tflite"; LIVE.locate = !!d.locate;  // iPhone は外向きのカメラなので、鏡にしない
   $("liveview").classList.toggle("mirror", LIVE.mirror);
   camApplyMirror();  // Mac：デスクビューなら鏡にしない
   LIVE.ready = false; LIVE.goAway = false;
+  LIVE.own = d.engine === "ray";
+  $("livenote").textContent = LIVE.own ? "話し終えたときの写真と言葉だけが AI に届きます" : "映像と声が Google に届いています";  // 何が外に出るか
+  if (LIVE.own) {  // 自作のカメラモード：つなぐ先はなく、Mac の Ray に1回ずつ聞く。声はいつも VOICEVOX（だめならブラウザの声）
+    LIVE.vv = true;
+    LIVE.ws = ownOpen();
+    liveOn({ setupComplete: true }); ownIdle();
+    return;
+  }
   const ws = new WebSocket(d.url); LIVE.ws = ws;
   ws.onopen = () => ws.send(JSON.stringify(d.setup));
   ws.onmessage = async (e) => {
@@ -2735,7 +2840,7 @@ function liveWatch() {
   }
   if (now - LIVE.last > LIVE.idleSec * 1000) return liveStop("idle");
   if (now - LIVE.t0 > LIVE.maxSec * 1000) return liveStop("max");
-  for (const id of ["orb", "orb2"]) $(id).dataset.state = busy ? "speaking" : "listening";
+  for (const id of ["orb", "orb2"]) $(id).dataset.state = busy ? "speaking" : (LIVE.own && (OWN.thinking || OWN.hearing) ? "thinking" : "listening");
   const sec = Math.floor((now - LIVE.t0) / 1000);
   $("livetime").textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
 }
@@ -2831,7 +2936,7 @@ async function liveStart(id) {
     if (!LIVE.on) { LIVE.media.getTracks().forEach((t) => t.stop()); return; }
     const v = $("livecam"); v.srcObject = LIVE.media; await v.play().catch(() => {});
     await liveAudio();
-    liveStatus("Gemini につないでいます…");
+    liveStatus("つないでいます…");
     await liveConnect();
     await camPrefer(LIVE.camera);
     camRefresh();
@@ -3317,6 +3422,7 @@ function liveStop(reason) {
   if (LIVE.q || LIVE.a) LIVE.turns.push({ q: LIVE.q, a: LIVE.a });
   LIVE.timers.forEach(clearInterval); LIVE.timers = [];
   const ws = LIVE.ws; LIVE.ws = null; try { if (ws) ws.close(); } catch (e) {}
+  if (LIVE.own) { ownReset(); LIVE.own = false; }
   liveHush();
   if (LIVE.media) LIVE.media.getTracks().forEach((t) => t.stop());
   LIVE.media = null; $("livecam").srcObject = null;

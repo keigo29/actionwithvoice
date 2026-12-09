@@ -265,7 +265,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
         def _body(self) -> bytes:
             route = self.path.split("?", 1)[0]
             # カメラモードの会話の記録も受ける。写真つきのメモは JPEG（400KB まで）を base64 にして送るので大きめ
-            limit = 12 * 1024 * 1024 if route in ("/api/image", "/api/audio") else 786432 if route in ("/api/live/memo", "/api/live/look_save", "/api/live/locate") else 262144
+            limit = 12 * 1024 * 1024 if route in ("/api/image", "/api/audio", "/api/live/hear") else 786432 if route in ("/api/live/memo", "/api/live/look_save", "/api/live/turn", "/api/live/locate") else 262144
             n = min(int(self.headers.get("Content-Length") or 0), limit)
             return self.rfile.read(n) if n > 0 else b""
 
@@ -428,6 +428,15 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 on = bool(d.get("on")) if isinstance(d, dict) else False
                 self._json(200, {"ok": True, "answer": to["gesture"](on)})
                 return
+            if path == "/api/live/hear":  # 自作のカメラモード：1回分の声（16kHz・モノラル・16ビット）を Mac の Whisper で文字に
+                if not to.get("live_hear"):
+                    self._json(404, {"ok": False, "error": "使えません"})
+                elif not body or len(body) % 2 or len(body) > 16000 * 2 * 31:
+                    self._json(400, {"ok": False, "error": "録音の形式を確認してください"})
+                else:
+                    res = to["live_hear"](body)
+                    self._json(200 if res.get("ok") else 503, res)
+                return
             if path.startswith("/api/live/"):  # カメラモード（机の Ray の画面から）
                 try:
                     d = json.loads(body.decode("utf-8") or "{}")
@@ -533,7 +542,8 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 self._location(remote or local)
                 return
             live_paths = ("/api/live/token", "/api/live/memo", "/api/live/todo", "/api/live/recall", "/api/live/end", "/api/live/say",
-                          "/api/live/look", "/api/live/look_save", "/api/live/look_last", "/api/live/box", "/api/live/locate") if local and local.get("live") else ()
+                          "/api/live/look", "/api/live/look_save", "/api/live/look_last", "/api/live/box", "/api/live/locate",
+                          "/api/live/turn", "/api/live/hear") if local and local.get("live") else ()
             live_paths += ("/api/gesture",) if local and local.get("gesture") else ()
             live_paths += ("/api/timer",) if local and local.get("timer") else ()
             chats_path = (path == "/api/chats" or path.startswith(("/api/chats/", "/api/view/", "/api/push/")))

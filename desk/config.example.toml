@@ -143,6 +143,14 @@ look_keep = 30               # OK だった写真を残す枚数（新しいも�
 photo_store = "local"        # メモの写真の置き場：local（この Mac の中）／cmd（Cmd のその日のフォルダ。リポジトリがふくらむ）
 photo_dir = "~/.ray/photos"
 photo_keep = 200             # メモの写真を残す枚数（新しいものから）
+engine = "gemini_live"       # 仕組み：gemini_live（声と映像を Gemini Live に流す）／ray（自作。声は Mac の Whisper、話し終えたときの写真1枚を [live.own] の AI に聞く）
+
+[live.own]                   # 自作のカメラモード（engine = "ray"）で使う AI
+provider = "gemini"          # gemini（[gemini] と同じ鍵）／openai（OpenAI 互換の chat/completions）
+model = ""                   # 空なら [gemini] の model
+url = ""                     # openai のとき：例 "https://api.groq.com/openai/v1/chat/completions"
+key_env = ""                 # openai のとき：鍵の環境変数の名前（例 "GROQ_API_KEY"）
+turns = 8                    # 覚えておく話しかけの数（写真は最新の1枚だけ送る）
 
 [gesture]
 enabled = true               # 「手で操作して」で、👍 はい・👎 いいえ・✋ 止める・左右に払って次／前（カメラは Mac の中だけ）

@@ -56,6 +56,7 @@ class LiveUsageTest(unittest.TestCase):
         self.assertEqual((v["sessions"], v["minutes"], v["tokens"], v["limit_minutes"]), (2, 2.5, 50000, 30))
         self.assertEqual(v["limit_tpm"], 65000)
         self.assertIsNone(live_usage({"live": {"enabled": False}}, self.store))
+        self.assertIsNone(live_usage({"live": {"enabled": True, "engine": "ray"}}, self.store))
 
 
 if __name__ == "__main__":
