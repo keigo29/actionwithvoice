@@ -2896,13 +2896,21 @@ function classOfLabel(label) {
   return "";
 }
 function snapToTrack(box, label, used, vw) {
-  const cls = classOfLabel(label); if (!cls) return box;
+  const cls = classOfLabel(label);
   const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
   let best = null, bd = vw * .35;  // 画面の幅の35パーセントより遠い枠は、別の物とみなす
-  for (const t of HUD.tracks) {
+  if (cls) for (const t of HUD.tracks) {
     if (used.has(t) || (t.label && t.label.name) !== cls) continue;
     const d = Math.hypot(t.box.x + t.box.w / 2 - cx, t.box.y + t.box.h / 2 - cy);
     if (d < bd) { bd = d; best = t; }
+  }
+  if (!best) {  // 名前が一覧にない・合う枠がない：Gemini の枠と大きく重なる枠（名前は問わない）に合わせる
+    let bo = .4;
+    for (const t of HUD.tracks) {
+      if (used.has(t)) continue;
+      const o = iou(t.box, box);
+      if (o > bo) { bo = o; best = t; }
+    }
   }
   if (!best) return box;
   used.add(best);
