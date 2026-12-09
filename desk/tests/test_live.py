@@ -37,6 +37,7 @@ class FakeApi:
 def live_cfg(tmp, **over):
     c = cfg(cmd_dir=tmp)
     c["gemini"]["api_key"] = "real-key"
+    c["live"].update(look_dir=str(Path(tmp) / "looks"), photo_dir=str(Path(tmp) / "photos"))  # ~/.ray に書かない
     c["live"].update(over)
     return c
 
@@ -76,7 +77,8 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(s["generationConfig"]["responseModalities"], ["AUDIO"])
         self.assertEqual(s["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Kore")
         self.assertEqual(s["generationConfig"]["mediaResolution"], "MEDIA_RESOLUTION_LOW")
-        self.assertEqual([f["name"] for f in s["tools"][0]["functionDeclarations"]], ["save_memo", "point_at", "end_session"])
+        self.assertEqual([f["name"] for f in s["tools"][0]["functionDeclarations"]], ["save_memo", "point_at", "show_steps", "add_todo", "find_object",
+                          "look_check", "look_angles", "look_result", "look_compare", "recheck_later", "end_session"])
         self.assertIn("point_at", s["systemInstruction"]["parts"][0]["text"])
         self.assertEqual(s["contextWindowCompression"], {"slidingWindow": {}})  # 映像つきでも長く続ける
         self.assertEqual(s["sessionResumption"], {"handle": "h1"})
@@ -84,8 +86,13 @@ class ProtocolTest(unittest.TestCase):
         self.assertIn("日本語だけ", s["systemInstruction"]["parts"][0]["text"])
 
     def test_no_tool_reads_cmd(self):
+        # 予定や家計を読む道具は渡さない（add_todo は Inbox に書くだけ、find_object は画面側で探すだけ）
         names = [f["name"] for f in live.TOOLS[0]["functionDeclarations"]]
-        self.assertEqual(names, ["save_memo", "point_at", "end_session"])  # 予定や家計を読む道具は渡さない
+        self.assertEqual(names, ["save_memo", "point_at", "show_steps", "add_todo", "find_object", "end_session"])
+        # 予定・クローゼットを渡すのは身だしなみチェックだけ（2026-12-09 に許可）。looks を切れば道具ごと消える
+        with tempfile.TemporaryDirectory() as d:
+            off = [f["name"] for f in live.tools_for(live_cfg(d, looks=False))[0]["functionDeclarations"]]
+        self.assertEqual(off, names)
         box = live.TOOLS[0]["functionDeclarations"][1]["parameters"]["properties"]["items"]["items"]["properties"]["box_2d"]
         self.assertEqual(box["items"], {"type": "INTEGER"})
 
@@ -98,7 +105,7 @@ class MemoTest(unittest.TestCase):
             live.write_memo(d, "接着剤は5分待つ", now=now)
             self.assertEqual(p, Path(d) / "2026/12/03/カメラで相談.md")
             text = p.read_text(encoding="utf-8")
-        self.assertTrue(text.startswith("---\ntags: [プライベート]\n---\n# カメラで相談"))
+        self.assertTrue(text.startswith("---\ntags: [プライベート, カメラ]\n---\n# カメラで相談"))
         self.assertIn("- 21:05 ネジは 短い方から 締める\n", text)
         self.assertIn("- 21:05 接着剤は5分待つ\n", text)
 
@@ -157,7 +164,7 @@ class DeskTest(unittest.TestCase):
     def test_memo(self):
         d = self.desk()
         r = d.handle("memo", {"text": "板は木目に沿って切る"})
-        self.assertEqual(r, {"ok": True, "result": "ノートに残しました"})
+        self.assertEqual(r, {"ok": True, "photo": False, "result": "ノートに残しました"})
         time.sleep(.05)
         self.assertEqual(len(self.saved), 1)
         self.assertIn("板は木目に沿って切る", self.saved[0].read_text(encoding="utf-8"))
