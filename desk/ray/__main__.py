@@ -379,18 +379,19 @@ def run(cfg: dict, use_ui: bool) -> None:
                      **screen_controls(speaker, brain)}
             if cfg["live"].get("enabled", True):  # 「カメラで見て」：画面が Gemini Live につなぐ
                 from .live import LiveDesk
-                from .live import speaker_of
+                from .live import engine_of, speaker_of
                 voice = None
-                if speaker_of(cfg) == "voicevox":  # Gemini の返事を、ふだんの Ray の声（VOICEVOX）で読む
+                if speaker_of(cfg) == "voicevox" or engine_of(cfg) == "ray":  # 返事を、ふだんの Ray の声（VOICEVOX）で読む
                     from .server import VoiceMaker
                     voice = VoiceMaker(cfg)
                 if cfg["live"].get("vision", True):  # 物と手を見つける枠（MediaPipe を1回だけ取ってくる）
                     from .vision import Vision
                     vision = Vision(model=cfg["live"].get("vision_model", "lite2"))
                     vision.start()
-                assistant.live = LiveDesk(cfg, hub, speaker, voice=voice, vision=vision)
+                assistant.live = LiveDesk(cfg, hub, speaker, voice=voice, vision=vision, transcribe=assistant.transcribe)
                 local["live"] = assistant.live.handle
                 local["live_say"] = assistant.live.say
+                local["live_hear"] = assistant.live.hear  # 自作のカメラモード（[live] engine = "ray"）の聞き取り
             if vision is None and cfg["gesture"].get("enabled", True):  # 手で操作するモードだけ使うとき
                 from .vision import Vision
                 vision = Vision(model=cfg["live"].get("vision_model", "lite2"))

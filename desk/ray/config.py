@@ -150,6 +150,19 @@ DEFAULTS: dict = {
     # カメラモード（live.py）：「カメラで見て」で、手元の映像と声を Gemini Live に見てもらう。鍵は [gemini] と同じ
     "live": {
         "enabled": True,
+        # 仕組み：gemini_live（声と映像を Gemini Live に流す）／ray（自作。声は Mac の Whisper、話し終えたときの写真1枚を
+        # ふつうの画像AIに聞く。時間の上限なし・安い・AI を選べる。返事は少し遅く、話の途中で割りこめない）。AI は [live.own]
+        "engine": "gemini_live",
+        "own": {
+            "provider": "gemini",  # gemini（generateContent）／openai（OpenAI 互換の chat/completions。Groq など）
+            "model": "",           # 空なら [gemini] の model
+            "url": "",             # openai のとき：例 "https://api.groq.com/openai/v1/chat/completions"
+            "key_env": "",         # openai のとき：鍵の環境変数の名前（例 "GROQ_API_KEY"）
+            "api_key": "",
+            "turns": 8,            # 覚えておく話しかけの数（写真は最新の1枚だけ送る）
+            "timeout": 30,
+            "temperature": 0.4,
+        },
         "model": "gemini-3.1-flash-live-preview",  # Gemini API の Live のモデル（試作版は入れ替わるので、ここで変える）
         "speaker": "",           # 話す声：voicevox（ふだんの Ray の声）／gemini。空なら [tts] engine に合わせる
         "voice": "",             # Gemini の声の名前（speaker が gemini のとき。空なら Gemini の既定）

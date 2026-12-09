@@ -11,6 +11,8 @@
 - 手の形（👍 次・✋ 待って・👎 もう一度）は画面の中で見分け、Gemini には短い指示の文字だけを送る（映像は増やさない）
 - 画面では、Mac の中の MediaPipe（vision.py）が物と手を見つけて枠を出す（外には送らない）
 - 終わりは「終わり」と言う／しばらく黙る／キー（Ray を呼ぶキー・画面の Esc）
+- [live] engine = "ray" なら Gemini Live を使わない自作のカメラモード（ownlive.py）：声は Mac の Whisper で文字にし、
+  話し終えたときの映像1枚と一緒に、ふつうの画像AIに聞く。道具と画面は同じものを使う
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import cmdlog, looks, speech
+from . import cmdlog, looks, ownlive, speech
 
 JST = timezone(timedelta(hours=9))
 API = "https://generativelanguage.googleapis.com"
@@ -133,6 +135,12 @@ def speaker_of(cfg: dict) -> str:
     if s in ("voicevox", "gemini"):
         return s
     return "voicevox" if cfg.get("tts", {}).get("engine") == "voicevox" else "gemini"
+
+
+def engine_of(cfg: dict) -> str:
+    """カメラモードの仕組み：gemini_live（既定。Gemini Live に声と映像を流す）／ray（自作。ownlive.py）"""
+    e = str(cfg["live"].get("engine") or "gemini_live").lower()
+    return "ray" if e in ("ray", "own", "self") else "gemini_live"
 
 
 def api_key(cfg: dict, env: dict | None = None) -> str:
@@ -334,8 +342,11 @@ class LiveDesk:
     """机の Ray のカメラモードの、Mac 側の係（入る・合鍵を渡す・メモを書く・終わりを記録する）"""
 
     def __init__(self, cfg: dict, hub, speaker, log=cmdlog.log_async, urlopen=urllib.request.urlopen,
-                 save: Callable | None = None, env: dict | None = None, voice=None, vision=None):
+                 save: Callable | None = None, env: dict | None = None, voice=None, vision=None, transcribe=None):
         self.cfg = cfg
+        self.env = env
+        self.transcribe = transcribe  # 自作のカメラモード：声を文字にする（app の Whisper）
+        self.own: ownlive.OwnChat | None = None  # 自作のカメラモードの、今の回の会話
         self.voice = voice  # VOICEVOX の声づくり（server.VoiceMaker）。Gemini の返事の文字を、ふだんの Ray の声で読む
         self.hub = hub
         self.speaker = speaker
@@ -358,6 +369,10 @@ class LiveDesk:
         """使えない理由（使えるなら空）"""
         if not self.cfg["live"].get("enabled", True):
             return "カメラモードは止めてあります"
+        if engine_of(self.cfg) == "ray":
+            if not self.transcribe:
+                return "声を文字にする仕組みが無いので、自作のカメラモードは使えません"
+            return ownlive.missing(self.cfg, self.env)
         if not self.key:
             return "Gemini の鍵が無いので、カメラモードは使えません"
         return ""
@@ -410,6 +425,8 @@ class LiveDesk:
             return self._look_save(body)
         if what == "look_last":
             return self._look_last()
+        if what == "turn":
+            return self._turn(body)
         if what == "end":
             return self._end(body)
         return {"ok": False, "error": "知らない頼みです"}
@@ -418,13 +435,20 @@ class LiveDesk:
         why = self.available()
         if why:
             return {"ok": False, "error": why}
-        try:
-            token = create_token(self.key, urlopen=self.urlopen)
-        except (OSError, ValueError, urllib.error.URLError) as e:
-            print(f"カメラモードの合鍵を作れませんでした：{e}")
-            return {"ok": False, "error": "Gemini につながりませんでした"}
         c = self.cfg["live"]
-        return {"ok": True, "url": ws_url(token), "setup": setup_message(self.cfg, handle), "voice": self._speaker(),
+        if engine_of(self.cfg) == "ray":  # 自作：合鍵は作らない。会話は Mac の中に持つ
+            if not handle or self.own is None:
+                self.own = ownlive.OwnChat(self.cfg, prompt_for(self.cfg), tools_for(self.cfg), urlopen=self.urlopen, env=self.env)
+            print(f"（自作のカメラモード：{ownlive.own_cfg(self.cfg)['provider']} の {ownlive.model_of(self.cfg)} に聞きます）")
+            head = {"engine": "ray", "url": "", "setup": None, "voice": "voicevox" if self.voice else "browser"}
+        else:
+            try:
+                token = create_token(self.key, urlopen=self.urlopen)
+            except (OSError, ValueError, urllib.error.URLError) as e:
+                print(f"カメラモードの合鍵を作れませんでした：{e}")
+                return {"ok": False, "error": "Gemini につながりませんでした"}
+            head = {"engine": "gemini_live", "url": ws_url(token), "setup": setup_message(self.cfg, handle), "voice": self._speaker()}
+        return {"ok": True, **head,
                 "fps": c.get("fps", 1), "idle_sec": c.get("idle_sec", 180), "max_sec": c.get("max_minutes", 30) * 60,
                 "vision": bool(self.vision and self.vision.status == "ready"), "mirror": bool(c.get("mirror", True)),
                 "camera": str(c.get("camera") or "")[:60],  # Mac：使いたいカメラの名前の一部（連係カメラの iPhone・デスクビューなど）
@@ -447,6 +471,32 @@ class LiveDesk:
         if not (self.active and self.voice and text):
             return None
         return self.voice.get(self.voice.make(text))
+
+    def hear(self, pcm: bytes) -> dict:
+        """自作のカメラモード：画面が録った1回分の声（16kHz・モノラル・16ビット）を、Mac の Whisper で文字にする"""
+        if not (self.active and self.transcribe):
+            return {"ok": False, "error": "カメラモードではありません"}
+        if len(pcm) < 16000 * 2 * 0.3:  # 0.3秒より短い音は、物音とみなす
+            return {"ok": True, "text": ""}
+        import tempfile
+
+        from .audio import save_wav
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                text = self.transcribe(save_wav(Path(d) / "live.wav", pcm[:16000 * 2 * 30]), self.cfg)
+        except Exception as e:  # 聞き取りの失敗で、カメラモードごと止めない
+            print(f"自作のカメラモード：聞き取りのエラー：{e}")
+            return {"ok": False, "error": "聞き取れませんでした"}
+        return {"ok": True, "text": tidy(text)}
+
+    def _turn(self, body: dict) -> dict:
+        """自作のカメラモード：話しかけ（文字と写真）か、道具の答えを AI に渡し、返事（文と道具の頼み）を返す"""
+        if not (self.active and self.own):
+            return {"ok": False, "error": "カメラモードではありません"}
+        if isinstance(body.get("results"), list):
+            return self.own.tool(body["results"])
+        imgs = [i for i in (body.get("images") or []) if isinstance(i, str)]
+        return self.own.user(str(body.get("text") or ""), imgs)
 
     def _memo(self, text: str, photo_b64: str = "") -> dict:
         text = text.strip()
@@ -548,8 +598,12 @@ class LiveDesk:
                 threading.Thread(target=self.save, args=(sp, f"Ray のカメラモードの振り返り {sp.parent.name}"), daemon=True).start()
         except OSError as e:
             print(f"カメラモードの振り返りを書けませんでした：{e}")
-        self.log(self.cfg, q, a, extra={"brain": "gemini-live", "live": {
-            "model": self.cfg["live"]["model"], "seconds": int(body.get("seconds") or 0),
+        own = engine_of(self.cfg) == "ray"
+        calls = self.own.calls if own and self.own else 0
+        if n == self.id:
+            self.own = None
+        self.log(self.cfg, q, a, extra={"brain": "ray-live" if own else "gemini-live", "live": {
+            "model": ownlive.model_of(self.cfg) if own else self.cfg["live"]["model"], **({"calls": calls} if own else {}), "seconds": int(body.get("seconds") or 0),
             "turns": len(turns), "memos": self.memos, "reason": reason, "error": str(body.get("error") or "")[:200]}})
         self.hub.set(live={"on": False, "id": n, "reason": reason}, state="idle", text="")
         print(f"（カメラモードを終えました：{reason}）")
