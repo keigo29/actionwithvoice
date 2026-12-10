@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import news, progress, recall, visuals
+from . import news, pcops, progress, recall, visuals
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .aider import AiderBrain
@@ -1429,6 +1429,8 @@ class HybridBrain:
                                    or is_followup(self.history, text, "claude"))
         reply = reply or (not confirmed and bool(CLAUDE_CUE_RE.search(text) or RAY_SELF_RE.search(text)))  # 「Claudeに接続して」・レイ自身の話：Claude へ
         reply = reply or (pick == "claude" and not confirmed)  # チャットで Claude を選んだ：ほかの段を飛ばして Claude へ
+        # VS Code・ブラウザの操作：道具を持つ Claude へ
+        reply = reply or (not confirmed and bool(pcops.wanted(self.cfg, text)))
         # 収支の報告：Ray が数えて、画面4枚を自分で組む（外へは出さない。話はコードで作るのでトークンも使わない）
         if not confirmed and not reply and MONEY_REPORT_RE.search(text) and not EDIT_RE.search(text):
             try:

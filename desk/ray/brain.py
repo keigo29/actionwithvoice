@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
-from . import progress
+from . import pcops, progress
 
 VOICE_PROMPT = """\
 あなたは、机の前にいる持ち主の音声アシスタント「Ray（レイ）」です。返事はそのまま読み上げられます。
@@ -210,7 +210,8 @@ PC のフォルダ
 """
 
 
-def build_command(cfg: dict, session_id: str | None = None, confirmed: bool = False) -> list[str]:
+def build_command(cfg: dict, session_id: str | None = None, confirmed: bool = False,
+                  ops: set[str] | None = None) -> list[str]:
     c = cfg["claude"]
     me = self_dir(cfg)
     prompt = VOICE_PROMPT + (SCREEN_PROMPT if cfg.get("ui", {}).get("enabled", True) else "")
@@ -226,13 +227,16 @@ def build_command(cfg: dict, session_id: str | None = None, confirmed: bool = Fa
     for home in dict.fromkeys(p for p in (me, SELF_DIR) if p):  # 自己改善を切っていても、鍵と合言葉は読ませない
         secret = home / "desk" / "config.toml"
         deny += [f"Read(/{secret})", f"Edit(/{secret})", f"Write(/{secret})"]  # 「//」で始めると絶対パス
+    op_prompt, op_allow, op_deny, op_args = pcops.command_args(cfg, ops or set())
+    prompt += op_prompt
+    deny += op_deny
     cmd = [
         c["bin"], "-p",
         "--output-format", "stream-json", "--verbose",
         "--include-partial-messages",  # 文字を少しずつ受け取り、1文できたら話し始める（全部書き終わるのを待たない）
         "--append-system-prompt", prompt,
         "--permission-mode", "acceptEdits",
-        "--allowedTools", *(SAFE_TOOLS + git_tools(code_dirs(cfg)) + (CONFIRMED_TOOLS if confirmed else [])),
+        "--allowedTools", *(SAFE_TOOLS + git_tools(code_dirs(cfg)) + (CONFIRMED_TOOLS if confirmed else []) + op_allow),
         "--disallowedTools", *deny,
     ]
     if c.get("tools"):
@@ -243,6 +247,7 @@ def build_command(cfg: dict, session_id: str | None = None, confirmed: bool = Fa
         cmd += ["--add-dir", str(chat)]  # チャットの画面（RayChat）も、自分の一部として直せる
     for d in extra:
         cmd += ["--add-dir", str(d)]  # 持ち主が許した PC のフォルダ（デスクトップ・ダウンロードなど）
+    cmd += op_args
     if session_id:
         cmd += ["--resume", session_id]
     if c.get("model"):
@@ -431,10 +436,14 @@ class Brain:
         self.popen = popen
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
+        self.ops: set[str] = set()  # 今の会話で使っている PC の操作（「はい」の返事でも道具を残す）
 
     def ask(self, text: str, on_text: Callable[[str], None], session_id: str | None = None,
             confirmed: bool = False) -> Result:
-        cmd = build_command(self.cfg, session_id=session_id, confirmed=confirmed)
+        self.ops = pcops.wanted(self.cfg, text) | (self.ops if session_id or confirmed else set())
+        if "browser" in self.ops:
+            pcops.start_browser(self.cfg, popen=self.popen)
+        cmd = build_command(self.cfg, session_id=session_id, confirmed=confirmed, ops=self.ops)
         progress.step("Claude に頼みました" + ("（続きから）" if session_id else ""))
         proc = self.popen(
             cmd, cwd=self.cfg["cmd_dir"], env=clean_env(), text=True,
