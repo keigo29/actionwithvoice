@@ -27,7 +27,17 @@ JST_RESET_DEFAULT = 9
 USER_AGENT = "ray-desk-assistant/1.0"  # 多くの無料枠は UTC 0時（日本時間9時）に戻る
 
 
-SHORT_REST = 3600  # 429 の retry-after がこの秒数以下なら、その日は止めずに少し休むだけ
+# 憶測で話しがちな段に足す決まり（Groq が知らない製品を作って説明した。2026-12-11）
+# 段の strict = true / false で変える。書いていなければ Groq だけにつける
+STRICT_RULES = """
+いちばん大事な決まり（ほかの指示より優先する）：憶測で答えないこと。
+- 固有名詞（製品、サービス、会社、人、作品、店、場所）についての事実を聞かれたら、答えずに「@検索」とだけ書く
+- 数字、日付、料金、仕様、できるできないは、確かでなければ「@検索」とだけ書く
+- 持ち主の言うことが正しいか確かめる聞き方（「〜だよね」）には、確かでなければ同意せず「@検索」とだけ書く
+- 前の会話にある自分の答えは、正しいとは限らない。それを根拠にしない
+- 「おそらく」「一般的には」で穴を埋めて説明を作らない"""
+
+SHORT_REST = 3600 # 429 の retry-after がこの秒数以下なら、その日は止めずに少し休むだけ
 
 
 def retry_after(e: urllib.error.HTTPError) -> float | None:
@@ -159,7 +169,10 @@ class FreeTierBrain:
             if cut is not None and cut.is_set():
                 break
             progress.step(f"{tier['name'].capitalize()} に聞いています")
-            answer = self._run(tier, messages, on_text, timeout)
+            sent = messages
+            if tier.get("strict", tier["name"] == "groq"):
+                sent = [{"role": "system", "content": messages[0]["content"] + STRICT_RULES}] + messages[1:]
+            answer = self._run(tier, sent, on_text, timeout)
             if not answer:
                 progress.step(f"{tier['name'].capitalize()} は答えられませんでした")
             self.tried.append({"name": tier["name"], "result": "ok" if answer else self._last_result})
@@ -179,7 +192,7 @@ class FreeTierBrain:
         st["count"] += 1
         self._save()
         body = {"model": tier["model"], "messages": messages, "stream": True,
-                "temperature": tier.get("temperature", 0.3), "max_tokens": tier.get("max_tokens", 1024)}
+                "temperature": tier.get("temperature", 0.1 if tier["name"] == "groq" else 0.3), "max_tokens": tier.get("max_tokens", 1024)}
         body.update(tier.get("body", {}))  # 段ごとの追加（Groq の gpt-oss の考える量など）
         # User-Agent：Groq は Python の既定（Python-urllib）を Cloudflare で弾く（403・error code 1010）
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.key(tier)}",
