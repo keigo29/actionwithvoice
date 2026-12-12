@@ -108,7 +108,7 @@ SELF_PROMPT = """
 - 作業場所は Cmd なので、自分のフォルダの git は「git -C <フォルダ> status」のように -C をつけて使う
 """
 
-CHAT_SELF_PROMPT = """- チャットの画面（RayChat）のコードは {dir} にあります（画面は index.html の1つ、説明は README.md）。チャットやタブの見た目・動きを変える頼みは、ここを直す
+CHAT_SELF_PROMPT = """- チャットの画面（RayChat）のコードは {dir} にあります（骨組みは index.html、見た目は app.css、動きは app.js、説明は README.md）。チャットやタブの見た目・動きを変える頼みは、ここを直す
 - チャットの画面を直したら、画面を開き直すだけで反映される（Ray の起動し直しは要らない）
 """
 
