@@ -304,7 +304,9 @@ class Rewriter:
         if not s["enabled"]:
             return ""
         reasons = []
-        if len(text.strip()) >= s["min_chars"]:
+        # 画像つきの質問は、決まり文句と画像の場所を除いた、本当の質問の長さで見る
+        body = re.sub(r"^添付画像を確認して、質問に答えてください。画像の場所：.*?。質問：", "", text.strip(), flags=re.S)
+        if len(body) >= s["min_chars"]:
             reasons.append("long_utterance")
         if history and (len(history) >= s["min_history_turns"] or history_chars(history) >= s["min_history_chars"]):
             reasons.append("long_history")
@@ -341,7 +343,14 @@ class Rewriter:
         log["reason"] = reason
         log["before"] = original
         if not ready():
+            # ローカルの頭脳が使えない：変換はあきらめるが、参照先の指定（コードだけ）は付けて送る
             log["error"] = "local_not_ready"
+            refs = list(refs or [])
+            if s["enabled"] and s["refs_always"] and refs:
+                prompt = unseen_prompt(unseen, f"{text}\n（先に見るファイル：{'、'.join(refs)}）")
+                log.update(applied=True, refs=refs, after=prompt, after_chars=len(prompt),
+                           fresh_session=False, with_original=False)
+                return Rewrite(prompt=prompt, fresh=False, log=log)
             return Rewrite(log=log)
         long_history = "long_history" in reason
         refs = list(refs or [])

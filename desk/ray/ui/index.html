@@ -2852,7 +2852,17 @@ function deskView(label) { return /desk ?view|デスクビュー/i.test(label ||
 function liveMedia(front) {
   // iPhone は外向きのカメラ（手元や物を映す）。Mac は最後に選んだカメラ（無ければ Mac の既定）
   const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
-  if (REMOTE) return navigator.mediaDevices.getUserMedia({ audio, video: { facingMode: { ideal: front ? "user" : "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+  if (REMOTE) {
+    // iPhone：音の種類が「再生だけ」のままだと、録音を始めるときに「AudioSession category is not compatible with audio capture」で断られる。
+    // 先に「再生と録音」にしておき、それでも断られたら「自動」に戻してもう1回だけやり直す
+    const get = () => navigator.mediaDevices.getUserMedia({ audio, video: { facingMode: { ideal: front ? "user" : "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    session("play-and-record");
+    return get().catch((e) => {
+      if (!/AudioSession|not compatible/i.test(String((e && e.message) || e))) throw e;
+      try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (e2) { /* 古い iOS */ }
+      return new Promise((r) => setTimeout(r, 300)).then(get);
+    });
+  }
   const id = camSaved();
   const plain = () => navigator.mediaDevices.getUserMedia({ audio, video: camVideo("") });
   if (!id) return plain();
@@ -2944,7 +2954,12 @@ async function liveStart(id) {
     if (LIVE.vision) visionInit();  // 物と手を見つける枠（Mac の中だけで動く）
   } catch (e) {
     LIVE.error = String((e && e.message) || e);
-    liveStop("error");
+    // 理由が分からないまま閉じないよう、画面にも短く出す（閉じたあとも読めるよう少し待つ）
+    const why = /AudioSession|not compatible/i.test(LIVE.error) ? "iPhone の音の設定でマイクを開けませんでした。もう一度カメラを押してください"
+      : /NotAllowed|Permission/i.test(LIVE.error) ? "カメラかマイクの許可がありません。設定で許可してください"
+      : /NotFound|Overconstrained/i.test(LIVE.error) ? "カメラかマイクが見つかりません" : "カメラモードを始められませんでした";
+    liveStatus(why);
+    setTimeout(() => liveStop("error"), 2500);
   }
 }
 /* ---------- カメラモードの枠（アイアンマン風の HUD） ----------

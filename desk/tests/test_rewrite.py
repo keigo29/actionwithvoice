@@ -126,6 +126,11 @@ class WhenTest(Base):
         self.assertEqual(r.should(SHORT, [("q", "あ" * rewrite.MIN_HISTORY_CHARS)]), "long_history")
         self.assertEqual(r.should(LONG, [("q", "a")] * 9), "long_utterance+long_history")
 
+    def test_image_prefix_is_not_counted(self):
+        r = rewrite.Rewriter(self.cfg)
+        img = "添付画像を確認して、質問に答えてください。画像の場所：/Users/x/desk/ray/uploads/" + "a" * 40 + ".png。質問："
+        self.assertEqual(r.should(img + SHORT, []), "")
+
     def test_confirmed_is_not_rewritten(self):
         o = FakeOllama()
         h, claude = self.hybrid(o)
@@ -137,7 +142,8 @@ class WhenTest(Base):
         o = FakeOllama(loaded=False)
         h, claude = self.hybrid(o)
         res = h.ask(LONG, lambda t: None)
-        self.assertEqual(claude.calls[0]["text"], LONG)
+        # 変換はあきらめるが、原文に参照先の指定（コードだけ）は付く
+        self.assertTrue(claude.calls[0]["text"].startswith(LONG))
         self.assertEqual(res.rewrite["error"], "local_not_ready")
 
 
