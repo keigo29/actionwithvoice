@@ -106,7 +106,7 @@ def split_suggestions(text: str) -> tuple[str, list[str]]:
 
 
 # チャットで選べる頭（RayChat の「答えるモデル」）。外の無料枠を選んでも、持ち主のデータの話は渡さない
-PICK_NAMES = {"auto": "おまかせ", "gemini": "Gemini", "claude": "Claude"}
+PICK_NAMES = {"auto": "おまかせ", "gemini": "Gemini", "chatgpt": "ChatGPT", "claude": "Claude"}
 
 
 def chatting() -> bool:
@@ -1276,12 +1276,14 @@ class HybridBrain:
         self.unseen = [tuple(u) for u in d.get("unseen", []) if len(u) == 2]
 
     def choices(self) -> list[dict]:
-        """チャットで選べる頭。おまかせ・速い無料枠（free.first）・Gemini・Claude。使えないものは ready=False"""
+        """チャットで選べる頭。おまかせ・速い無料枠（free.first）・Gemini・ChatGPT（Cmd の Codex）・Claude。使えないものは ready=False"""
         out = [{"id": "auto", "name": PICK_NAMES["auto"], "ready": True}]
         ready = {t["name"] for t in self.free.available()}
         for name in list(self.free.c.get("first") or [])[:1]:
             out.append({"id": name, "name": name.capitalize() if name.islower() else name, "ready": name in ready})
         out.append({"id": "gemini", "name": "Gemini", "ready": bool(self.gemini.available())})
+        # ChatGPT：ChatGPT のアカウントで動く Codex（Cmd で作業）。学習をオフにしてあるので、持ち主のデータの話も渡す（2026-12-12）
+        out.append({"id": "chatgpt", "name": PICK_NAMES["chatgpt"], "ready": self._codex_cmd_ready()})
         out.append({"id": "claude", "name": "Claude", "ready": True})
         return out
 
@@ -1422,7 +1424,21 @@ class HybridBrain:
         tried_cmd = False  # Codex（Cmd）をもう試したか
         self.pick_note = ""
         pick = self.pick if chatting() else ""
-        if pick and pick not in ("auto", "claude") and not confirmed:
+        if pick == "chatgpt" and not confirmed:
+            # チャットで ChatGPT を選んだ：ほかの段を飛ばして、Cmd の Codex（ChatGPT のアカウント）へ。だめなら、いつもの振り分け
+            if text.startswith("添付画像"):
+                self.pick_note = "画像つきの話なので、ChatGPTではなく、いつもの振り分けで答えました"
+            elif self._codex_cmd_ready():
+                tried_cmd = True
+                res = self._ask_codex(text, on_text, everything, why="pick", where="cmd")
+                if res:
+                    return res
+                if self.cut.is_set():
+                    return Result(answer="", session_id=self.conv, is_error=True, by="codex")
+                self.pick_note = "ChatGPTが答えられなかったので、いつもの振り分けで答えました"
+            else:
+                self.pick_note = "ChatGPTが使えなかったので、いつもの振り分けで答えました"
+        elif pick and pick not in ("auto", "claude") and not confirmed:
             res = self._picked(text, outside_ok, on_text)
             if res:
                 return res
