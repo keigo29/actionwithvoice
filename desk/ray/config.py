@@ -215,7 +215,8 @@ DEFAULTS: dict = {
     # browser：起動時に画面を開くブラウザ（Mac のアプリ名。"Safari"・"Google Chrome" など）。"" ならふだん使うブラウザ
     "ui": {"enabled": True, "port": 8765, "open_browser": True, "usage": True, "theme": "blueprint", "browser": "Safari",
            "chat_dir": "~/RayChat",  # チャットの Ray（RayChat のクローン）。/chat で出す
-           "chats_dir": "~/.ray/chats"},  # RayChat のチャットを残す場所（机の Ray と iPhone 用の Ray で同じにする）
+           "chats_dir": "",  # RayChat のチャットを残す場所。空なら Cmd の Data/ray/chats（コミットする。2026-12-12 から）
+           "ray_dir": "~/.ray"},  # Cmd に入れないもの（通知の鍵・頼みごとの記録・リマインダー）
     # 天気の場所（open-meteo）
     "weather": {"place": "横浜", "latitude": 35.44, "longitude": 139.64},
     # 会話の記録。Data/voice/ にすると Cmd の Actions がデイリーに書き足すので、別の場所に置く

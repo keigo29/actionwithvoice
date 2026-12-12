@@ -2,7 +2,7 @@
 
 - チャットの頼み1つ＝1つの記録（<id>.json）。状態は running（動いている）・done（できた）・failed（止めた・失敗）
 - 中身：頼み・どのチャットか・進み具合（steps）・結果（答えの頭の部分）・答えた頭・かかった秒数
-- 置き場所は chats_dir と同じ階層の tasks（既定 ~/.ray/tasks）。古いものから消して KEEP 件だけ残す
+- 置き場所は ray_home の tasks（既定 ~/.ray/tasks。Cmd には入れない）。古いものから消して KEEP 件だけ残す
 - Ray が起動し直されたとき、動いたままの記録は failed（途中で止まった）にする
 """
 from __future__ import annotations

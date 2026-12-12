@@ -427,3 +427,37 @@ class LooseDirectiveTest(unittest.TestCase):
         self.assertEqual([(s.kind, s.speech) for s in scenes.parse(t)], [("chart", ""), ("workout", "直近四週は増えています。")])
         self.assertEqual(scenes.strip_directives(t), "直近四週は増えています。")
         self.assertEqual(scenes.normalize("@クロード"), "@クロード")  # ただの回す合図はそのまま
+
+
+class PickChatGPTTest(unittest.TestCase):
+    """RayChat の「答える」で ChatGPT を選んだとき（2026-12-12）"""
+
+    def setUp(self):
+        local.STYLE.chat = True
+
+    def tearDown(self):
+        local.STYLE.chat = False
+
+    def test_pick_chatgpt_goes_to_codex_first(self):
+        h, claude, cx, _ = make(cmd=True)
+        h.pick = "chatgpt"
+        res = h.ask("フランスの首都は？", lambda t: None)
+        self.assertEqual(res.by, "codex_cmd")
+        self.assertEqual(claude.calls, [])
+        self.assertEqual(h.pick_note, "")
+
+    def test_pick_chatgpt_falls_back_when_codex_fails(self):
+        h, claude, cx, _ = make(cmd=True, cx=FakeCodex(fail=True))
+        h.pick = "chatgpt"
+        res = h.ask("フランスの首都は？", lambda t: None)
+        self.assertNotEqual(res.by, "codex")
+        self.assertIn("いつもの振り分け", h.pick_note)
+
+    def test_pick_chatgpt_not_ready_without_codex(self):
+        h, claude, cx, _ = make(enabled=False)
+        ready = {c["id"]: c["ready"] for c in h.choices()}
+        self.assertFalse(ready["chatgpt"])
+        h.pick = "chatgpt"
+        h.ask("フランスの首都は？", lambda t: None)
+        self.assertEqual(cx.calls if hasattr(cx, "calls") else [], [])
+        self.assertIn("使えなかった", h.pick_note)

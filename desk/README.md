@@ -132,7 +132,10 @@ Siri と Siri アプリのように、同じ Ray を文字で使うチャット�
 - チャットからの頼み（`POST /api/ask` に `"quiet": true`）は、声・効果音・あとで聞くのをやめて、文字だけで答えます（`Assistant.quietly`）。RayChat の「声でも答える」を入れると、ふだんどおり話します
 - 会話は `GET /api/log`（声で話した分も、知らせも出る）。サーバーの Ray でも、ログインした人だけに出します
 - 答えの全文と答えた頭は、ターミナルとログに `💬 {"text", "by", "note"}` の1行で出します（チャットが吹き出しの下に出す）
-- **チャットを分ける**（ChatGPT のように。2026-12-05 決定）：RayChat の「新しいチャット」で、話ごとに分けて残す（`ray/chats.py`）。1つのチャット＝`[ui] chats_dir`（既定 `~/.ray/chats`）の JSON 1つで、やり取りと会話の続き（Claude のセッション・頭が持っているやり取り）を持つ。チャットの中で答える間だけ、Ray の会話の続きを入れかえる（`Assistant.thread`）ので、声の Ray の話はそのまま。机の Ray と iPhone 用の Ray が同じ場所を読む
+- **チャットを分ける**（ChatGPT のように。2026-12-05 決定）：RayChat の「新しいチャット」で、話ごとに分けて残す（`ray/chats.py`）。1つのチャット＝Cmd の `Data/ray/chats/` の JSON 1つで、やり取りと会話の続き（Claude のセッション・頭が持っているやり取り）を持つ。チャットの中で答える間だけ、Ray の会話の続きを入れかえる（`Assistant.thread`）ので、声の Ray の話はそのまま。机の Ray と iPhone 用の Ray が同じ場所を読む
+  - **チャットは Cmd に残す**（2026-12-12 から）：書くたびにコミットし（頼みと答えで1つ。名前を変える・消すも1つ）、push は会話のログとまとめる。Mac が壊れてもチャットが残る。前の `~/.ray/chats` の分は、起動したときに Cmd へ写す（前の方は消さない）。`[ui] chats_dir` に Cmd の外を書くと、そこに置いてコミットしない
+  - 通知の鍵・頼みごとの記録・リマインダーは端末ごとのものなので、Cmd に入れず `~/.ray` に置く（`[ui] ray_dir`）
+  - チャットには持ち主の話が入るので、OpenCode・Aider（無料のAI）には読ませない（`Data/` は前から読ませない決まり）
   - 受け口：`GET /api/chats`（一覧）・`GET /api/chats/<id>`・`POST /api/chats`（作る）・`POST /api/chats/<id>/rename`・`POST /api/chats/<id>/delete`。頼むときは `POST /api/ask` に `"thread": "<id>"`
   - チャットの中身はこの Mac だけに残る（Cmd の `Data/ray/` の記録は、これまでどおり1回ずつ残る）
 - **ホーム画面のアプリ（PWA）**：`/chat.webmanifest`（名前「Ray チャット」・アイコンは RayChat の `icon-*.png`）と、Service Worker `/chat-sw.js`（RayChat の `sw.js`。働く範囲は `/chat`）。アイコンと Service Worker は、ホーム画面に置くときにログインの前でも読める（秘密は無い）
@@ -536,6 +539,7 @@ Codex CLI（ChatGPT の無料プランの枠）を、Claude より先に使い�
 - **コードの話**（コード・関数・バグ・レビューなど）：Ray のリポジトリで作業します（今までどおり）
 - **Cmd の作業と、持ち主のデータの話**（お金・仕事・予定・メモ・体調、「これを追加して」、ノートを直す・まとめる）：**Cmd のクローンで作業します**（`[codex] cmd = true`。2026-12-04 から）。体調の話は、Ray が記録を読んで渡します
 - 軽い質問（あいさつ・一般知識）は、これまでどおり Gemini と無料枠が受けます（Codex は起動に数秒かかるため）
+- RayChat の「答える」で **ChatGPT** を選ぶと、ほかの段を飛ばして Cmd の Codex が答えます（2026-12-12）。Codex が使えない・答えられないとき、画像つきの話は、いつもの振り分けで答えて、理由を吹き出しの下に出します
 - Codex が答えられない・失敗した・上限のときは Claude へ。添付画像・Claude との話の続き・「先ほどの話」は Claude のままです
 - Codex が上限を返したら、60分（`rest_min`）は Codex を起こさずに Claude へ回します。Claude が上限のときは、Codex が全部の話を受けます（`private = true`）
 

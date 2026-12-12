@@ -169,7 +169,7 @@ class ChatRouteTest(unittest.TestCase):
         from tests.test_freetier import FakeGeminiHttp, FakeHttp, hybrid
         h, _ = hybrid(FakeGeminiHttp([]), FakeHttp({}))
         ids = [c["id"] for c in h.choices()]
-        self.assertEqual(ids, ["auto", "groq", "gemini", "claude"])
+        self.assertEqual(ids, ["auto", "groq", "gemini", "chatgpt", "claude"])
 
     def test_voice_is_unchanged_outside_chat(self):
         self.local.STYLE.chat = False
