@@ -25,7 +25,7 @@ VOICE_PROMPT = """\
 - ファイル名は名前を読まずに、中身で言う。たとえば kakei.json は「家計のデータのファイル」
 - できなかったことを、できたように言わない。データが取れなかったときは、取れなかったと短く言う
 - 作業ディレクトリは持ち主の Cmd リポジトリです。CLAUDE.md と README.md の決まりを守る
-- Cmd のファイルを変えたら、git pull --rebase してからコミットし、git push する
+- Cmd のファイルを変えても、Cmd の git（add・commit・pull・push）は使わない。コミットと送るのは、終わったあとに Ray が形を確かめてまとめてする
 - 許可されていない操作（削除、強制的な push、Cmd 以外のリポジトリへの push、許可の無いコマンドなど）が必要なときは、実行せずに「確認です。」で始まる問いかけをする。何をするかを1文で言い、「よいですか？」で終える。ほかに済ませた作業の報告があるときは、報告を先に話し、確認の問いかけは返事のいちばん最後に置く（耳で聞くと、先に聞かれても何の確認か分からない）
 - 長い作業の前には、最初に「検索中」のような短い一言を先に言う
 - レイにはタイマーとアラームがある。「7時にアラームをかけて」「3分タイマー」と言えば、レイが自分で鳴らす。アラームやタイマーを頼まれたら「鳴らせない」と言わず、その言い方で頼み直すよう伝える
@@ -118,8 +118,6 @@ CONFIRM_PREFIX = "確認です"
 SAFE_TOOLS = [
     "Read", "Grep", "Glob", "LS", "Edit", "MultiEdit", "Write", "TodoWrite",
     "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
-    "Bash(git add:*)", "Bash(git commit:*)", "Bash(git pull:*)",
-    "Bash(git push)", "Bash(git push origin main)",
     "Bash(ls:*)", "Bash(du:*)", "Bash(wc:*)", "Bash(date:*)", "Bash(df:*)",
     "Bash(npm test:*)", "Bash(python3 -m unittest:*)", "Bash(python3 -m pytest:*)", "Bash(pytest:*)",
     "WebSearch", "WebFetch",
@@ -444,6 +442,14 @@ class Brain:
         if "browser" in self.ops:
             pcops.start_browser(self.cfg, popen=self.popen)
         cmd = build_command(self.cfg, session_id=session_id, confirmed=confirmed, ops=self.ops)
+        # Cmd の書き込みは Ray に集める（2026-12-12）：Claude は git を使わず、終わったあとに Ray が形を確かめてコミットする
+        root = Path(self.cfg["cmd_dir"]).expanduser()
+        before = None
+        if self.cfg.get("claude", {}).get("ray_commits", True) and (root / ".git").exists():
+            from .actions import pull_first
+            from .codex import changed
+            pull_first(root)
+            before = changed(root)
         progress.step("Claude に頼みました" + ("（続きから）" if session_id else ""))
         proc = self.popen(
             cmd, cwd=self.cfg["cmd_dir"], env=clean_env(), text=True,
@@ -462,11 +468,29 @@ class Brain:
                 err = (proc.stderr.read() or "").strip() if proc.stderr else ""
                 res.is_error = True
                 res.answer = "すみません、うまく動きませんでした。" + (err.splitlines()[-1][:80] if err else "")
+            if before is not None:
+                self._keep(root, before, res)
             return res
         finally:
             timer.cancel()
             with self.lock:
                 self.proc = None
+
+    def _keep(self, root: Path, before: set[str], res: Result) -> None:
+        """Claude が変えた Cmd のファイルを、形を確かめてコミットする（push は会話のログとまとめる）"""
+        from .codex import commit_checked
+        try:
+            good, bad = commit_checked(self.cfg, root, before, "Claude")
+        except Exception as e:  # コミットできなくても、答えは返す（次に書いたときにまとめて入る）
+            print(f"Claude の書き込みをコミットできませんでした：{e}")
+            return
+        if not isinstance(res.usage, dict):
+            res.usage = {}
+        if good:
+            res.usage["wrote"] = good
+        if bad:
+            res.usage["unformatted"] = bad
+            print(f"Claude の書き込みの形が崩れていたので、コミットしませんでした：{', '.join(bad)}")
 
     def cancel(self) -> None:
         with self.lock:

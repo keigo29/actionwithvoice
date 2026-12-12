@@ -50,7 +50,9 @@ DEFAULTS: dict = {
     # tools：Claude に載せる道具。使わない道具（サブエージェントなど）の説明も毎回読まれるので、Ray が使うものだけにする
     # （測ると、毎回読む量が約2.5万→約1.2万トークンに半減。空なら Claude Code の既定の道具を全部載せる）
     "claude": {"bin": "claude", "model": "sonnet", "effort": "low", "mcp": False, "timeout": 180,
-               "tools": ["Read", "Grep", "Glob", "Edit", "MultiEdit", "Write", "TodoWrite", "Bash", "WebSearch", "WebFetch"]},
+               "tools": ["Read", "Grep", "Glob", "Edit", "MultiEdit", "Write", "TodoWrite", "Bash", "WebSearch", "WebFetch"],
+               # ray_commits：Claude は Cmd の git を使わず、終わったあとに Ray が形を確かめてコミットする（2026-12-12）
+               "ray_commits": True},
     # コードの係（Codex CLI・ChatGPT のログインで動く）。コードの生成・修正・レビューを Claude より先に受ける。
     # on_claude_limit：Claude が5時間の上限を返したら、持ち主のデータに関わらない話を受ける（limit_rest_min 分は Claude を起こさない）
     # user_config：~/.codex/config.toml を読むか（false なら読まない。別の用途の既定モデルを持ち込まない）
