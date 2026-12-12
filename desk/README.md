@@ -32,6 +32,21 @@ Cmd の `Notes/音声連携.md` の「多段ルーティング（2026-12-04 決�
 | やること・メモ・ノートの作業（お金・予定・体調・仕事を含まないもの） | **Aider＋Groq** → Codex（Cmd で作業）→ Claude | Codex・Claude が選ぶ |
 | お金・仕事・予定・メモ・ファイルの作業・天気・朝のまとめ | Codex（Cmd で作業）→ Claude | Codex・Claude が選ぶ |
 | 添付画像・Claude との話の続き・「先ほどの話」 | Claude | Claude が選ぶ |
+| **持ち主の話かもしれないもの**（自分・身近な人・気持ち・体・暮らしの事情・メールアドレスや電話番号） | Codex（Cmd で作業）→ Claude。無料枠・Gemini・検索・OpenCode・Aider には渡さない | Codex・Claude が選ぶ |
+
+**迷ったら外へ出さない**（2026-12-12 決定）：外の段（学習に使われうる無料枠・Gemini・検索）に渡すのは、持ち主の話の言葉（`local.py` の `OWNER_RE`・`PRIVATE_RE`・体調の言葉・Cmd のノートの題・メールアドレスや電話番号の形）に1つも当たらない頼みだけです。言葉は広めに取っています。外れて損をするのは「少し遅い・Codex の枠を使う」だけで、当たらずに外へ出すと取り消せないためです。前のやり取りも、持ち主の話かもしれない頼みは、だれが答えたかによらず外へは渡しません。RayChat で Groq・Gemini を選んでも同じです
+
+**学習しない段だけには、悩みの話も渡す**（2026-12-12 決定）：段ごとの `no_training` が true の段（既定では Cloudflare Workers AI だけ。公式に「学習しない」とある）には、持ち主の話のうち、データの要らないもの（悩み・身近な人・体の痛みの一般的な質問など）も渡します（`local.py` の `owner_talk_only`）。お金・予定・メモ・体の記録・Cmd のノート・メールアドレスや電話番号・調べものの要る話は、学習しない段にも渡さず Codex・Claude です。Gemini（無料枠は学習に使う）・検索には、どれも渡しません。学習しない段が答えられなければ Codex・Claude へ回します
+
+| 段 | 学習 | `no_training` |
+|---|---|---|
+| Cloudflare Workers AI | 使わない（公式に書いてある） | true |
+| Groq | 使わないと言っているが、規約の本文で確かめていない | false（確かめたら true） |
+| Mistral（無料の Experiment） | 最初は使う。管理画面の Privacy で切れる | false（切ったら true） |
+| OpenRouter（無料モデル） | モデルの会社による。設定で「学習する会社に送らない」にできる | false（設定したら true） |
+| Gemini（無料枠） | 使う | ―（持ち主の話は渡さない） |
+
+`config.toml` に `[[free.tiers]]` を書いているときは、そこに `no_training = true` を書かないと、どの段も学習しうる扱いになります
 
 - 無料枠の多段は `ray/freetier.py`。下の「無料枠の多段」を見てください
 - ローカル（Ollama）は既定で切ってあります。`[local] enabled = true` にすると前の動き（ローカル → Gemini → Claude、体調の記録もローカル）に戻ります

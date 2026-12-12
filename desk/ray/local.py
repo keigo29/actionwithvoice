@@ -189,6 +189,50 @@ def is_sensitive(text: str, refs: list[str] | None = None) -> bool:
                 or any(SENSITIVE_PATH_RE.match(r) for r in (refs or [])))
 
 
+# 持ち主自身の話かもしれない言葉（2026-12-12 決定：迷ったら外へ出さない）
+# 当たったら、学習に使われうる外の段（無料枠・Gemini・OpenCode・Aider・検索）には渡さず、Codex（Cmd）か Claude が答える。
+# 広めに取る。外れて損をするのは「少し遅い・枠を使う」だけで、当たらずに外へ出したら取り消せないため
+OWNER_RE = re.compile(
+    # 自分のこと
+    r"私|わたし|あたし|僕|ぼく|俺|おれ|自分|うち[のでにはがも]|我が家|(?<![a-z])(?:my|i'm|i am|i have)(?![a-z])"
+    # 身近な人
+    r"|家族|妻|夫|嫁|旦那|両親|母|父|親[がにとはの]|兄|姉|弟|妹|息子|娘|子ども|子供|彼女|彼氏|恋人|友達|友人"
+    r"|上司|同僚|部下|先輩|後輩|知り合い|取引先"
+    # 気持ち・悩み
+    r"|悩|不安|心配|つらい|辛い|しんどい|落ち込|ストレス|眠れ|相談|イライラ|寂し|さみし|困って"
+    # 体・病気（「〜が痛い」は持ち主の体のこと。フォームの一般論でも、外には出さない）。「頭痛予報アプリ」のような題があるので「頭痛」だけでは決めない
+    r"|病気|病院|症状|診断|通院|頭が痛|発熱|熱が|咳|痛い|痛む|痛み|薬|治療|手術|けが|怪我"
+    # お金・暮らし・仕事の事情
+    r"|借金|ローン|税金|確定申告|保険|年金|給与|ボーナス|貯金|資産|投資|家賃|契約"
+    r"|転職|退職|面接|就活|評価|昇進|残業"
+    # 個人を特定できるもの
+    r"|住所|電話番号|パスワード|暗証|口座番号|マイナンバー|メールアドレス",
+    re.I,
+)
+# 文の中の、個人を特定できる形（メールアドレス・電話番号・長い数字）
+PERSONAL_ID_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|\d{2,4}-\d{2,4}-\d{3,4}|\d{7,}")
+
+
+def personal(text: str) -> bool:
+    """自分・身近な人・気持ち・体・暮らしの事情・個人を特定できるものの話（OpenCode・Aider にも渡さない）
+    やることやメモへの書き込み（「インボックスに牛乳を追加して」）は、ここには入れない（機微でない Cmd の作業）"""
+    return bool(OWNER_RE.search(text) or PERSONAL_ID_RE.search(text))
+
+
+def owner_talk_only(text: str, cmd_dir: str | Path) -> bool:
+    """持ち主の話だが、持ち主のデータ（お金・予定・メモ・体の記録・Cmd のノート）も、個人を特定できるものも、調べものも要らない話
+    （悩み・身近な人・体の痛みの一般的な質問など）。学習しない段（no_training）にだけは渡してよい（2026-12-12 決定）"""
+    return bool(OWNER_RE.search(text)) and not (
+        PRIVATE_RE.search(text) or WORK_RE.search(text) or PERSONAL_ID_RE.search(text) or health_kinds(text)
+        or OWNER_REPORT_RE.search(text) or needs_search(text) or owns(text, cmd_dir))
+
+
+def maybe_owner(text: str, cmd_dir: str | Path) -> bool:
+    """持ち主自身の話かもしれない。迷うものは True（外へ出さない側に倒す）"""
+    return bool(PRIVATE_RE.search(text) or OWNER_RE.search(text) or PERSONAL_ID_RE.search(text)
+                or health_kinds(text) or OWNER_REPORT_RE.search(text) or owns(text, cmd_dir))
+
+
 # 作業（ファイル・コード・画面つきの返事）：道具を持っている Claude の仕事
 WORK_RE = re.compile(
     r"追加|書いて|書き込|記載|記録して|つけて|消して|削除|直して|編集|変えて|保存|コミット|プッシュ|push|git|ギット"
@@ -1291,7 +1335,8 @@ class HybridBrain:
         """チャットで外の頭（無料枠・Gemini）を選んだとき。持ち主のデータの話は渡さず、いつもの振り分けに戻す"""
         pick = self.pick
         name = PICK_NAMES.get(pick) or (pick.capitalize() if pick.islower() else pick)
-        if (needs_claude(text) or health_kinds(text) or owns(text, self.cfg["cmd_dir"]) or needs_search(text)
+        safe_talk = pick in self.free.no_training() and owner_talk_only(text, self.cfg["cmd_dir"])
+        if (needs_claude(text) or (maybe_owner(text, self.cfg["cmd_dir"]) and not safe_talk) or needs_search(text)
                 or text.startswith("添付画像") or recall.wants(text) or continues_claude(self.history, text)):
             self.pick_note = f"持ち主の記録や調べものが要る話なので、{name}ではなく、いつもの振り分けで答えました"
             return None
@@ -1359,6 +1404,19 @@ class HybridBrain:
             return self._done(text, answer, self.free.last_by)
         return None
 
+    def _private_outside(self, history: list[tuple[str, str]], text: str, on_text: Callable[[str], None]) -> Result | None:
+        """持ち主の話（データは要らないもの）を、学習しない段（no_training）にだけ聞く。だめなら None（Codex・Claude へ）
+        Gemini（無料枠は学習に使う）と、学習しうる段・検索には渡さない。「@検索」と返しても検索には回さない"""
+        safe = self.free.no_training()
+        budget = len(safe) if chatting() else self.cfg.get("free", {}).get("voice_max_tiers", 2)
+        timeout = self.cfg.get("free", {}).get("chat_timeout", 10) if chatting() else None
+        answer = self.free.ask(history, text, on_text, max_tiers=budget, cut=self.cut, only=safe, timeout=timeout)
+        self.wants_search = False
+        if answer and self.free.last_by and not invented_amount(text, answer):
+            print(f"（持ち主の話なので、学習しない段（{self.free.last_by}）だけに聞きました）")
+            return self._done(text, answer, self.free.last_by)
+        return None
+
     def _search(self, text: str, history: list[tuple[str, str]], on_text: Callable[[str], None]) -> tuple[Result | None, dict]:
         """調べもの：ふだんは検索 API → Gemini 無料枠で要約。要約できなければ Claude
         深い検索と、検索 API が使えないときは、これまでどおり Gemini の検索。だめなら Claude（WebSearch）"""
@@ -1420,7 +1478,12 @@ class HybridBrain:
             self.claude_session, self.history, self.unseen = None, [], []
         everything = [(q, a) for q, a, _ in self.history]
         # 外（Gemini・無料枠）に渡すのは、Claude と Cmd の Codex が答えたもの（お金・予定などを含みうる）を除いたやり取りだけ
-        outside_ok = [(q, a) for q, a, by in self.history if by not in ("claude", "codex_cmd")]
+        # 持ち主の話かもしれない頼み（maybe_owner）も、だれが答えたかによらず渡さない（2026-12-12）
+        cmd_dir = self.cfg["cmd_dir"]
+        outside_ok = [(q, a) for q, a, by in self.history
+                      if by not in ("claude", "codex_cmd") and not maybe_owner(q, cmd_dir)]
+        private = maybe_owner(text, cmd_dir)  # 持ち主の話かもしれない：外の段（無料枠・Gemini・検索）を飛ばす
+        mine = personal(text)  # 自分・身近な人・体などの話：Cmd を読む外の段（OpenCode・Aider）も飛ばす
         tried_cmd = False  # Codex（Cmd）をもう試したか
         self.pick_note = ""
         pick = self.pick if chatting() else ""
@@ -1504,12 +1567,22 @@ class HybridBrain:
                 answer = self.local.ask(everything, text, with_panel(on_text, panel), data=data)
                 if answer:
                     return self._done(text, answer, "local")
-            if not self.cut.is_set():
+            if not self.cut.is_set() and not private:  # 「明日彼女と出かける」のような話は、天気でも外に出さない
                 res = self._outside(outside_ok, text, with_panel(on_text, panel), data=data)
                 if res:
                     return res
             if self.cut.is_set():
                 return Result(answer="", session_id=self.conv, is_error=True, by="local")
+        elif not confirmed and private and not needs_claude(text) and not health_kinds(text):
+            # 悩み・身近な人などの話で、持ち主のデータが要らないもの：学習しない段（no_training）にだけ聞く
+            if owner_talk_only(text, cmd_dir) and self.free.no_training():
+                res = self._private_outside(outside_ok, text, on_text)
+                if res:
+                    return res
+                if self.cut.is_set():
+                    return Result(answer="", session_id=self.conv, is_error=True, by="local")
+            else:
+                print("（持ち主の話かもしれないので、外の段には渡さず、Codex か Claude に回します）")
         elif not confirmed and not needs_claude(text):
             kinds = health_kinds(text)
             if not kinds and owns(text, self.cfg["cmd_dir"]):
@@ -1551,7 +1624,7 @@ class HybridBrain:
                 return Result(answer="", session_id=self.conv, is_error=True, by="local")
 
         # 機微でない Cmd についての質問（読むだけ）は、まず OpenCode＋Gemini 無料枠（自分で Cmd を探して読む）
-        if (not confirmed and not reply and self._opencode_ready() and asks_cmd(text, self.cfg["cmd_dir"])
+        if (not confirmed and not reply and not mine and self._opencode_ready() and asks_cmd(text, self.cfg["cmd_dir"])
                 and not self.opencode.denied(ref_paths(tidy(text), self.cfg["cmd_dir"], self.rewriter.now()))):
             # 話から決まる「先に見るファイル」が読ませないもの（お金のタグなど）なら、OpenCode は飛ばす（読めずに回すだけ）
             res = self._ask_opencode(text, on_text, outside_ok)
@@ -1562,7 +1635,7 @@ class HybridBrain:
         # 機微でない Cmd の作業は、まず Aider＋Groq（先に見るファイルが決まるときだけ。送る量を小さくするため）
         # 質問は受けない（OpenCode・Codex へ）。お金・仕事・体のタグのノートも渡さない（2026-12-05 に引越し貯金.md を
         # Groq に送り、しかも1分8,000トークンを超えて60秒待った）
-        if not confirmed and not reply and self._aider_ready() and EDIT_RE.search(text):
+        if not confirmed and not reply and not mine and self._aider_ready() and EDIT_RE.search(text):
             refs = ref_paths(tidy(text), self.cfg["cmd_dir"], self.rewriter.now())
             if refs and not is_sensitive(text, refs) and not self.opencode.denied(refs):
                 res = self._ask_aider(text, on_text, refs, outside_ok)
