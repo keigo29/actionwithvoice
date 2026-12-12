@@ -245,6 +245,9 @@ DEFAULTS: dict = {
     # listen：Mac の外（Tailscale の IP など）からも受けるとき、その IP。受けるのは /notify だけ
     "notify": {"enabled": False, "token": "", "wait_sec": 600, "max_bytes": 65536, "listen": ""},
     # Ray から n8n を呼ぶ（n8n.py）。commands の言葉と同じなら SwitchBot、muse = true なら「ミューズに聞いて、…」
+    # 見守り（heartbeat.py）：数分ごとに Cloudflare（actionwithvoice の /ray/alive）へ「生きている」と知らせる。
+    # 止まったら Cloudflare がスマホ（ntfy）に知らせる。url は https://actionwithvoice.〜.workers.dev、token は ACCESS_KEY と同じ
+    "watch": {"url": "", "token": "", "every_sec": 300},
     "n8n": {"enabled": False, "url": "http://127.0.0.1:5678/webhook", "token": "", "timeout": 10,
             "muse": False, "muse_timeout": 60, "commands": []},
     # RayChat の日記（diary.py）。token：iPhone の Overland が位置を送るときの合言葉（空なら Ray が作る）

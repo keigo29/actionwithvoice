@@ -5,6 +5,7 @@
 import { listNotes, readFiles, createFile } from "./github.js";
 import { selectDocs } from "./search.js";
 import { corsHeaders, normalizeReview, saveReview } from "./closet.js";
+import { check, isWho, markAlive, status } from "./watch.js";
 
 const JST_OFFSET = 9 * 60 * 60 * 1000;
 
@@ -155,10 +156,33 @@ export async function handleAsk(request, env, ctx) {
   return reply(answer, 200, asJson, { sources: picked.map((d) => d.path) });
 }
 
+/** Ray の見守り：POST /ray/alive（Ray が数分ごとに送る）・GET /ray/status（今のようす） */
+export async function handleRay(request, env) {
+  const url = new URL(request.url);
+  const send = (data, status) =>
+    new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
+  if (!checkKey(request, env)) return send({ error: "合言葉が違います" }, 401);
+  if (!env.RAY_KV) return send({ error: "見守りの KV（RAY_KV）が設定されていません" }, 503);
+  if (url.pathname === "/ray/status" && request.method === "GET") return send(await status(env), 200);
+  if (url.pathname === "/ray/alive" && request.method === "POST") {
+    const body = await request.json().catch(() => ({}));
+    const who = String(body.who || "");
+    if (!isWho(who)) return send({ error: "who は desk か server" }, 400);
+    await markAlive(env, who);
+    return send({ ok: true }, 200);
+  }
+  return send({ error: "Not Found" }, 404);
+}
+
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(check(env).catch((e) => console.error(e)));
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/") return new Response("ok");
+    if (url.pathname.startsWith("/ray/")) return handleRay(request, env);
     if (url.pathname === "/closet/review") return handleClosetReview(request, env);
     if (url.pathname !== "/ask") return new Response("Not Found", { status: 404 });
     if (request.method !== "POST") return new Response("POST で送ってください", { status: 405 });

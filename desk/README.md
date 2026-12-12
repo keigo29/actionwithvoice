@@ -247,6 +247,10 @@ iPhone の Overland（裏で位置を送る）
 
 **Cmd の書き込みは Ray に集める**（2026-12-12 から）：Claude・Codex・Aider は Cmd の git（add・commit・pull・push）を使いません。作業の前に Ray が最新を取り込み、終わったあとに、その作業で増えた変更だけを Ray が形を確かめてコミットします（push は上のとおりまとめて）。Claude の書き込みで形が崩れていた（やることの形・日付の形）ファイルは、消さずに残し、コミットだけしません（ログの `usage.unformatted`）。Codex・Aider は前から、崩れていたら元に戻します。`[claude] ray_commits = false` で前の動き（Claude が自分でコミット・push）に戻ります
 
+## 止まったら知らせる（見守り）
+
+Ray（机・iPhone 用のサーバー）は、5分ごとに Cloudflare（このリポジトリの Workers）へ「生きている」と知らせます（`ray/heartbeat.py`）。20分知らせが無ければ、スマホに ntfy で「止まっています」、戻ったら「戻りました」と届きます。送るのは「どの Ray か」だけです。設定は `config.toml` の `[watch]`（url と token）と、[Workers の README](../README.md) の「Ray の見守り」。止まっているあいだは、iPhone のショートカット「聞く」が受け皿です
+
 ## 定番の返事（毎回同じでよいもの）
 
 自己紹介のように毎回同じでよい返事は、用意しておいたものをそのまま使います。Claude も Gemini も呼ばないので、すぐに答えます（`ray/canned.py`）。
