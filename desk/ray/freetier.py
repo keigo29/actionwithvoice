@@ -106,6 +106,10 @@ class FreeTierBrain:
         limit = tier.get("daily_limit", 0)
         return not st["exhausted"] and not (limit and st["count"] >= limit)
 
+    def no_training(self) -> list[str]:
+        """送った文を学習に使わないと確かめた段の名前（[free] tiers の no_training = true）"""
+        return [t["name"] for t in self.tiers() if t.get("no_training") is True]
+
     def available(self) -> list[dict]:
         self._load()  # 別に動いている Ray（iPhone 用）が使った分も数える
         return [t for t in self.tiers() if self.ready(t)]

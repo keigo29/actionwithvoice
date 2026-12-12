@@ -79,12 +79,15 @@ health_outside = false       # 体調の記録を無料枠に渡さない（2026
 # daily_limit = 900            # 無料枠より少し手前で止める。0 は「不明」（上限のエラーで止める）
 # reset_hour = 9               # 枠が日本時間の何時に戻るか
 # body = { reasoning_effort = "low" }   # 段ごとに足して送るもの
+# no_training = false         # 送った文を学習に使わないと確かめた段だけ true。true の段には、悩み・身近な人などの話も渡す
+#                              # （書かなければ false。Mistral は管理画面で学習を切ったら、OpenRouter は「学習する会社に送らない」にしたら true）
 #
 # [[free.tiers]]
 # name = "cloudflare"
 # url = "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions"  # {…} は環境変数で埋める
 # model = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 # key_env = "CLOUDFLARE_AI_TOKEN"
+# no_training = true           # 公式に「Workers AI が扱った内容で学習しない」とある
 #
 # [[free.tiers]]
 # name = "openrouter"

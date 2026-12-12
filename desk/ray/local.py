@@ -219,6 +219,14 @@ def personal(text: str) -> bool:
     return bool(OWNER_RE.search(text) or PERSONAL_ID_RE.search(text))
 
 
+def owner_talk_only(text: str, cmd_dir: str | Path) -> bool:
+    """持ち主の話だが、持ち主のデータ（お金・予定・メモ・体の記録・Cmd のノート）も、個人を特定できるものも、調べものも要らない話
+    （悩み・身近な人・体の痛みの一般的な質問など）。学習しない段（no_training）にだけは渡してよい（2026-12-12 決定）"""
+    return bool(OWNER_RE.search(text)) and not (
+        PRIVATE_RE.search(text) or WORK_RE.search(text) or PERSONAL_ID_RE.search(text) or health_kinds(text)
+        or OWNER_REPORT_RE.search(text) or needs_search(text) or owns(text, cmd_dir))
+
+
 def maybe_owner(text: str, cmd_dir: str | Path) -> bool:
     """持ち主自身の話かもしれない。迷うものは True（外へ出さない側に倒す）"""
     return bool(PRIVATE_RE.search(text) or OWNER_RE.search(text) or PERSONAL_ID_RE.search(text)
@@ -1327,7 +1335,8 @@ class HybridBrain:
         """チャットで外の頭（無料枠・Gemini）を選んだとき。持ち主のデータの話は渡さず、いつもの振り分けに戻す"""
         pick = self.pick
         name = PICK_NAMES.get(pick) or (pick.capitalize() if pick.islower() else pick)
-        if (needs_claude(text) or maybe_owner(text, self.cfg["cmd_dir"]) or needs_search(text)
+        safe_talk = pick in self.free.no_training() and owner_talk_only(text, self.cfg["cmd_dir"])
+        if (needs_claude(text) or (maybe_owner(text, self.cfg["cmd_dir"]) and not safe_talk) or needs_search(text)
                 or text.startswith("添付画像") or recall.wants(text) or continues_claude(self.history, text)):
             self.pick_note = f"持ち主の記録や調べものが要る話なので、{name}ではなく、いつもの振り分けで答えました"
             return None
@@ -1392,6 +1401,19 @@ class HybridBrain:
         if answer and self.free.last_by and invented_amount(text, answer):
             return None  # 聞かれていない金額を作って答えた：Claude へ
         if answer and self.free.last_by:
+            return self._done(text, answer, self.free.last_by)
+        return None
+
+    def _private_outside(self, history: list[tuple[str, str]], text: str, on_text: Callable[[str], None]) -> Result | None:
+        """持ち主の話（データは要らないもの）を、学習しない段（no_training）にだけ聞く。だめなら None（Codex・Claude へ）
+        Gemini（無料枠は学習に使う）と、学習しうる段・検索には渡さない。「@検索」と返しても検索には回さない"""
+        safe = self.free.no_training()
+        budget = len(safe) if chatting() else self.cfg.get("free", {}).get("voice_max_tiers", 2)
+        timeout = self.cfg.get("free", {}).get("chat_timeout", 10) if chatting() else None
+        answer = self.free.ask(history, text, on_text, max_tiers=budget, cut=self.cut, only=safe, timeout=timeout)
+        self.wants_search = False
+        if answer and self.free.last_by and not invented_amount(text, answer):
+            print(f"（持ち主の話なので、学習しない段（{self.free.last_by}）だけに聞きました）")
             return self._done(text, answer, self.free.last_by)
         return None
 
@@ -1552,7 +1574,15 @@ class HybridBrain:
             if self.cut.is_set():
                 return Result(answer="", session_id=self.conv, is_error=True, by="local")
         elif not confirmed and private and not needs_claude(text) and not health_kinds(text):
-            print("（持ち主の話かもしれないので、外の段には渡さず、Codex か Claude に回します）")
+            # 悩み・身近な人などの話で、持ち主のデータが要らないもの：学習しない段（no_training）にだけ聞く
+            if owner_talk_only(text, cmd_dir) and self.free.no_training():
+                res = self._private_outside(outside_ok, text, on_text)
+                if res:
+                    return res
+                if self.cut.is_set():
+                    return Result(answer="", session_id=self.conv, is_error=True, by="local")
+            else:
+                print("（持ち主の話かもしれないので、外の段には渡さず、Codex か Claude に回します）")
         elif not confirmed and not needs_claude(text):
             kinds = health_kinds(text)
             if not kinds and owns(text, self.cfg["cmd_dir"]):

@@ -2,7 +2,17 @@
 import unittest
 
 from ray import local
-from tests.test_freetier import FakeGeminiHttp, FakeHttp, hybrid
+from tests.test_freetier import FakeGeminiHttp, FakeHttp
+from tests.test_freetier import hybrid as _hybrid
+
+
+def hybrid(gem, http, c=None):
+    """学習しない段を1つも置かない（どの無料枠にも渡さないことを確かめる）"""
+    h, claude = _hybrid(gem, http, c=c)
+    if c is None:
+        for t in h.free.c["tiers"]:
+            t["no_training"] = False
+    return h, claude
 
 
 class WordsTest(unittest.TestCase):
@@ -66,3 +76,47 @@ class RouteTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoTrainingTest(unittest.TestCase):
+    """学習しない段（no_training）にだけは、持ち主の話（データの要らないもの）を渡す（2026-12-12）"""
+
+    def make(self, answers):
+        from tests.test_freetier import cfg
+        c = cfg()
+        for t in c["free"]["tiers"]:
+            t["no_training"] = t["name"] == "cloudflare"
+        http = FakeHttp(answers)
+        h, claude = hybrid(FakeGeminiHttp([["来ません。"]]), http, c=c)
+        return h, claude, http
+
+    def test_owner_talk_goes_only_to_no_training_tier(self):
+        h, claude, http = self.make({"groq": [["来ません。"]], "cloudflare": [["話してみましょう。"]]})
+        res = h.ask("上司とうまくいかない", lambda t: None)
+        self.assertEqual(res.by, "cloudflare")
+        self.assertEqual([c[0] for c in http.calls], ["cloudflare"])
+        self.assertEqual(claude.calls, [])
+
+    def test_owner_data_still_stays_in(self):
+        h, claude, http = self.make({"cloudflare": [["来ません。"]]})
+        for q in ["私の今月の出費は？", "私の体重どう？", "母の電話番号 090-1234-5678 を覚えて", "彼女と行くレストランを探して"]:
+            self.assertNotIn(h.ask(q, lambda t: None).by, ("cloudflare", "groq", "gemini"), q)
+        self.assertEqual(http.calls, [])
+
+    def test_no_training_tier_failure_goes_to_claude(self):
+        h, claude, http = self.make({"cloudflare": [500]})
+        self.assertEqual(h.ask("上司とうまくいかない", lambda t: None).by, "claude")
+        self.assertEqual([c[0] for c in http.calls], ["cloudflare"])
+
+    def test_without_no_training_tier_nothing_goes_out(self):
+        http = FakeHttp({"cloudflare": [["来ません。"]]})
+        h, claude = hybrid(FakeGeminiHttp([]), http)
+        for t in h.free.c["tiers"]:
+            t["no_training"] = False
+        self.assertEqual(h.ask("上司とうまくいかない", lambda t: None).by, "claude")
+        self.assertEqual(http.calls, [])
+
+    def test_default_config_trusts_only_cloudflare(self):
+        from ray import config
+        c = config.load("/nonexistent.toml")
+        self.assertEqual([t["name"] for t in c["free"]["tiers"] if t.get("no_training")], ["cloudflare"])

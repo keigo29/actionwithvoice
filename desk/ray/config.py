@@ -105,6 +105,10 @@ DEFAULTS: dict = {
     # reset_hour：枠が日本時間の何時に戻るか。voice_max_tiers：声の即答で試す段の数（Gemini を含む。全部落ちると待ちが積み上がるため）
     # first：Gemini より先に試す段の名前。空なら Gemini が先
     # health_outside：体調・健康の記録を Gemini と無料枠に渡すか（2026-12-04 決定で渡さない。Claude が答える）
+    # no_training（段ごと）：送った文を学習に使わないと確かめた段だけ true（2026-12-12 決定）。
+    #   true の段には、持ち主の話（悩み・身近な人・体の痛みなど。お金・予定・記録・個人を特定できるものは除く）も渡してよい。
+    #   Mistral は管理画面の Privacy で学習を切ったら、OpenRouter は設定で「学習する会社に送らない」にしたら true にする
+    #   Groq は「学習しない」を規約の本文で確かめたら true にする（2026-12-12 時点では確かめられていない）
     "free": {
         "enabled": True,
         "voice_max_tiers": 2,    # 3段だと、だめなときに Claude まで最大20秒待った（2026-12-05 に2段へ）
@@ -118,18 +122,19 @@ DEFAULTS: dict = {
             # Groq：gpt-oss-120b は無料で1日1,000回（llama-3.3-70b は終了予定の一覧に入ったので使わない）。考える量は少なめ（速さ優先）
             {"name": "groq", "url": "https://api.groq.com/openai/v1/chat/completions",
              "model": "openai/gpt-oss-120b", "key_env": "GROQ_API_KEY", "daily_limit": 900, "reset_hour": 9,
-             "body": {"reasoning_effort": "low"}},
+             "body": {"reasoning_effort": "low"}, "no_training": False},
             # Mistral：無料の Experiment プラン（電話番号の確認が要る。送った内容は学習に使われうる）。1日の上限は公開なし
             {"name": "mistral", "url": "https://api.mistral.ai/v1/chat/completions",
-             "model": "mistral-small-latest", "key_env": "MISTRAL_API_KEY", "daily_limit": 0, "reset_hour": 9},
+             "model": "mistral-small-latest", "key_env": "MISTRAL_API_KEY", "daily_limit": 0, "reset_hour": 9,
+             "no_training": False},
             # Cloudflare Workers AI：無料で1日1万ニューロン（全モデル合わせて。日本時間9時に戻る）。URL のアカウント ID は環境変数から
             {"name": "cloudflare",
              "url": "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions",
              "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "key_env": "CLOUDFLARE_AI_TOKEN", "daily_limit": 0,
-             "reset_hour": 9},
+             "reset_hour": 9, "no_training": True},  # 公式に「Workers AI が扱った内容で学習しない」とある
             # OpenRouter：名前が「:free」で終わる無料モデル。1日50回（日本時間9時に戻る）。モデル名は自分で選んで入れる
             {"name": "openrouter", "url": "https://openrouter.ai/api/v1/chat/completions",
-             "model": "", "key_env": "OPENROUTER_API_KEY", "daily_limit": 45, "reset_hour": 9},
+             "model": "", "key_env": "OPENROUTER_API_KEY", "daily_limit": 45, "reset_hour": 9, "no_training": False},
         ],
     },
     # 声のニュース（news.py）：「ニュース教えて」に、RSS から重要な一般ニュース → 選んだ用語・別の出どころの知らせの順で答える
