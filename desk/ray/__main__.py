@@ -366,14 +366,14 @@ def run(cfg: dict, use_ui: bool) -> None:
         if show:  # 画面の入力欄から、書いて頼めるようにする
             from .server import TypedRay
             typed = TypedRay(assistant)
-            from .chats import Chats
-            typed.chats = Chats(cfg["ui"].get("chats_dir", "~/.ray/chats"))  # RayChat のチャット（iPhone 用の Ray と同じ場所）
+            from .chats import open_chats, ray_home
+            typed.chats = open_chats(cfg)  # RayChat のチャット（Cmd の Data/ray/chats。iPhone 用の Ray と同じ場所）
             from .push import Push
             from .views import Views
-            typed.push = Push(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent)  # RayChat の知らせ
+            typed.push = Push(ray_home(cfg))  # RayChat の知らせ（鍵があるので Cmd には入れない）
             assistant.push = typed.push  # 予定の知らせも、同じ通知で送る（画面を見ている端末は、重ねて鳴らさない）
             from .tasks import Tasks
-            typed.tasks =Tasks(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent / "tasks")  # 頼みごとの記録
+            typed.tasks = Tasks(ray_home(cfg) / "tasks")  # 頼みごとの記録
             local = {"ask": typed.ask, "stop": typed.stop, "log": talk.since, "brains": getattr(brain, "choices", None), "chats": typed.chats,
                      "tasks": typed.tasks, "views": Views(cfg), "push": typed.push,
                      **screen_controls(speaker, brain)}
@@ -430,7 +430,8 @@ def run(cfg: dict, use_ui: bool) -> None:
         if getattr(assistant, "push", None) is None:  # 予定の知らせを、iPhone の通知にも出す
             try:
                 from .push import Push
-                assistant.push = Push(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent)
+                from .chats import ray_home
+                assistant.push = Push(ray_home(cfg))
             except Exception as e:  # noqa: BLE001
                 print(f"通知の準備ができませんでした：{e}")
         assistant.routine = Routine(cfg, assistant)

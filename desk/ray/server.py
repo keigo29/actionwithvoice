@@ -365,13 +365,13 @@ def run(cfg: dict) -> None:
     sounds = sfx.Sfx(cfg)  # ここでは鳴らさない。iPhone に渡す音のファイルを作るだけ
     assistant = Assistant(cfg, brain, RemoteSpeaker(hub, voice), hub)
     remote = RemoteRay(assistant)
-    from .chats import Chats
-    remote.chats = Chats(cfg["ui"].get("chats_dir", "~/.ray/chats"))  # RayChat のチャット（机の Ray と同じ場所）
+    from .chats import open_chats, ray_home
+    remote.chats = open_chats(cfg)  # RayChat のチャット（Cmd の Data/ray/chats。机の Ray と同じ場所）
     from .push import Push
     from .tasks import Tasks
     from .views import Views
-    remote.tasks = Tasks(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent / "tasks")
-    remote.push = Push(Path(cfg["ui"].get("chats_dir", "~/.ray/chats")).expanduser().parent)  # RayChat の知らせ（鍵と送り先）
+    remote.tasks = Tasks(ray_home(cfg) / "tasks")
+    remote.push = Push(ray_home(cfg))  # RayChat の知らせ（鍵と送り先）
     if cfg["ui"].get("usage", True):
         from .usage import UsageWatcher
         UsageWatcher(hub, gemini=getattr(brain, "gemini", None), search=getattr(brain, "search", None),

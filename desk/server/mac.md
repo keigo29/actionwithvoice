@@ -25,7 +25,7 @@
 - ホーム画面のアプリと、iPhone の音声認識が使えないときは、録音して Mac の Whisper で文字にします。マイクが断られたときは、アプリを完全に閉じて開き直し、許可してください（それでもだめなら、設定 → アプリ → Safari → マイク）。理由は Mac の `~/Library/Logs/ray-server.log` に「📱 mic」で残ります（Mac のメモリを使うのは、その機能を使ったときだけ）
 - **2026-11-29 23時30分より前にホーム画面へ追加したアイコンは、消して追加し直す**（アプリとして開く設定は、追加したときに決まる）
 - 画面を新しくしたら、ホーム画面のアプリを一度完全に閉じて開き直す
-- RayChat の「チャット」（話ごとに分けたもの）は、机の Ray と同じ場所（`~/.ray/chats`）に残るので、Mac で始めたチャットの続きを iPhone で書けます。RayChat の「声の Ray と共有」は、この iPhone 用の Ray の会話です
+- RayChat の「チャット」（話ごとに分けたもの）は、机の Ray と同じ場所（Cmd の `Data/ray/chats/`）に残るので、Mac で始めたチャットの続きを iPhone で書けます。RayChat の「声の Ray と共有」は、この iPhone 用の Ray の会話です
 - 会話の続きは、机の Ray とは別です。Cmd への書き込みは、順番を待って1つずつ行います
 - iPhone のチャットからも、Ray のコード（actionwithvoice と RayChat）を書きかえられます。push は「確認です」に「はい」と返してから。iPhone からは書きかえさせないときは、`config.toml` の `[server]` に `self_improve = false` と書いて起動し直す
 - コードを新しくしたら：`launchctl kickstart -k gui/$(id -u)/local.ray.server`

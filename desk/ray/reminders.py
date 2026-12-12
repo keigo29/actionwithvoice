@@ -73,7 +73,8 @@ def default_path(cfg: dict) -> Path:
     p = cfg.get("reminders", {}).get("path")
     if p:
         return Path(p).expanduser()
-    return Path(cfg.get("ui", {}).get("chats_dir", "~/.ray/chats")).expanduser().parent / "reminders.json"
+    from .chats import ray_home
+    return ray_home(cfg) / "reminders.json"
 
 
 class Reminders:

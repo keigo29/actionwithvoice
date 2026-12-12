@@ -1,8 +1,10 @@
 """チャットの Ray（RayChat）のチャット：ChatGPT のように、話ごとに分けて残す
 
 - 1つのチャット＝1つのファイル（<id>.json）。中身は題・やり取り・会話の続き（Claude のセッションなど）
-- 置き場所は [ui] chats_dir（既定 ~/.ray/chats）。机の Ray と iPhone 用の Ray（同じ Mac）が同じ場所を読むので、
-  Mac で始めたチャットの続きを iPhone で書ける
+- 置き場所は Cmd の Data/ray/chats/（2026-12-12 から。前は ~/.ray/chats）。書いたらコミットし、push は会話のログとまとめる。
+  Mac が壊れてもチャットが残り、ほかの Mac でも続きを書ける。机の Ray と iPhone 用の Ray が同じ場所を読む
+- [ui] chats_dir に Cmd の外を書けば、そこに置く（コミットしない）
+- 通知の鍵・頼みごとの記録・リマインダーは、端末ごとのものなので Cmd には入れない（ray_home。既定 ~/.ray）
 - 声の Ray の話（その日の会話ログ）は、チャットとは別（RayChat の「声の Ray と共有」）
 """
 
@@ -12,11 +14,14 @@ import json
 import os
 import re
 import secrets
+import shutil
 import threading
 import time
 from pathlib import Path
 
 ID_RE = re.compile(r"[a-f0-9]{16}")
+CMD_DIR = "Data/ray/chats"  # Cmd の中の置き場所
+OLD_DIR = "~/.ray/chats"    # 前の置き場所（2026-12-11 まで）。あれば Cmd へ写す
 TITLE_MAX = 40
 KEEP_MESSAGES = 400  # 1つのチャットに残すやり取りの数（古いものから消す。会話の続きは state が持つ）
 
@@ -29,11 +34,76 @@ def _title(text: str) -> str:
     return t[:TITLE_MAX] + ("…" if len(t) > TITLE_MAX else "")
 
 
+def ray_home(cfg: dict) -> Path:
+    """Cmd に入れないもの（通知の鍵・頼みごとの記録・リマインダー）の置き場所"""
+    return Path(cfg.get("ui", {}).get("ray_dir") or "~/.ray").expanduser()
+
+
+def chats_dir(cfg: dict) -> Path:
+    """チャットの置き場所。既定は Cmd の Data/ray/chats。前の既定（~/.ray/chats）が書いてあっても Cmd にする"""
+    d = (cfg.get("ui", {}).get("chats_dir") or "").strip()
+    if not d or Path(d).expanduser() == Path(OLD_DIR).expanduser():
+        return Path(cfg["cmd_dir"]).expanduser() / CMD_DIR
+    return Path(d).expanduser()
+
+
+def in_cmd(cfg: dict, folder: Path) -> bool:
+    try:
+        folder.resolve().relative_to(Path(cfg["cmd_dir"]).expanduser().resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def migrate(old: Path, new: Path) -> list[Path]:
+    """前の置き場所のチャットを、新しい置き場所へ写す（新しい方に無いものだけ）。前の方は消さずに残す"""
+    if not old.is_dir() or old.resolve() == new.resolve():
+        return []
+    copied = []
+    for p in sorted(old.glob("*.json")):
+        if ID_RE.fullmatch(p.stem) and not (new / p.name).exists():
+            new.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, new / p.name)
+            os.chmod(new / p.name, 0o600)
+            copied.append(new / p.name)
+    return copied
+
+
+def open_chats(cfg: dict) -> "Chats":
+    """設定から Chats を作る。Cmd の中なら、書くたびにコミットする（push はまとめる）。前の置き場所の分は写す"""
+    folder = chats_dir(cfg)
+    if not in_cmd(cfg, folder):
+        return Chats(folder)
+    from . import cmdlog
+
+    def save(path: Path, message: str) -> None:
+        try:
+            if not cmdlog.SYNC.save(cfg, path, message):
+                print(f"チャットをコミットできませんでした：{path.name}（次に書いたときにまとめて入ります）")
+        except Exception as e:  # コミットできなくても、チャットは書けている
+            print(f"チャットをコミットできませんでした：{e}")
+
+    chats = Chats(folder, on_save=save)
+    copied = migrate(Path(OLD_DIR).expanduser(), folder)
+    if copied:
+        print(f"チャット {len(copied)}件を Cmd の {CMD_DIR} へ写しました（~/.ray/chats は残してあります）")
+        threading.Thread(target=lambda: [save(p, f"RayChat：チャットを Cmd へ移す {p.stem}") for p in copied],
+                         daemon=True).start()
+    return chats
+
+
 class Chats:
-    def __init__(self, folder: str | Path, clock=time.time):
+    def __init__(self, folder: str | Path, clock=time.time, on_save=None):
+        """on_save(path, message)：書いた・消したあとに呼ぶ（Cmd の中なら、コミットする）。lock の外で呼ぶ"""
         self.dir = Path(folder).expanduser()
         self.clock = clock
         self.lock = threading.Lock()
+        self.on_save = on_save
+
+    def _saved(self, cid: str, message: str) -> None:
+        p = self._path(cid)
+        if self.on_save and p:
+            self.on_save(p, message)
 
     def _path(self, cid: str) -> Path | None:
         return self.dir / f"{cid}.json" if ID_RE.fullmatch(cid or "") else None
@@ -73,7 +143,7 @@ class Chats:
         d = {"id": secrets.token_hex(8), "title": _title(title) if title else "", "created": now, "updated": now,
              "messages": [], "state": {}}
         with self.lock:
-            self._write(d)
+            self._write(d)  # 空のチャットはコミットしない（最初のやり取りで入る）
         return {"id": d["id"], "title": d["title"] or "新しいチャット"}
 
     def get(self, cid: str) -> dict | None:
@@ -115,6 +185,7 @@ class Chats:
                 return False
             d["title"] = title
             self._write(d)
+        self._saved(cid, f"RayChat：チャットの名前を変える {cid}")
         return True
 
     def delete(self, cid: str) -> bool:
@@ -123,6 +194,7 @@ class Chats:
             if not p or not p.is_file():
                 return False
             p.unlink()
+        self._saved(cid, f"RayChat：チャットを消す {cid}")
         return True
 
     # ------------------------------------------------------------ Ray から
@@ -140,6 +212,7 @@ class Chats:
             d["messages"] = msgs[:k]
             d["updated"] = self.clock()
             self._write(d)
+        self._saved(cid, f"RayChat：チャットを頼む前に戻す {cid}")
         return text
 
     def state(self, cid: str) -> dict | None:
@@ -167,3 +240,5 @@ class Chats:
                 d["state"] = state
             d["updated"] = self.clock()
             self._write(d)
+        if role != "you":  # 頼みは、答えといっしょにコミットする（1回のやり取りで1つ）
+            self._saved(cid, f"RayChat：{d.get('title') or 'チャット'}")
