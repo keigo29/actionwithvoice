@@ -249,6 +249,21 @@ def keep_changes(cfg: dict, root: Path, before: set[str], label: str, run=subpro
     return True, "", new
 
 
+def commit_checked(cfg: dict, root: Path, before: set[str], label: str, run=subprocess.run,
+                   save=None) -> tuple[list[str], list[str]]:
+    """Claude の作業のあとに増えた変更のうち、形のよいファイルだけをコミットする（Claude は自分で git を使わない。2026-12-12）
+    形が崩れたファイルは、持ち主の作業を消さないように、元に戻さずにコミットだけしない。返すのは（コミットした、崩れていた）"""
+    new = sorted(r for r in changed(root, run=run) - before if not r.startswith(IGNORED))
+    good, bad = [], []
+    for rel in new:
+        (bad if rel.endswith(".md") and bad_lines(added_lines(root, rel, run=run)) else good).append(rel)
+    if save is None:
+        from .actions import save
+    for rel in good:
+        save(cfg, root / rel, f"Ray（{label}）：{Path(rel).name}")
+    return good, bad
+
+
 class CodexBrain:
     def __init__(self, cfg: dict, popen=subprocess.Popen, run=subprocess.run, save=None, pull=None):
         self.cfg = cfg

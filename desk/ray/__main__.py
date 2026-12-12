@@ -353,6 +353,8 @@ def run(cfg: dict, use_ui: bool) -> None:
         assistant.follow = lambda stop: listen_once(wait_sec=cfg["follow_sec"], should_stop=stop)
     from . import stt
     threading.Thread(target=stt.warm, args=(cfg,), daemon=True).start()  # 聞き取りのモデルを先に読み込む
+    from . import heartbeat
+    heartbeat.start(cfg, "desk")  # 見守り：止まったらスマホに知らせてもらう（[watch] url が空なら何もしない）
     notify = cfg["notify"]["enabled"]
     show = use_ui and cfg["ui"]["enabled"]
     if show:

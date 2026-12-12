@@ -58,8 +58,9 @@ jobs:
           S_GITHUB_TOKEN: ${{ secrets.CMD_TOKEN }}
           S_OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           S_ACCESS_KEY: ${{ secrets.ACCESS_KEY }}
+          S_NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: |
-          for name in GITHUB_TOKEN OPENAI_API_KEY ACCESS_KEY; do
+          for name in GITHUB_TOKEN OPENAI_API_KEY ACCESS_KEY NTFY_TOPIC; do
             var="S_$name"
             if [ -n "${!var}" ]; then
               printf '%s' "${!var}" | npx --yes wrangler@3 secret put "$name"

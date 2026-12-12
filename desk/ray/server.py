@@ -372,6 +372,8 @@ def run(cfg: dict) -> None:
     from .views import Views
     remote.tasks = Tasks(ray_home(cfg) / "tasks")
     remote.push = Push(ray_home(cfg))  # RayChat の知らせ（鍵と送り先）
+    from . import heartbeat
+    heartbeat.start(cfg, "server")  # 見守り：止まったらスマホに知らせてもらう（[watch] url が空なら何もしない）
     if cfg["ui"].get("usage", True):
         from .usage import UsageWatcher
         UsageWatcher(hub, gemini=getattr(brain, "gemini", None), search=getattr(brain, "search", None),

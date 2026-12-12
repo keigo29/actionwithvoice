@@ -50,7 +50,9 @@ DEFAULTS: dict = {
     # tools：Claude に載せる道具。使わない道具（サブエージェントなど）の説明も毎回読まれるので、Ray が使うものだけにする
     # （測ると、毎回読む量が約2.5万→約1.2万トークンに半減。空なら Claude Code の既定の道具を全部載せる）
     "claude": {"bin": "claude", "model": "sonnet", "effort": "low", "mcp": False, "timeout": 180,
-               "tools": ["Read", "Grep", "Glob", "Edit", "MultiEdit", "Write", "TodoWrite", "Bash", "WebSearch", "WebFetch"]},
+               "tools": ["Read", "Grep", "Glob", "Edit", "MultiEdit", "Write", "TodoWrite", "Bash", "WebSearch", "WebFetch"],
+               # ray_commits：Claude は Cmd の git を使わず、終わったあとに Ray が形を確かめてコミットする（2026-12-12）
+               "ray_commits": True},
     # コードの係（Codex CLI・ChatGPT のログインで動く）。コードの生成・修正・レビューを Claude より先に受ける。
     # on_claude_limit：Claude が5時間の上限を返したら、持ち主のデータに関わらない話を受ける（limit_rest_min 分は Claude を起こさない）
     # user_config：~/.codex/config.toml を読むか（false なら読まない。別の用途の既定モデルを持ち込まない）
@@ -243,6 +245,9 @@ DEFAULTS: dict = {
     # listen：Mac の外（Tailscale の IP など）からも受けるとき、その IP。受けるのは /notify だけ
     "notify": {"enabled": False, "token": "", "wait_sec": 600, "max_bytes": 65536, "listen": ""},
     # Ray から n8n を呼ぶ（n8n.py）。commands の言葉と同じなら SwitchBot、muse = true なら「ミューズに聞いて、…」
+    # 見守り（heartbeat.py）：数分ごとに Cloudflare（actionwithvoice の /ray/alive）へ「生きている」と知らせる。
+    # 止まったら Cloudflare がスマホ（ntfy）に知らせる。url は https://actionwithvoice.〜.workers.dev、token は ACCESS_KEY と同じ
+    "watch": {"url": "", "token": "", "every_sec": 300},
     "n8n": {"enabled": False, "url": "http://127.0.0.1:5678/webhook", "token": "", "timeout": 10,
             "muse": False, "muse_timeout": 60, "commands": []},
     # RayChat の日記（diary.py）。token：iPhone の Overland が位置を送るときの合言葉（空なら Ray が作る）

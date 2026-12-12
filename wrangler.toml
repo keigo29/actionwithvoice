@@ -9,3 +9,12 @@ REPO_OWNER = "keigo29"
 REPO_NAME = "Cmd"
 BRANCH = "main"
 MODEL = "gpt-4o-mini"
+
+# Ray の見守り（src/watch.js）：10分ごとに、Ray から「生きている」の知らせが来ているかを見る
+[triggers]
+crons = ["*/10 * * * *"]
+
+# 見守りの記録を置く KV。使うときは `npx wrangler kv namespace create RAY_KV` で作り、出てきた id を入れて、下の # を外す
+# [[kv_namespaces]]
+# binding = "RAY_KV"
+# id = "ここに id"

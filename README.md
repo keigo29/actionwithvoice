@@ -2,8 +2,31 @@
 
 音声アシスタントのためのリポジトリです。中身は2つあります。
 
-- このページ：iPhone のショートカット「聞く」のバックエンド（Cloudflare Workers）
-- [`desk/`](desk/README.md)：机の前の Mac で動くデスク常駐型アシスタント「Ray（レイ）」（無料版）
+- [`desk/`](desk/README.md)：机の前の Mac で動くデスク常駐型アシスタント「Ray（レイ）」（無料版）。**ふだんはこちらを使う**（iPhone からも、サーバーの Ray と RayChat で）
+- このページ：Cloudflare Workers の部分。**Ray の見守りと、Ray が止まっているときの受け皿**（2026-12-12 に役割を決めた）
+  - 見守り：Ray から数分ごとに「生きている」の知らせを受け、20分来なければスマホに知らせる（下の「Ray の見守り」）
+  - 受け皿：iPhone のショートカット「聞く」（`/ask`）。Mac が止まっていても答えられる。ふだんは Ray を使い、Ray が止まったと知らせが来たときに使う
+  - 「聞く」は2026-11-19 から使われていなかった（Cmd の `Data/voice/`）。同じことをする仕組みが2つあったので、こちらは受け皿に役割をしぼった
+
+## Ray の見守り（`/ray/alive`・`/ray/status`）
+
+Ray は Tailscale の中にしか開いていないので、外からは見に行けません。そこで Ray（机・iPhone 用のサーバー）が5分ごとに `POST /ray/alive` で知らせ、10分ごとの cron が、20分知らせの無い Ray をスマホに知らせます（[ntfy](https://ntfy.sh)。止まった・戻ったの2回だけ。持ち主のデータは送りません）。一度も知らせの来ていない Ray は見ません。
+
+はじめの設定（1回だけ）：
+
+1. KV を作る：`npx wrangler kv namespace create RAY_KV`。出てきた id を `wrangler.toml` の `[[kv_namespaces]]` に入れ、`#` を外す
+2. スマホに ntfy のアプリを入れ、人に当てられない長い名前のトピック（例：`ray-` のあとに長いランダムな文字）を購読する。そのトピック名を GitHub の Secrets の `NTFY_TOPIC` に入れる（デプロイで Cloudflare に送られる）
+3. Ray の `config.toml` に書く（机の Ray とサーバーの Ray の両方）
+
+   ```toml
+   [watch]
+   url = "https://actionwithvoice.<あなたのサブドメイン>.workers.dev"
+   token = "<ACCESS_KEY と同じ合言葉>"
+   ```
+
+- `GET /ray/status`（ヘッダー `Authorization: Bearer <合言葉>`）で、それぞれの Ray が最後に知らせた時刻と、止まっているかが見られます
+- KV が無いときは `/ray/*` は 503 を返し、cron は何もしません。`NTFY_TOPIC` が無いときは、知らせだけ送りません
+- 受け皿の「聞く」は OpenAI の API（`gpt-4o-mini`）を使います。API に送った内容は、OpenAI の決まりでは既定で学習に使われません（2026-12-12 時点）
 
 音声アシスタント「聞く」の第2段階のバックエンドです。iPhone のショートカットから質問を受け取り、**Cmd リポジトリ全体から関係するノートを選んで** AI に答えさせます。設計の全体像は Cmd の `Notes/音声連携.md` にあります。
 
