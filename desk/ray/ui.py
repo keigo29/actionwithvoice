@@ -420,6 +420,17 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 res = to["timer"](d if isinstance(d, dict) else {})
                 self._json(200 if res.get("ok") else 404, res)
                 return
+            if path == "/api/screen":  # 共同操作モード（画面の記録）の入り切り（RayIsland・画面から）{"on": true/false}
+                try:
+                    d = json.loads(body.decode("utf-8") or "{}")
+                except (UnicodeDecodeError, ValueError):
+                    d = {}
+                fn = to.get("screen")
+                if not fn:
+                    self._json(404, {"ok": False, "error": "共同操作モードは使っていません（config.toml の [screen]）"})
+                else:
+                    self._json(200, fn(d if isinstance(d, dict) else {}))
+                return
             if path == "/api/gesture":  # 手で操作するモードの入り切り（画面の G キー・手が見えなくなったとき）
                 try:
                     d = json.loads(body.decode("utf-8") or "{}")
@@ -546,6 +557,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                           "/api/live/turn", "/api/live/hear") if local and local.get("live") else ()
             live_paths += ("/api/gesture",) if local and local.get("gesture") else ()
             live_paths += ("/api/timer",) if local and local.get("timer") else ()
+            live_paths += ("/api/screen",) if local and local.get("screen") else ()
             chats_path = (path == "/api/chats" or path.startswith(("/api/chats/", "/api/view/", "/api/push/")))
             if local and not remote and (chats_path or path in ("/api/ask", "/api/stop", "/api/image", "/api/restart", "/api/quit") + live_paths):
                 self._local_post(path)

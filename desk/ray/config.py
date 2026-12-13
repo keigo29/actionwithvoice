@@ -256,6 +256,7 @@ DEFAULTS: dict = {
     # theme：画面の見た目。neon（暗い背景・オレンジの光）／blueprint（明るい設計図風）
     # browser：起動時に画面を開くブラウザ（Mac のアプリ名。"Safari"・"Google Chrome" など）。"" ならふだん使うブラウザ
     "ui": {"enabled": True, "port": 8765, "open_browser": True, "usage": True, "theme": "blueprint", "browser": "Safari",
+           "island": True, "island_app": "~/.ray/RayIsland.app",  # 右の端に出る小さな窓（desk/island/build.sh で作る）。false で出さない
            "chat_dir": "~/RayChat",  # チャットの Ray（RayChat のクローン）。/chat で出す
            "chats_dir": "",  # RayChat のチャットを残す場所。空なら Cmd の Data/ray/chats（コミットする。2026-12-12 から）
            "ray_dir": "~/.ray"},  # Cmd に入れないもの（通知の鍵・頼みごとの記録・リマインダー）
