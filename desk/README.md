@@ -443,7 +443,7 @@ Mac で見ている画面を、Mac の中で文字にしてログに残します
 - 鍵・パスワードらしい行・カード番号・電話番号・メールアドレスは、残す前に `［伏せ字］` にする
 - 記録しないもの（`exclude_apps`・`exclude_titles`・`exclude_domains`）：パスワード管理、銀行・証券・カード、LINE・Discord・メール・Slack など、Ray 自身・Claude Code・claude.ai・chatgpt.com。シークレットウィンドウ。Safari と Firefox はシークレットか確かめられないので撮らない（撮ってよいなら `allow_browsers` に bundle id）。確かめられないときは撮らない。会社のサービスは `extra_exclude_domains`（アプリは `extra_exclude_apps`）に足す
 - 質問に使うのは、机の Ray への質問だけ（iPhone からは使わない）。探して絞った断片だけを、Codex（Cmd）→ Claude に渡す。無料枠・Gemini・検索には渡さない。見つからなければ、どこにも聞かずに「見つかりません」と答える
-- 右の帯の下に `SCREEN // REC`（記録中）・`PAUSED`（止めている）・`EXCLUDED`（記録しない画面）・`IDLE`（休み）・`OFF`（動いていない）が出る。RayScreen から返事がなければ `OFF` にする
+- 右の端の小さな窓（RayIsland）の画面のボタンの下に `REC`（記録中）・`PAUSED`（止めている）・`EXCL`（記録しない画面）・`IDLE`（休み）・`OFF`（動いていない）が出る。RayScreen から返事がなければ `OFF` にする
 
 声とキー：
 
@@ -458,7 +458,9 @@ Mac で見ている画面を、Mac の中で文字にしてログに残します
 ほかのアプリを使っている間も、画面の右の端から Ray を呼び出せる小さな窓です（Dynamic Island の感覚）。`desk/island/build.sh` で `~/.ray/RayIsland.app` を作ると、机の Ray が起動するときに一緒に動きます（`[ui] island = false` で出さない）。許可は要りません。
 
 - 出し方：カーソルを、いま使っている画面の右の端（外側の端）に少し置く。カーソルのある画面に出る。画面と画面のつなぎ目の端・ドラッグ中は出ない
-- できること：使える残り（丸いメーター）、画面の記録（共同操作モード）の入り切り、Ray に書いて頼む（声と同じ。答えは声と窓の下に出る）、話を止める、Ray の画面・チャットを開く
+- 形：黒い縦の帯に、AI ごとの残り（丸いメーターと％。オレンジ、2割以下は赤）。その下に2つのボタン
+  - 画面の共同作業：共同操作モードの入り切り（オンのときオレンジ。下に REC などの状態）
+  - チャット：押すと、Ray に書いて頼む形に変わる（声で頼んだのと同じ。答えは声と窓に出る）。「もどる」か Esc で帯に戻す。チャットの形のあいだは、カーソルが離れても引っこまない
 - 邪魔にならないように：ふだんは何も出さない。使っていたアプリのフォーカスは取らない。カーソルが離れると引っこむ（Esc でも）。Ray が聞いている・考えている・話している間だけ、フォーカスのある画面の右の端に細い印が出る（クリックは素通り）。画面共有・スクリーンショット・画面の記録には写らない。「視差効果を減らす」がオンなら動きをつけない
 
 ## 手で操作する（ジェスチャー）
@@ -613,7 +615,7 @@ Cmd で作業するときの決まり
 - 呼び方は `codex exec`（非対話）で、最終回答を標準出力から取ります。自己改善を切ってあるとき（`[self_improve] enabled = false`、iPhone 用の `--server` では `[server] self_improve = false`）は、コードの話の Codex は動かしません（Cmd の作業は動きます）
 - 自分を直すときに書き込めるのは、このリポジトリと、チャットの画面（`[ui] chat_dir` の RayChat）。Claude にはそのフォルダの `git -C <フォルダ> status・diff・log・show・add・commit・pull` を確認なしで許し、push は「確認です」に「はい」と返してから
 - Ray のリポジトリで作業する Codex と、Gemini・無料枠には、Claude と Cmd の Codex が答えたやり取り（持ち主のデータを含みうる）を渡しません
-- 残りの枠は、画面の右の端の帯に出ます。Codex の中で `/status` でも見られます
+- 残りの枠は、画面の隅の表示に出ます。Codex の中で `/status` でも見られます
 - 返事は3文まで・記号なし・日本語だけ、と指示しています
 - `~/.codex/config.toml` は読みません（`user_config = false`）。ほかの用途の既定モデル（Ollama など）を持ち込まないためです
 - 会話の記録には `brain: codex`（Ray のリポジトリ）か `brain: codex_cmd`（Cmd）と、回した理由（`usage.why`：`code`・`cmd`・`continue`・`claude_limit`）、Cmd に書いたファイル（`usage.wrote`）、形が崩れて戻したときの理由（`usage.rejected`）が残ります
@@ -678,7 +680,7 @@ python3 -m unittest discover -s tests -t .   # マイク・スピーカーなし
 | `ray/ui.py`・`ray/ui/index.html` | 光る円と、場面ごとの絵の画面（http://localhost:8765） |
 | `island/RayIsland.swift` | 右の端の小さな窓（RayIsland）。Ray の /events で様子を受け、頼みは X-Ray: 1 を付けて送る |
 | `ray/screenlog.py` | 共同操作モード：画面のログ（伏せ字・探す・候補・RayScreen.app を動かす）。撮って文字にするのは `screenlog/RayScreen.swift` |
-| `ray/usage.py` | 使える残り（Claude・Codex・Gemini・無料枠・Live・検索）。机の画面では、右の端の黒い帯に丸いメーターで出す（オレンジ、2割以下は赤）。帯を押すと、くわしい欄が開く（Esc で閉じる）。iPhone は今までどおり。`[ui] usage = false` で消せる |
+| `ray/usage.py` | 画面の右下に出す、Claude（Pro の5時間枠・1週間枠の残り％）と Gemini（無料枠の残り回数）。`[ui] usage = false` で消せる |
 | `ray/scenes.py` | 返事を `@画面` の行で場面に分ける |
 | `ray/visuals.py` | 場面の絵のデータを Cmd から作る（カレンダー・やること・習慣など） |
 | `ray/shots.py` | ウェブページの写真（playwright があるとき。ブラウザは使い回す） |
