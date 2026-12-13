@@ -453,7 +453,11 @@ def run(cfg: dict, use_ui: bool) -> None:
         print("ウェイクワードで呼べます")
 
     if show and cfg["screen"].get("enabled", False):
-        start_screenlog(cfg, hub, assistant)
+        sl = start_screenlog(cfg, hub, assistant)
+        if sl is not None:
+            local["screen"] = lambda d: screen_switch(sl, d)  # RayIsland・画面からの入り切り
+    if show and cfg["ui"].get("island", True):
+        start_island(cfg)
 
     ptt = PushToTalk(assistant, recorder, stuck_file=log)
     is_hotkey = key_matcher(cfg["hotkey"])
@@ -502,6 +506,26 @@ def start_screenlog(cfg: dict, hub, assistant, keyboard_mod=None):
             print(f"画面の記録を止めるキー（{key}）を付けられませんでした：{e}")
     print(f"共同操作モード：画面を文字で記録します（{key} か「画面の記録を止めて」で止まる）")
     return sl
+
+
+def screen_switch(sl, d: dict) -> dict:
+    """{"on": true} で記録を再開、false で止める。on が無ければ切り替える"""
+    if "on" in d:
+        sl.set_paused(not bool(d["on"]))
+    else:
+        sl.toggle()
+    return {"ok": True, "on": not sl.paused}
+
+
+def start_island(cfg: dict, run=subprocess.run) -> bool:
+    """RayIsland（右の端に出る小さな窓。ほかのアプリの上・カーソルのある画面に出る）。desk/island/build.sh で作る"""
+    app = Path(cfg["ui"].get("island_app", "~/.ray/RayIsland.app")).expanduser()
+    if not (app / "Contents" / "MacOS" / "RayIsland").exists():
+        return False
+    # すでに動いていれば open は何もしない（Ray を起動し直しても2つにならない）
+    run(["open", "-g", str(app), "--args", "--port", str(cfg["ui"]["port"])], capture_output=True, timeout=10)
+    print("右の端にカーソルを置くと、Ray の小さな窓が出ます（RayIsland）")
+    return True
 
 
 def open_page(url: str, app: str = "", run=subprocess.run) -> None:
