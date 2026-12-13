@@ -576,7 +576,7 @@ Cmd で作業するときの決まり
 - 呼び方は `codex exec`（非対話）で、最終回答を標準出力から取ります。自己改善を切ってあるとき（`[self_improve] enabled = false`、iPhone 用の `--server` では `[server] self_improve = false`）は、コードの話の Codex は動かしません（Cmd の作業は動きます）
 - 自分を直すときに書き込めるのは、このリポジトリと、チャットの画面（`[ui] chat_dir` の RayChat）。Claude にはそのフォルダの `git -C <フォルダ> status・diff・log・show・add・commit・pull` を確認なしで許し、push は「確認です」に「はい」と返してから
 - Ray のリポジトリで作業する Codex と、Gemini・無料枠には、Claude と Cmd の Codex が答えたやり取り（持ち主のデータを含みうる）を渡しません
-- 残りの枠は、画面の隅の表示に出ます。Codex の中で `/status` でも見られます
+- 残りの枠は、画面の右の端の帯に出ます。Codex の中で `/status` でも見られます
 - 返事は3文まで・記号なし・日本語だけ、と指示しています
 - `~/.codex/config.toml` は読みません（`user_config = false`）。ほかの用途の既定モデル（Ollama など）を持ち込まないためです
 - 会話の記録には `brain: codex`（Ray のリポジトリ）か `brain: codex_cmd`（Cmd）と、回した理由（`usage.why`：`code`・`cmd`・`continue`・`claude_limit`）、Cmd に書いたファイル（`usage.wrote`）、形が崩れて戻したときの理由（`usage.rejected`）が残ります
@@ -639,7 +639,7 @@ python3 -m unittest discover -s tests -t .   # マイク・スピーカーなし
 | `ray/audio.py` | 録音・黙ったら止める判定 |
 | `ray/wake.py` | ウェイクワード |
 | `ray/ui.py`・`ray/ui/index.html` | 光る円と、場面ごとの絵の画面（http://localhost:8765） |
-| `ray/usage.py` | 画面の右下に出す、Claude（Pro の5時間枠・1週間枠の残り％）と Gemini（無料枠の残り回数）。`[ui] usage = false` で消せる |
+| `ray/usage.py` | 使える残り（Claude・Codex・Gemini・無料枠・Live・検索）。机の画面では、右の端の黒い帯に丸いメーターで出す（オレンジ、2割以下は赤）。帯を押すと、くわしい欄が開く（Esc で閉じる）。iPhone は今までどおり。`[ui] usage = false` で消せる |
 | `ray/scenes.py` | 返事を `@画面` の行で場面に分ける |
 | `ray/visuals.py` | 場面の絵のデータを Cmd から作る（カレンダー・やること・習慣など） |
 | `ray/shots.py` | ウェブページの写真（playwright があるとき。ブラウザは使い回す） |

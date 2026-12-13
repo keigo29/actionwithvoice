@@ -479,6 +479,30 @@
   #usage.compact .ur { margin-top: 0; }
   #usage.compact .rs { display: none; }
   body.stage-on #usage { display: none; }
+  /* 机の画面：残りは右の端にくっつく黒い帯（丸いメーター）。押すと、くわしい欄（#usage）が帯の左に開く。iPhone は今までどおり */
+  #dock { --dk-bg: #141210; --dk-track: #2e2a26; --dk-fg: #f3eee9; --dk-sub: #a29b93; --dk-acc: #ff6a1a; --dk-low: #ff4438;
+    position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 40; width: 76px; padding: 18px 0;
+    display: flex; flex-direction: column; align-items: center; gap: 14px; background: var(--dk-bg); color: var(--dk-fg);
+    border-radius: 30px 0 0 30px; box-shadow: -6px 0 24px rgba(0, 0, 0, .28); cursor: pointer; font-family: var(--font); }
+  :root:not([data-theme="blueprint"]) #dock { border: 1px solid var(--line); border-right: 0; }  /* 暗い背景でも帯のふちが見えるように */
+  #dock[hidden], body.remote #dock { display: none; }
+  #dockList { display: contents; }
+  #dock:focus-visible { outline: 2px solid var(--dk-acc); outline-offset: 3px; }
+  #dock .dg { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  #dock .ring { position: relative; width: 44px; height: 44px; }
+  #dock .ring svg.r { position: absolute; inset: 0; transform: rotate(-90deg); }
+  #dock .ring circle { fill: none; stroke-width: 4; }
+  #dock .ring .tr { stroke: var(--dk-track); }
+  #dock .ring .fg { stroke: var(--dk-acc); stroke-linecap: round; }
+  #dock .ring .ic { position: absolute; inset: 0; display: grid; place-items: center; }
+  #dock .ring .ic svg { width: 18px; height: 18px; }
+  #dock .pc { font-size: 12px; font-variant-numeric: tabular-nums; }
+  #dock .dg.low .fg { stroke: var(--dk-low); } #dock .dg.low .pc { color: var(--dk-low); }
+  #dock .dg.na .pc, #dock .dg.na .ic { color: var(--dk-sub); }
+  body:not(.remote) #usage { display: none; }
+  body:not(.remote).usage-open:not(.stage-on) #usage:not(:empty) { display: grid; position: fixed; left: auto; bottom: auto; right: 92px; top: 50%;
+    transform: translateY(-50%); width: 250px; max-height: calc(100dvh - 40px); overflow-y: auto; z-index: 40; }
+  body:not(.remote).usage-open #usage .u { -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }  /* 後ろの札が透けて読みにくくならないように */
   #usage .u { background: color-mix(in srgb, var(--panel) 80%, transparent); border: 1px solid var(--line); border-radius: 10px; padding: 8px 11px; }
   #usage .uh { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
   #usage .uh b { color: var(--fg); font-weight: 700; letter-spacing: .14em; }
@@ -876,6 +900,7 @@
       <div id="lookshots" class="lookglass" aria-label="撮った写真" hidden></div></div>
   </div>
 <div id="usage"></div>
+<div id="dock" role="button" tabindex="0" aria-expanded="false" hidden><div id="dockList"></div></div>
 <div id="gesture" aria-live="polite"><video id="gcam" muted playsinline autoplay></video>
   <div class="gsbar"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg><span>手で操作中</span></div>
   <div class="gsnote">カメラは Mac の中だけ</div></div>
@@ -1639,9 +1664,47 @@ function renderUsage(u) {
   const line = `<div class="line"><span>残り ${brief.map((b, i) => `<span class="nb">${esc((i ? "・" : "") + b)}</span>`).join("")}</span><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>`;
   $("usage").innerHTML = line + html;
   $("usage2").textContent = short.join("・");
+  // 右の帯：AI ごとに、いちばん少ない枠の残り（％）。分からないものは「—」
+  const sum = (a, k) => a.reduce((s, f) => s + (f[k] || 0), 0);
+  const frL = (fr || []).filter(f => f.ok && f.limit);
+  const items = [{ k: "claude", name: "Claude", pct: c.ok && [c.five_hour, c.seven_day].some(Boolean) ? Math.min(...[c.five_hour, c.seven_day].filter(Boolean).map(w => w.left)) : null }];
+  if (x) items.push({ k: "codex", name: "Codex", pct: x.ok && x.windows.length ? Math.min(...x.windows.map(w => w.left)) : null });
+  if (g) items.push({ k: "gemini", name: "Gemini", pct: g.ok && g.limit ? 100 * g.left / g.limit : null });
+  if (fr && fr.length) items.push({ k: "free", name: "無料枠", pct: frL.length ? 100 * sum(frL, "left") / sum(frL, "limit") : null });
+  if (lv && lv.ok && lv.limit_minutes) items.push({ k: "live", name: "Gemini Live", pct: lv.quota_at ? 0 : 100 * Math.max(0, lv.limit_minutes - lv.minutes) / lv.limit_minutes });
+  if (t) items.push({ k: "search", name: "検索", pct: t.ok && t.limit ? 100 * t.left / t.limit : null });
+  renderDock(items);
   placeUsage();
 }
 let lastUsage = "";
+const DOCK_ICON = {  // Lucide の形
+  claude: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
+  codex: '<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>',
+  gemini: '<path d="M6 3h12l4 6-10 13L2 9Z"/><path d="M11 3 8 9l4 13 4-13-3-6"/><path d="M2 9h20"/>',
+  free: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+  live: '<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+};
+function renderDock(items) {
+  const D = $("dock"), C = 2 * Math.PI * 19;
+  const was = D.hidden;
+  D.hidden = !!window.RAY_REMOTE || !items.length;
+  if (was !== D.hidden) requestAnimationFrame(layoutAnnot);  // 帯が出た・消えた：右の列を置き直す
+  if (D.hidden) return;
+  $("dockList").innerHTML = items.map(({ k, name, pct }) => {
+    const p = pct == null ? null : Math.max(0, Math.min(100, Math.round(pct)));
+    const cls = p == null ? "na" : p <= 20 ? "low" : "";
+    return `<div class="dg ${cls}" title="${esc(name)}"><div class="ring"><svg class="r" viewBox="0 0 44 44" aria-hidden="true"><circle class="tr" cx="22" cy="22" r="19"/>${p ? `<circle class="fg" cx="22" cy="22" r="19" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - p / 100)).toFixed(2)}"/>` : ""}</svg><div class="ic">${tsvg(DOCK_ICON[k] || "")}</div></div><span class="pc">${p == null ? "—" : p + "%"}</span></div>`;
+  }).join("");
+  D.setAttribute("aria-label", `使える残り：${items.map(({ name, pct }) => `${name} ${pct == null ? "不明" : Math.round(pct) + "%"}`).join("、")}。押すと、くわしく出します`);
+}
+function setupDock() {
+  const D = $("dock");
+  const flip = (on) => { const v = document.body.classList.toggle("usage-open", on); D.setAttribute("aria-expanded", String(v)); };
+  D.addEventListener("click", () => flip());
+  D.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("usage-open")) flip(false); });
+}
 
 /* ---------- 円のまわりの注記（blueprint のとき） ---------- */
 // 円のふちから引き出し線を出し、先に青緑の札を置く。右下に時刻の読み取り。中身は届いた状態から
@@ -1654,27 +1717,18 @@ function columns() {
   // 円のふちから少し離して置く（離れ方は画面幅で少し広がる）。画面からはみ出す時だけ内側へ
   const gap = Math.max(80, Math.min(180, W * .06));
   const lx = Math.max(24, cx - R - gap - COL_W);                // 左の列
-  const tx = Math.min(W - 24 - COL_W, cx + R + gap);            // 右の列
+  const dock = $("dock").hidden ? 0 : $("dock").offsetWidth;  // 右の端の帯（残り）に重ねない
+  const tx = Math.min(W - 24 - dock - COL_W, cx + R + gap);     // 右の列
   return { r, cx, cy, R, lx, tx };
 }
 function placeUsage() {
+  // 机の画面では、くわしい欄は右の帯から開く（CSS）。ここでは返事の文の幅（--mid）だけ決める
   if (window.RAY_REMOTE) return;  // iPhone は CSS で並べる
-  const U = $("usage");
   const r = $("orb").getBoundingClientRect();
-  U.classList.remove("compact"); U.style.transform = "";
-  if (!r.width || innerWidth <= 860) { document.documentElement.style.removeProperty("--mid"); U.style.left = U.style.top = U.style.width = U.style.right = U.style.bottom = ""; return; }  // 狭い画面は CSS のまま右下
-  const { cy, R, lx, tx } = columns();
-  // 返事の文は、左右の列のあいだに収める（残りの欄や札に重ならないように）
+  if (!r.width || innerWidth <= 860) { document.documentElement.style.removeProperty("--mid"); return; }
+  const { lx, tx } = columns();
+  // 返事の文は、左右の列のあいだに収める（札に重ならないように）
   document.documentElement.style.setProperty("--mid", `${Math.max(320, tx - lx - COL_W - 48)}px`);
-  // blueprint では LAST QUESTION の下。neon でも同じ場所（左の列）
-  const top = cy + R * .15 + 2 * 62 + 8;
-  U.style.left = `${lx}px`; U.style.top = `${top}px`;
-  U.style.width = `${COL_W}px`; U.style.right = "auto"; U.style.bottom = "auto";
-  // 上の札（LAST QUESTION）に重ねないように、上へは動かさない。入りきらないときは、詰めて、それでもだめなら縮める
-  const under = document.body.classList.contains("typing") && lx + COL_W > (innerWidth - Math.min(640, innerWidth * .8)) / 2;
-  const room = innerHeight - top - (under ? 72 : 18);  // 下の入力欄と横で重なるときは、その分もあける
-  if (U.offsetHeight > room) U.classList.add("compact");
-  if (U.offsetHeight > room) U.style.transform = `scale(${Math.max(.5, room / U.offsetHeight)})`;
 }
 function placeTalk() {
   const T = $("talk"), { r, cy, R, lx } = columns();
@@ -2404,7 +2458,7 @@ function setupRemote() {
   $("remote").addEventListener("submit", () => setTimeout(typed));
   setMic("off");
 }
-if (REMOTE) setupRemote();
+if (REMOTE) setupRemote(); else setupDock();
 function setupTyping() {
   document.body.classList.add("typing");
   // 日本語の変換を決める Enter では送らない
