@@ -159,6 +159,41 @@ DEFAULTS: dict = {
         "timeout": 10,
     },
     # カメラモード（live.py）：「カメラで見て」で、手元の映像と声を Gemini Live に見てもらう。鍵は [gemini] と同じ
+    # 共同操作モード（screenlog.py）：Mac の画面を文字で覚えておき、「さっき見てたやつ」「あのエラー」に答える。既定は使わない
+    # 撮るのは RayScreen.app（desk/screenlog/build.sh で作る。画面収録の許可はこのアプリだけ）。ログは dir の中だけ（Cmd には置かない）
+    "screen": {
+        "enabled": False,
+        "dir": "~/.ray/screen",            # ログ（screen.db）と、RayScreen とのやり取りのファイル
+        "app": "~/.ray/RayScreen.app",
+        "keep_days": 3,                    # この日数より古いログは消す
+        "min_sec": 5, "max_sec": 30,       # 撮る間隔。変化がなければ max_sec まで広げる
+        "battery_min": 20,                 # 電池がこの％を切ったら休む
+        "scan_min": 60,                    # 候補（期限・値段・決めたこと・エラー）を拾う間隔（分）
+        "max_chars": 2500,                 # 1回の質問で AI に渡す断片の長さの上限
+        "hotkey": "<ctrl>+<alt>+s",        # 記録を止める・再開する（pynput の GlobalHotKeys の書き方）
+        "start_paused": False,
+        # 記録しないもの。アプリは名前か bundle id、ウィンドウは名前の一部、サイトはドメイン（下のドメインも含む）
+        "exclude_apps": ["1Password", "com.1password.1password", "com.agilebits.onepassword7", "Bitwarden", "com.bitwarden.desktop",
+                         "キーチェーンアクセス", "Keychain Access", "com.apple.keychainaccess", "パスワード", "Passwords", "com.apple.Passwords",
+                         "LINE", "jp.naver.line.mac", "Discord", "com.hnc.Discord", "メール", "Mail", "com.apple.mail",
+                         "Outlook", "com.microsoft.Outlook", "Spark", "Slack", "com.tinyspeck.slackmacgap",
+                         "Microsoft Teams", "com.microsoft.teams2", "メッセージ", "Messages", "com.apple.MobileSMS",
+                         "Telegram", "WhatsApp", "Signal", "RayScreen"],
+        "exclude_titles": ["Claude Code", "✳ ", "シークレット", "Incognito", "Private Browsing", "プライベートブラウズ",
+                           "パスワード", "Password", "暗証番号"],
+        "exclude_domains": ["127.0.0.1", "localhost", "ts.net",
+                            "mufg.jp", "smbc.co.jp", "mizuhobank.co.jp", "jp-bank.japanpost.jp", "rakuten-bank.co.jp",
+                            "netbk.co.jp", "paypay-bank.co.jp", "sonybank.net", "aeonbank.co.jp", "resonabank.co.jp",
+                            "sbisec.co.jp", "rakuten-sec.co.jp", "monex.co.jp", "matsui.co.jp", "smbcnikko.co.jp", "nomura.co.jp",
+                            "rakuten-card.co.jp", "smbc-card.com", "vpass.ne.jp", "saisoncard.co.jp", "jcb.co.jp", "aeon.co.jp",
+                            "americanexpress.com", "paypal.com", "moneyforward.com", "zaim.net", "paypay.ne.jp",
+                            "accounts.google.com", "mail.google.com", "outlook.live.com", "outlook.office.com",
+                            "web.whatsapp.com", "discord.com", "line.me", "slack.com", "teams.microsoft.com",
+                            "1password.com", "bitwarden.com", "claude.ai", "chatgpt.com"],
+        "extra_exclude_apps": [], "extra_exclude_titles": [], "extra_exclude_domains": [],  # config.toml で足す分（会社のサービスなど）
+        # プライベートかどうかを確かめられないブラウザ（Safari・Firefox）は撮らない。撮ってよいときだけ bundle id を書く
+        "allow_browsers": [],
+    },
     "live": {
         "enabled": True,
         # 仕組み：gemini_live（声と映像を Gemini Live に流す）／ray（自作。声は Mac の Whisper、話し終えたときの写真1枚を

@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 
 from . import alarm as alarm_mod
-from . import actions, canned, progress, cmdlog, guard, live, n8n, routine, scenes, shots, speech, stt, visuals
+from . import actions, canned, progress, cmdlog, guard, live, n8n, routine, scenes, screenlog, shots, speech, stt, visuals
 from .audio import MIN_SEC, duration, save_wav
 from .brain import RESET_RE, Result, classify_reply, describe_denied, is_confirm
 
@@ -490,6 +490,10 @@ class Assistant:
             return self._local(question, "わかりました。また声をかけますね")
         if not self.awaiting_confirm and routine.MORNING_RE.match(question):
             return self.morning_brief()  # Claude を呼ばずに、コードでまとめる
+        if not self.awaiting_confirm and screenlog.CURRENT is not None:
+            said = self._screen_command(question)  # 共同操作モード：止める・再開・消す・候補（AI を呼ばない）
+            if said is not None:
+                return said
         if not self.awaiting_confirm and self._navigate(question):
             return "（画面の操作）"
         if not self.awaiting_confirm and canned.is_save(question):
@@ -827,6 +831,85 @@ class Assistant:
         self.hub.set(gesture={"on": on, "id": self.gesture_id, "idle_min": g.get("idle_minutes", 10)})
         answer = GESTURE_HELP if on else "手での操作をやめました"
         return answer if quiet else self._local(question, answer)
+
+    # --- 共同操作モード（screenlog.py）の声の指示 ---
+    SCREEN_CONFIRM_SEC = 60
+
+    def _screen_command(self, q: str) -> str | None:
+        sl = screenlog.CURRENT
+        pend = getattr(self, "screen_delete", None)
+        if pend:
+            self.screen_delete = None
+            if self.clock() < pend[1]:
+                kind = classify_reply(q)
+                if kind == "yes":
+                    sl.delete_recent(pend[0])
+                    return self._local(q, f"{'今日' if pend[0] is None else f'直近{pend[0]}分'}の画面の記録を消しました")
+                if kind == "no":
+                    return self._local(q, "消すのはやめておきますね")
+        if screenlog.PAUSE_RE.match(q):
+            sl.set_paused(True)
+            return self._local(q, "画面の記録を止めました。また始めるときは、画面の記録を再開して、と言ってください")
+        if screenlog.RESUME_RE.match(q):
+            sl.set_paused(False)
+            return self._local(q, "画面の記録を再開しました")
+        m = screenlog.DELETE_RE.match(q)
+        if m:
+            minutes = screenlog.num(m[1]) if m[1] else None
+            if minutes == 0:
+                return None
+            self.screen_delete = (minutes, self.clock() + self.SCREEN_CONFIRM_SEC)  # 取り消せないので、確かめてから
+            return self._local(q, f"確認です。{'今日' if minutes is None else f'直近{minutes}分'}の画面の記録を消します。よいですか？")
+        if screenlog.CANDS_RE.match(q):
+            return self._screen_cands(q)
+        m = screenlog.KEEP_RE.match(q) or screenlog.DROP_RE.match(q)
+        if m and getattr(self, "screen_shown", None):
+            keep = bool(screenlog.KEEP_RE.match(q))
+            ids = self.screen_shown if (not keep and not m[1]) else []
+            if m[1]:
+                i = screenlog.num(m[1]) - 1
+                if not 0 <= i < len(self.screen_shown):
+                    return self._local(q, f"候補は{len(self.screen_shown)}番までです")
+                ids = [self.screen_shown[i]]
+            if not keep:
+                for cid in ids:
+                    sl.store.set_cand(cid, "dropped")
+                return self._local(q, "その候補は消しました" if len(ids) == 1 else "候補を全部消しました")
+            return self._local(q, self._screen_keep(ids[0]))
+        return None
+
+    def _screen_cands(self, q: str) -> str:
+        sl = screenlog.CURRENT
+        sl.ingest()
+        sl.scan()
+        rows = sl.store.cands()
+        if not rows:
+            self.screen_shown = []
+            return self._local(q, "画面から拾った候補は、今はありません")
+        self.screen_shown = [r[0] for r in rows]
+        import datetime as _dt
+        table = {"title": "画面から拾った候補", "columns": ["番号", "種類", "中身", "どこで"],
+                 "rows": [[str(i + 1), kind, text, f"{_dt.datetime.fromtimestamp(ts):%H:%M} {app}"]
+                          for i, (_id, ts, kind, text, app, _title) in enumerate(rows)]}
+        said = f"画面から拾った候補が{len(rows)}件あります。残すものは、1番を残して、のように番号で言ってください"
+        # 中身は画面にだけ出す（声と会話のログには、件数だけ）
+        self.announce(f"@画面 表 {json.dumps(table, ensure_ascii=False)}\n{said}", title="画面の候補", source="ray")
+        return said
+
+    def _screen_keep(self, cid: int) -> str:
+        sl = screenlog.CURRENT
+        row = next((r for r in sl.store.cands() if r[0] == cid), None)
+        if row is None:
+            return "その候補は、もうありません"
+        _id, ts, kind, text, app, _title = row
+        try:
+            rel = screenlog.save_candidate(self.cfg, kind, text, app, ts)
+        except Exception as e:  # noqa: BLE001
+            print(f"候補を残せませんでした：{e}")
+            return "書く先の形が合わなかったので、残していません"
+        sl.store.set_cand(cid, "kept")
+        where = "エラーと対処のノート" if rel.startswith("Notes/") else ("今日のデイリーのメモ" if "デイリー" in rel else "インボックス")
+        return f"{where}に残しました"
 
     def _local(self, question: str, answer: str) -> str:
         """Claude を呼ばずに返す返事"""

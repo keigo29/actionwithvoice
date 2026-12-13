@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import news, pcops, progress, recall, visuals
+from . import news, pcops, progress, recall, screenlog, visuals
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .aider import AiderBrain
@@ -621,6 +621,8 @@ class Turn:
     mine: bool = False      # 自分・身近な人などの話（OpenCode・Aider にも渡さない）
     pick: str = ""          # チャットで選んだ頭
     past: list = field(default_factory=list)  # 「先ほどの話」で読み直した会話
+    screen: list = field(default_factory=list)  # 「さっき見てたやつ」で探した画面のログの断片（作業レーンにだけ渡す）
+    screen_asked: bool = False  # 画面のことを聞いている（机の Ray で、共同操作モードが動いているとき）
     reply: bool = False     # Claude に回すと決まった（話の続き・添付画像など）
     tried_cmd: bool = False  # Codex（Cmd）をもう試した
     search_log: dict | None = None  # 調べものなら、使った検索の経路（ログ用）
@@ -831,7 +833,7 @@ class HybridBrain:
     # ------------------------------------------------------------ 振り分け（段の表）
     # ask() は、下の STAGES を上から順に試すだけ。段は答え（Result）か None（次の段へ）を返す。
     # 段ごとに「受ける条件・渡してよいやり取り・だめなら次」を、その段の関数の先頭に書く（2026-12-12 に ask() を分けた）
-    STAGES = ("_stage_pick", "_stage_money_report", "_stage_code", "_stage_codex_continue", "_stage_light",
+    STAGES = ("_stage_screen", "_stage_pick", "_stage_money_report", "_stage_code", "_stage_codex_continue", "_stage_light",
               "_stage_opencode", "_stage_aider", "_stage_codex_cmd", "_stage_claude_resting")
 
     def ask(self, text: str, on_text: Callable[[str], None], session_id: str | None = None,
@@ -863,8 +865,13 @@ class HybridBrain:
         t.pick = self.pick if chatting() else ""
         if confirmed:
             return t
+        # 「さっき見てたやつ」「あのエラー」：画面のログから探した断片を、作業レーン（Codex → Claude）にだけ渡す
+        t.screen_asked = screenlog.CURRENT is not None and screenlog.wants(text)
+        t.screen = screenlog.snippets_for(text) if t.screen_asked else []
+        if t.screen_asked:
+            t.private = t.mine = True  # 外の段（無料枠・Gemini・検索・OpenCode・Aider）には回さない
         # 「先ほどの話」：保存してある会話を読み直して、Claude にだけ渡す
-        t.past = recall.recent(self.cfg) if recall.wants(text) else []
+        t.past = recall.recent(self.cfg) if recall.wants(text) and not t.screen_asked else []
         # Claude に回すもの：添付画像・Claude との話の続き・「Claudeに接続して」・レイ自身の話・チャットで Claude を選んだ・
         # VS Code やブラウザの操作（道具を持つ Claude）
         t.reply = bool(t.past or text.startswith("添付画像") or continues_claude(self.history, text)
@@ -875,6 +882,24 @@ class HybridBrain:
 
     def _cut(self, by: str) -> Result:
         return Result(answer="", session_id=self.conv, is_error=True, by=by)
+
+    def _stage_screen(self, t: "Turn") -> Result | None:
+        """画面のことを聞いている（共同操作モード）：探した断片を付けて Codex（Cmd）へ。だめなら Claude（外の段には回さない）
+        見つからなければ、外に聞かずに「見つかりません」と答える"""
+        if not t.screen_asked or t.confirmed:
+            return None
+        if not t.screen:
+            answer = "画面のログには、それらしいものが見つかりませんでした。いつごろ、何のアプリで見ていたかを足して聞いてください。"
+            t.on_text(answer)
+            return self._done(t.text, answer, "local")
+        progress.step(f"画面のログから{len(t.screen)}か所を見つけました")
+        t.reply = True  # Codex がだめなら Claude（軽い段・OpenCode・Aider には回さない）
+        if self._codex_cmd_ready():
+            t.tried_cmd, t.cut_by = True, "codex"
+            res = self._ask_codex(t.text, t.on_text, t.everything, why="screen", where="cmd", data=screenlog.context(t.screen))
+            if res:
+                return res
+        return None
 
     def _stage_pick(self, t: "Turn") -> Result | None:
         """チャットで選んだ頭（ChatGPT・無料枠・Gemini）。持ち主のデータの話は選んでも外に渡さない（_picked）"""
@@ -1055,6 +1080,8 @@ class HybridBrain:
         prompt = text
         if t.past:
             prompt = recall.prompt(text, t.past)
+        elif t.screen:
+            prompt = f"{screenlog.context(t.screen)}\n\n（今の質問）\n{text}"
         elif self.unseen and not confirmed:
             lines = "\n".join(f"持ち主：{q}\nレイ：{a}" for q, a in self.unseen)
             prompt = f"（ここまでのやり取り）\n{lines}\n（今の質問）\n{text}"
@@ -1067,7 +1094,7 @@ class HybridBrain:
         session = self.claude_session
         # 「はい」「許可する」のような返事だけを飛ばす（「それでお店はどこ？」のような続きの質問は変換する）
         yes_no = t.reply and len(text.strip()) <= REPLY_MAX and classify_reply(text) != "other"
-        if not confirmed and not yes_no and not t.past:  # 読み直した会話は、縮めずに渡す
+        if not confirmed and not yes_no and not t.past and not t.screen:  # 読み直した会話・画面のログは、縮めずに渡す（変換役に画面の文字を渡さない）
             # 参照先はコードのルールで決める（今の発話に無ければ、直前の質問から）
             # 下ごしらえした文で見る（言い直して消した日付や、呼びかけの「レイ」を拾わないため）
             now = self.rewriter.now()  # 変換と同じ「今」で日付を決める
