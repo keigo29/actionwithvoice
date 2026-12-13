@@ -122,6 +122,11 @@ chat_dir = "~/RayChat"       # チャットの Ray（https://github.com/keigo29/
 # chats_dir = ""   # RayChat のチャットを残す場所。空なら Cmd の Data/ray/chats（書くたびにコミットし、push はまとめる）
 # ray_dir = "~/.ray"   # Cmd に入れないもの（通知の鍵・頼みごとの記録・リマインダー）
 
+[screen]
+enabled = false              # 共同操作モード（画面を文字で覚えておく）。使う前に desk/screenlog/build.sh で RayScreen.app を作る
+# keep_days = 3
+# extra_exclude_domains = ["example-company.co.jp"]   # 記録しないサイトを足す（会社のサービスなど）。アプリは extra_exclude_apps
+
 [live]
 enabled = true               # 「カメラで見て」で、手元の映像と声を Gemini Live に見てもらう（その間は映像と声が Google に届く）
 model = "gemini-3.1-flash-live-preview"   # Live のモデル。試作版は入れ替わるので、動かなくなったらここを変える

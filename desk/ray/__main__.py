@@ -452,6 +452,9 @@ def run(cfg: dict, use_ui: bool) -> None:
         threading.Thread(target=wl.run, daemon=True).start()
         print("ウェイクワードで呼べます")
 
+    if show and cfg["screen"].get("enabled", False):
+        start_screenlog(cfg, hub, assistant)
+
     ptt = PushToTalk(assistant, recorder, stuck_file=log)
     is_hotkey = key_matcher(cfg["hotkey"])
 
@@ -470,6 +473,35 @@ def run(cfg: dict, use_ui: bool) -> None:
             listener.join()
         except KeyboardInterrupt:
             print("おしまい")
+
+
+def start_screenlog(cfg: dict, hub, assistant, keyboard_mod=None):
+    """共同操作モード：画面のログを始め、止める・再開するキーを付ける（机の Ray だけ）"""
+    from . import screenlog
+    try:
+        sl = screenlog.ScreenLog(cfg, hub)
+        sl.start()
+    except Exception as e:  # noqa: BLE001 記録が始められなくても、Ray はふつうに動く
+        print(f"共同操作モードを始められませんでした：{e}")
+        return None
+    screenlog.CURRENT = sl
+    import atexit
+    atexit.register(sl.stop)
+    key = cfg["screen"].get("hotkey", "")
+    if key:
+        try:
+            if keyboard_mod is None:
+                from pynput import keyboard as keyboard_mod
+
+            def flip():
+                paused = sl.toggle()
+                print("画面の記録を止めました" if paused else "画面の記録を再開しました")
+                assistant.sfx.play("ack")
+            keyboard_mod.GlobalHotKeys({key: flip}).start()
+        except Exception as e:  # noqa: BLE001
+            print(f"画面の記録を止めるキー（{key}）を付けられませんでした：{e}")
+    print(f"共同操作モード：画面を文字で記録します（{key} か「画面の記録を止めて」で止まる）")
+    return sl
 
 
 def open_page(url: str, app: str = "", run=subprocess.run) -> None:
