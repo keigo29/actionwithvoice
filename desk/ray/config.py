@@ -295,7 +295,10 @@ DEFAULTS: dict = {
     # model：重みの JSON（python -m ray --intent-train で作る）。空なら ~/.ray/intent/model.json
     # 段階2（2026-12-14）：use = true で、ルールで決まらない質問だけモデルの当てを使う（外に出さない側へ寄せる・検索を先に）
     # min_p：これより確からしくない当ては使わない。search = false で、検索の当ては使わない
-    "intent": {"enabled": False, "model": "", "use": False, "min_p": 0.85, "search": True},
+    # 段階3：override = true で、ルールが外に出す側（天気・調べもの・雑談）と決めても、モデルがお金・体調・予定・Cmd の話と
+    # override_min_p 以上で当てたら外に出さない（外へ出す向きの上書きはしない）
+    "intent": {"enabled": False, "model": "", "use": False, "min_p": 0.85, "search": True,
+               "override": False, "override_min_p": 0.9},
     # Ray から Kaggle を動かす（段階1：python -m ray --kaggle ...）。username：Kaggle のユーザー名（Dataset と Notebook の名前に使う）
     # min_accuracy：取ってきたモデルを入れ替えてよい正解率（Kaggle に出していない記録で試す）。鍵は kaggle auth login（Ray は読まない）
     # voice：声で動かす（「振り分けのモデルを学習し直して」など。ray/kagglevoice.py）。username が無ければ使わない

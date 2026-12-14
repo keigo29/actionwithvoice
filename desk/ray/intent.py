@@ -6,6 +6,8 @@
   - Cmd の話（読む・書く）と当てたら、学習しうる外の段（無料枠・Gemini・検索）に渡さない
   - 調べものと当てたら、無料枠が答える前に検索の経路へ（外に出す範囲は変わらない。もともと無料枠に渡る質問）
   - ルールで決まる質問・確からしさが min_p に届かない当ては、使わない（今までどおり）
+段階3（[intent] override = true のときだけ）：ルールが外に出す側（天気・調べもの・雑談）と決めた質問でも、
+  モデルがお金・体調・予定・Cmd の話と強く当てたら（override_min_p 以上）、外に出さない側を取る。逆向き（外へ）は取らない
 
 - 持ち主の話かどうか（maybe_owner・personal・is_sensitive）は、モデルに決めさせない。段階2でも、モデルが変えてよいのは
   「外に出さない」側だけにする
@@ -94,6 +96,9 @@ def shadow(cfg: dict, text: str) -> dict:
 MINE_LABELS = {"money", "health", "schedule"}  # 自分のことの話：Cmd を読む外の段（OpenCode・Aider）にも渡さない
 SEARCH_LABELS = {"search", "deep_search"}
 PICK_MIN_P = 0.85
+OVERRIDE_MIN_P = 0.9
+# 段階3でモデルが上書きしてよい、ルールのラベル（外の段に渡る話だけ。コード・Ray 自身・PC 操作・持ち主の話は上書きしない）
+OVERRIDABLE = {"weather", "search", "deep_search", "general", "chat"}
 
 
 def pickup(cfg: dict, text: str) -> dict:
@@ -101,20 +106,25 @@ def pickup(cfg: dict, text: str) -> dict:
     返すのは {"label", "p", "do"}（do は mine・private・search）。使わないときは {}（会話は止めない）
     モデルが変えてよいのは「外に出さない」側と、無料枠より先に検索を試すことだけ。外に出す側へは変えない"""
     got = guess(cfg, text)
-    if got:
+    if got.get("over"):
+        print(f"（ルールでは {got['over']} ですが、モデルが {got['label']}（{got['p']:.2f}）と当てたので外に出しません）")
+    elif got:
         print(f"（ルールで決まらないので、モデルの当て {got['label']}（{got['p']:.2f}）で振り分けました）")
     return got
 
 
 def kept_inside(cfg: dict, text: str) -> bool:
-    """段階2で「外に出さない」側に寄せた質問か（あとのやり取りでも、外の段に渡さないため）"""
+    """段階2・3で「外に出さない」側に寄せた質問か（あとのやり取りでも、外の段に渡さないため）"""
     return guess(cfg, text).get("do") in ("mine", "private")
 
 
 def guess(cfg: dict, text: str) -> dict:
     """pickup の中身（何も表示しない）"""
     c = cfg.get("intent", {})
-    if not (c.get("enabled") and c.get("use")) or not text or rule_label(text, cfg):
+    if not (c.get("enabled") and c.get("use")) or not text:
+        return {}
+    rule = rule_label(text, cfg)
+    if rule and not (c.get("override") and rule in OVERRIDABLE):
         return {}
     try:
         model = _cached(model_path(cfg))
@@ -123,6 +133,10 @@ def guess(cfg: dict, text: str) -> dict:
         label, p = model.predict(text)
     except Exception:  # noqa: BLE001  読めないモデルは _cached が1回だけ知らせる。会話は止めない
         return {}
+    if rule:  # 段階3：ルールと食い違うときは、外に出さない側への上書きだけ（より強い確からしさで）
+        if label not in PRIVATE_LABELS or p < float(c.get("override_min_p", OVERRIDE_MIN_P)):
+            return {}
+        return {"label": label, "p": round(p, 3), "do": "mine" if label in MINE_LABELS else "private", "over": rule}
     if p < float(c.get("min_p", PICK_MIN_P)):
         return {}
     if label in MINE_LABELS:
@@ -341,13 +355,15 @@ def check_report(cfg: dict, days: int = 14, examples: int = 5) -> str:
 
 
 def _picked_report(logs: list[dict], examples: int) -> list[str]:
-    """段階2：モデルの当てで振り分けたもの（記録の intent_pick）と、その直後に言い直されたもの"""
-    picked, missed = Counter(), []
+    """段階2・3：モデルの当てで振り分けたもの（記録の intent_pick）と、その直後に言い直されたもの"""
+    picked, missed, over = Counter(), [], []
     for i, d in enumerate(logs):
         pick = d.get("intent_pick")
         if not isinstance(pick, dict) or not pick.get("label"):
             continue
         picked[pick["label"]] += 1
+        if pick.get("over"):
+            over.append((d["question"].strip(), pick["over"], pick["label"]))
         nxt = logs[i + 1] if i + 1 < len(logs) else None
         if nxt and REASK_RE.search(nxt["question"].strip()) and _gap(d, nxt) <= REASK_SEC:
             missed.append((d["question"].strip(), pick["label"]))
@@ -358,4 +374,8 @@ def _picked_report(logs: list[dict], examples: int) -> list[str]:
            "  " + "・".join(f"{k} {n}件" for k, n in picked.most_common())]
     for q, label in missed[:examples]:
         out.append(f"  言い直し：{label}：{q[:40]}")
+    if over:
+        out.append(f"  うち段階3（ルールより外に出さない側を取った）{len(over)}件")
+        for q, r, label in over[:examples]:
+            out.append(f"    {r} → {label}：{q[:40]}")
     return out

@@ -217,6 +217,8 @@ model = ""                   # 重みの JSON。空なら ~/.ray/intent/model.js
 use = false                  # 段階2：true で、ルールで決まらない質問だけモデルの当てで振り分ける（お金・体調・予定・Cmd の話は外に出さない側へ、調べものは検索へ）
 min_p = 0.85                 # これより確からしくない当ては使わない（今までどおりの振り分け）
 search = true                # false で、調べものの当ては使わない（外に出さない側への寄せだけにする）
+override = false             # 段階3：true で、ルールが天気・調べもの・雑談と決めても、モデルがお金・体調・予定・Cmd の話と強く当てたら外に出さない
+override_min_p = 0.9         # 段階3で使う当ての確からしさ（段階2より高く）
 
 [kaggle]
 username = ""                # Kaggle のユーザー名（python -m ray --kaggle で使う。鍵は kaggle auth login で、Ray は読まない）

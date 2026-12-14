@@ -126,5 +126,50 @@ class CheckTest(Base):
         self.assertIn("言い直し：money", report)
 
 
+class OverrideTest(Base):
+    """段階3：ルールが外に出す側と決めても、モデルがお金などと強く当てたら外に出さない（逆向きはしない）"""
+    SEARCH_RULE_Q = "万葉倶楽部 改装とかやってんの？"  # ルールでは search
+
+    def setUp(self):
+        super().setUp()
+        self.c["intent"]["override"] = True
+
+    def guess(self, text, label, p):
+        with mock.patch.object(intent.IntentModel, "predict", return_value=(label, p)):
+            return intent.pickup(self.c, text)
+
+    def test_private_guess_overrides_outside_rules(self):
+        got = self.guess(self.SEARCH_RULE_Q, "money", 0.95)
+        self.assertEqual((got["do"], got["over"]), ("mine", "search"))
+        self.assertEqual(self.guess("こんにちは", "cmd_read", 0.95)["do"], "private")
+        self.assertEqual(self.guess("明日の天気は？", "schedule", 0.95)["over"], "weather")
+
+    def test_never_toward_outside_and_needs_higher_p(self):
+        self.assertEqual(self.guess(self.SEARCH_RULE_Q, "money", 0.88), {})  # min_p は超えても override_min_p 未満
+        self.assertEqual(self.guess("こんにちは", "search", 0.99), {})  # 外に出す向き・別の外の段へは変えない
+        self.assertEqual(self.guess(self.SEARCH_RULE_Q, "general", 0.99), {})
+        self.assertEqual(self.guess("Pythonのコードのバグを直して", "money", 0.99), {})  # コードの話は上書きしない
+        self.c["intent"]["override"] = False
+        self.assertEqual(self.guess(self.SEARCH_RULE_Q, "money", 0.99), {})
+
+    def test_route_keeps_it_inside(self):
+        http = FakeHttp({"groq": [["来ません。"]]})
+        h, claude = hybrid(FakeGeminiHttp([]), http, c=self.c)
+        h.search = type("S", (), {"ask": lambda *a, **k: self.fail("検索に渡した")})()
+        with mock.patch.object(intent.IntentModel, "predict", return_value=("money", 0.95)):
+            res = h.ask(self.SEARCH_RULE_Q, lambda t: None)
+        self.assertEqual(res.by, "claude")
+        self.assertEqual(http.calls, [])
+        self.assertEqual(h.last_intent["over"], "search")
+
+    def test_report_shows_overrides(self):
+        logs = [{"question": self.SEARCH_RULE_Q, "datetime": "2026-12-14T10:00:00",
+                 "intent_pick": {"label": "money", "p": 0.95, "do": "mine", "over": "search"}}]
+        with mock.patch("ray.intent.load_logs", return_value=logs):
+            report = intent.check_report(self.c)
+        self.assertIn("うち段階3（ルールより外に出さない側を取った）1件", report)
+        self.assertIn("search → money", report)
+
+
 if __name__ == "__main__":
     unittest.main()
