@@ -608,16 +608,16 @@
   #liveview video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   #liveview.mirror video { transform: scaleX(-1); }  /* 鏡のように見せる（[live] mirror） */
   #liveview canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  #liveview .lvbar { position: absolute; left: 16px; right: 16px; top: 16px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  :is(#liveview, #formview) .lvbar { position: absolute; left: 16px; right: 16px; top: 16px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
     padding: 8px 16px; border-radius: 16px; border: 1px solid rgba(141, 255, 106, .45);
     /* グラスモーフィズム：すりガラス（後ろの映像と検出の文字をぼかす）＋ふちの光 */
     background: linear-gradient(135deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .04)), rgba(5, 8, 11, .45);
     -webkit-backdrop-filter: blur(20px) saturate(160%); backdrop-filter: blur(20px) saturate(160%);
     box-shadow: 0 8px 32px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .35);
     color: #8dff6a; font: 16px/24px var(--font); text-shadow: 0 1px 3px rgba(0, 0, 0, .6), 0 0 4px rgba(141, 255, 106, .5); }
-  #liveview .lvbar b { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+  :is(#liveview, #formview) .lvbar b { display: flex; align-items: center; gap: 8px; font-weight: 700; }
   #liveview .lvbar svg { color: #8dff6a; flex: none; animation: lvblink 1.6s steps(1) infinite; }
-  #liveview .lvbar .lvnote { opacity: .85; }
+  :is(#liveview, #formview) .lvbar .lvnote { opacity: .85; }
   #liveview .lvbar #livestat { opacity: .85; }
   #liveview .lvbar #livetime { margin-left: auto; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
   @keyframes lvblink { 50% { opacity: .35; } }
@@ -625,7 +625,7 @@
   body.remote #liveview .lvbar #liveflip { display: inline-block; }
   #liveview.multicam .lvbar #liveflip { display: inline-block; }  /* Mac：カメラが2つ以上（連係カメラの iPhone・デスクビューなど）あるときだけ */
   /* 身だしなみチェック（looks.py）：案内の札・数え・結果のカード・写真の列。緑の計器の見た目に合わせる（Design/アプリ/Ray.md） */
-  #liveview .lookglass { border: 1px solid rgba(141, 255, 106, .45); border-radius: 16px; color: #8dff6a;
+  :is(#liveview, #formview) .lookglass { border: 1px solid rgba(141, 255, 106, .45); border-radius: 16px; color: #8dff6a;
     background: linear-gradient(135deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .04)), rgba(5, 8, 11, .55);
     -webkit-backdrop-filter: blur(20px) saturate(160%); backdrop-filter: blur(20px) saturate(160%);
     box-shadow: 0 8px 32px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .35); font: 16px/24px var(--font); text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
@@ -635,19 +635,33 @@
   #lookcount { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; pointer-events: none; }
   #lookcount b { font: 300 64px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: #8dff6a; text-shadow: 0 0 8px rgba(141, 255, 106, .6), 0 1px 3px rgba(0, 0, 0, .8); }
   #lookcount span { padding: 8px 16px; }
-  #lookcard { position: absolute; right: 16px; top: 96px; width: min(320px, 44%); max-height: calc(100% - 112px); overflow: auto; padding: 16px; }
-  #lookcard h3 { margin: 0 0 8px; font: 700 20px/32px var(--font); display: flex; align-items: center; gap: 8px; }
-  #lookcard h3.fix { color: #ffb547; }
-  #lookcard p { margin: 0 0 8px; }
-  #lookcard ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-  #lookcard li { display: grid; grid-template-columns: 24px 1fr; gap: 8px; align-items: start; }
-  #lookcard li.fix { color: #ffb547; }
-  #lookcard li.wait { opacity: .6; }
-  #lookcard li small { display: block; font-size: 16px; opacity: .85; }
+  :is(#lookcard, #fvcard) { position: absolute; right: 16px; top: 96px; width: min(320px, 44%); max-height: calc(100% - 112px); overflow: auto; padding: 16px; }
+  :is(#lookcard, #fvcard) h3 { margin: 0 0 8px; font: 700 20px/32px var(--font); display: flex; align-items: center; gap: 8px; }
+  :is(#lookcard, #fvcard) h3.fix { color: #ffb547; }
+  :is(#lookcard, #fvcard) p { margin: 0 0 8px; }
+  :is(#lookcard, #fvcard) ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  :is(#lookcard, #fvcard) li { display: grid; grid-template-columns: 24px 1fr; gap: 8px; align-items: start; }
+  :is(#lookcard, #fvcard) li.fix { color: #ffb547; }
+  :is(#lookcard, #fvcard) li.wait { opacity: .6; }
+  :is(#lookcard, #fvcard) li small { display: block; font-size: 16px; opacity: .85; }
   #lookshots { position: absolute; left: 16px; bottom: 16px; display: flex; gap: 8px; padding: 8px; max-width: calc(100% - 32px); overflow-x: auto; }
   #lookshots figure { margin: 0; display: grid; gap: 8px; justify-items: center; }
   #lookshots img { height: 136px; width: auto; border-radius: 12px; border: 1px solid rgba(141, 255, 106, .45); display: block; }
   #lookshots figcaption { font-size: 16px; }
+  /* 筋トレのフォームチェック（form.py）：いちばん浅かった回をゆっくり見せる枠・動画を見る画面（Design/アプリ/Ray.md） */
+  #formreplay { position: absolute; left: 16px; bottom: 16px; margin: 0; padding: 8px; display: grid; gap: 8px; justify-items: center; cursor: pointer; }
+  #formreplay[hidden], #formview[hidden], #fvcard[hidden] { display: none; }
+  #formreplay canvas { position: static; width: 320px; height: auto; border-radius: 12px; display: block; }
+  #formreplay figcaption { font-size: 16px; }
+  .fcmp { margin-top: 8px !important; }
+  .fchips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .fchips button { min-height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid rgba(141, 255, 106, .45); background: rgba(255, 255, 255, .06); color: #8dff6a; font: 16px var(--font); cursor: pointer; }
+  .fchips button[aria-pressed="true"] { background: #8dff6a; color: #05080b; border-color: #8dff6a; }
+  #formview { position: fixed; inset: 0; z-index: 30; background: #05080b; }
+  #formview video, #formview canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #formview canvas { pointer-events: none; }
+  #formview .lvbar #fvstat { opacity: .85; }
+  #formview .lvbar #fvclose { margin-left: auto; min-height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid #8dff6a; background: rgba(255, 255, 255, .08); color: #8dff6a; font: 16px var(--font); cursor: pointer; }
   #liveview .lvbar #liveend { height: 40px; padding: 0 16px; border-radius: 12px; border: 1px solid #8dff6a; background: rgba(255, 255, 255, .08); color: #8dff6a; font: 16px var(--font); cursor: pointer; }
   /* iPhone のカメラモード：映像を画面いっぱいに。入力バーは隠す（話しかけるのは Gemini。マイクを押すと止まってしまう） */
   #camerabtn { display: none; }
@@ -873,8 +887,12 @@
       <div id="lookguide" class="lookglass" role="status" hidden></div>
       <div id="lookcount" hidden><b id="lookcountn"></b><span id="lookcountt" class="lookglass"></span></div>
       <aside id="lookcard" class="lookglass" aria-label="身だしなみチェックの結果" hidden></aside>
-      <div id="lookshots" class="lookglass" aria-label="撮った写真" hidden></div></div>
+      <div id="lookshots" class="lookglass" aria-label="撮った写真" hidden></div>
+      <figure id="formreplay" class="lookglass" aria-label="いちばん浅かった回（押すと閉じる）" hidden><canvas id="formreplayc"></canvas><figcaption id="formreplayt"></figcaption></figure></div>
   </div>
+<div id="formview" role="dialog" aria-modal="true" aria-label="フォームチェック（動画）" hidden><video id="fvvideo" muted playsinline preload="auto"></video><canvas id="fvhud"></canvas>
+  <div class="lvbar"><b><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z"/><path d="m2.5 21.5 1.4-1.4"/><path d="m20.1 3.9 1.4-1.4"/><path d="M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z"/><path d="m9.6 14.4 4.8-4.8"/></svg>フォームチェック</b><span class="lvnote">動画はこの端末の中だけで見ます。Ray に送るのは骨組みの点だけ</span><span id="fvstat" role="status"></span><button type="button" id="fvclose" aria-label="フォームチェックを閉じる">閉じる</button></div>
+  <aside id="fvcard" class="lookglass" aria-label="フォームチェックの結果" hidden></aside></div>
 <div id="usage"></div>
 <div id="gesture" aria-live="polite"><video id="gcam" muted playsinline autoplay></video>
   <div class="gsbar"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg><span>手で操作中</span></div>
@@ -890,8 +908,8 @@
   <div id="askbar">
   <button type="button" class="mic" id="mic" title="話す"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg></button>
   <button type="button" id="camerabtn" title="カメラで見てもらう" aria-label="カメラで見てもらう"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg></button>
-  <button type="button" id="attachbtn" title="画像を添付" aria-label="画像を添付"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
-  <input id="imagefile" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+  <button type="button" id="attachbtn" title="画像を添付・動画でフォームチェック" aria-label="画像を添付・動画でフォームチェック"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+  <input id="imagefile" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm" hidden>
   <input id="ask" enterkeyhint="send" placeholder="話すか、ここに書く">
   <button type="button" id="stopbtn" title="話を止める" aria-label="話を止める"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
   <button type="submit" id="sendbtn" title="送る" aria-label="送る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
@@ -2170,7 +2188,11 @@ function attach(file) {
   $("ask").placeholder = file ? `画像を添付：${file.name}` : "話すか、ここに書く";
   document.body.classList.toggle("typed", !!$("ask").value.trim() || !!file);
 }
-$("imagefile").addEventListener("change", () => attach($("imagefile").files[0] || null));
+$("imagefile").addEventListener("change", () => {
+  const f = $("imagefile").files[0] || null;
+  if (f && /^video\//.test(f.type)) { $("imagefile").value = ""; formVideo(f); return; }  // 動画は、フォームチェックで見る
+  attach(f);
+});
 /* 画面のどこに画像を落としても添付する。送るのは Enter か送るボタン */
 const hasFiles = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
 const canDrop = () => document.body.classList.contains("typing") || document.body.classList.contains("remote");
@@ -2184,6 +2206,8 @@ document.addEventListener("drop", (e) => {
   e.preventDefault();  // ブラウザが画像を開いて、画面が切り替わらないように
   dragging(false);
   if (!canDrop()) return;
+  const video = [...e.dataTransfer.files].find((f) => /^video\//.test(f.type));
+  if (video) { formVideo(video); return; }  // 動画は、フォームチェックで見る（この端末の中だけ）
   const file = [...e.dataTransfer.files].find((f) => /^image\/(png|jpeg|webp)$/.test(f.type));
   $("imagefile").value = "";
   if (!file) { attach(null); $("ask").placeholder = "画像は PNG・JPEG・WebP にしてください"; return; }
@@ -2530,7 +2554,7 @@ function liveFollow(s) {
   // iPhone の画面（サーバーの Ray）では、iPhone のカメラ・マイク・スピーカーを使う（2026-12-09）
   const L = s.live;
   if (!L) return;
-  if (L.on && !LIVE.on && L.id !== LIVE.id && !document.hidden) liveStart(L.id);
+  if (L.on && !LIVE.on && L.id !== LIVE.id && !document.hidden) liveStart(L.id, !!L.form);
   else if (!L.on && LIVE.on && L.id === LIVE.id) liveStop(L.reason || "key");
 }
 function down16k(f32, rate) {
@@ -2756,7 +2780,10 @@ async function liveConnect() {
   };
 }
 function liveOn(m) {
-  if (m.setupComplete) { LIVE.ready = true; LIVE.last = Date.now(); liveStatus(REMOTE ? "「終わり」と言うか、終わるを押します" : "「終わり」か Esc で終わります"); }
+  if (m.setupComplete) {
+    LIVE.ready = true; LIVE.last = Date.now(); liveStatus(REMOTE ? "「終わり」と言うか、終わるを押します" : "「終わり」か Esc で終わります");
+    if (LIVE.wantForm) { LIVE.wantForm = false; liveText("（持ち主：「フォーム見て」。種目は聞かずに、すぐ form_check を呼んでください）"); }  // 「フォーム見て」で入った
+  }
   const sc = m.serverContent;
   if (sc) {
     if (sc.interrupted) liveHush();  // 話の途中で持ち主が話したら、すぐ黙る
@@ -2801,6 +2828,8 @@ async function liveTools(calls) {
     let response;
     const look = await lookTool(c, after);
     if (look) { out.push({ id: c.id, name: c.name, response: look }); continue; }
+    const fm = await formTool(c);
+    if (fm) { out.push({ id: c.id, name: c.name, response: fm }); continue; }
     if (c.name === "save_memo") {
       const d = await livePost("/api/live/memo", { text: (c.args || {}).text || "" });
       response = d.ok ? { result: d.result || "残しました" } : { error: d.error || "残せませんでした" };
@@ -2927,9 +2956,9 @@ async function camPrefer(name) {
   if (!dev) return liveStatus(`「${name}」のカメラが見つかりません。いつものカメラで見ます`);
   try { await liveSwapVideo(camVideo(dev.deviceId)); camApplyMirror(); } catch (e) {}
 }
-async function liveStart(id) {
+async function liveStart(id, form) {
   if (LIVE.on) return;
-  Object.assign(LIVE, { on: true, id, front: false, turns: [], tokens: 0, tokLog: [], peakTpm: 0, lastPrompt: 0, lastBase: 0, usageRaw: [], q: "", a: "", handle: "", error: "", t0: Date.now(), last: Date.now(), endAt: 0, goAway: false });
+  Object.assign(LIVE, { on: true, id, wantForm: !!form, front: false, turns: [], tokens: 0, tokLog: [], peakTpm: 0, lastPrompt: 0, lastBase: 0, usageRaw: [], q: "", a: "", handle: "", error: "", t0: Date.now(), last: Date.now(), endAt: 0, goAway: false });
   document.body.classList.add("live-on");
   setStage(true);
   liveShow(); liveStatus("カメラとマイクを準備しています…");
@@ -3360,7 +3389,233 @@ function lookReset() {
   clearTimeout(LOOK.recheck);
   Object.assign(LOOK, { on: false, kind: "", body: false, state: "", stateN: 0, shown: "", dark: 0, darkShown: false, hints: {}, recheck: null, recheckAt: 0, shots: [], busy: false });
   for (const id of ["lookguide", "lookcount", "lookcard", "lookshots"]) $(id).hidden = true;
+  formReset();
 }
+/* ---------- 筋トレのフォームチェック（ray/form.py） ----------
+   - カメラモード：form_check の道具で始める。Mac（iPhone）の中の MediaPipe（Pose Landmarker full）で骨組みを1秒に約10回測る。
+     動き終わって2秒止まったら（長くても60秒）、点だけを Ray に送る。映像は送らない
+   - 動画：画面に落とすか、＋で選ぶ。動画はこの端末の中で1コマずつ見るだけ（送るのは点だけ）
+   - 結論と直す所は Ray（form.py）が決まった目安で決める。いちばん浅かった回を、骨組みつきでゆっくり見せる */
+const FORM_IDX = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];  // 送る 17 点（form.py の POINTS と同じ順）
+const FORM_BONES = [[1, 2], [1, 3], [3, 5], [2, 4], [4, 6], [1, 7], [2, 8], [7, 8], [7, 9], [9, 11], [8, 10], [10, 12], [11, 13], [13, 15], [11, 15], [12, 14], [14, 16], [12, 16]];
+const FORM_EX = [["", "自動"], ["squat", "スクワット"], ["bulgarian", "ブルガリアン"], ["rdl", "ルーマニアンDL"], ["pushup", "腕立て伏せ"], ["lateral", "サイドレイズ"], ["curl", "ダンベルカール"]];
+const FORM_EYE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>';
+const FORM = { on: false, ex: "", frames: [], snaps: [], t0: 0, last: 0, prev: null, moved: 0, still: 0, energy: 0, pts: null,
+  pose: null, poseV: null, vclock: 0, replay: null, video: null };
+async function formModule() {
+  // MediaPipe の本体（カメラモードの枠と同じもの。vision.py が Mac に取ってきてある）
+  if (!VIS.m) { const m = await import("/vision/vision_bundle.mjs"); VIS.fs = await m.FilesetResolver.forVisionTasks("/vision"); VIS.m = m; }
+  return VIS.m;
+}
+async function formPoser(key) {
+  // 骨組みを見る係。カメラ（pose）と動画（poseV）で時間の進み方がちがうので、分けて持つ
+  if (FORM[key]) return FORM[key];
+  const m = await formModule();
+  const opts = (delegate) => ({ baseOptions: { modelAssetPath: "/vision/pose_landmarker_full.task", delegate }, runningMode: "VIDEO", numPoses: 1 });
+  try { FORM[key] = await m.PoseLandmarker.createFromOptions(VIS.fs, opts("GPU")); }
+  catch (e) { FORM[key] = await m.PoseLandmarker.createFromOptions(VIS.fs, opts("CPU")); }
+  return FORM[key];
+}
+function formPack(r, t) {
+  // MediaPipe の答え → Ray に送る形（画面の点 [x, y, 見えやすさ] と world の点 [x, y, z]。17 点だけ）
+  const i = r && r.landmarks && r.landmarks[0], w = r && r.worldLandmarks && r.worldLandmarks[0];
+  if (!i || !w) return null;
+  const n = (x) => Math.round(x * 10000) / 10000;
+  return { t: Math.round(t), i: FORM_IDX.map((k) => [n(i[k].x), n(i[k].y), Math.round((i[k].visibility ?? 1) * 100) / 100]),
+    w: FORM_IDX.map((k) => [n(w[k].x), n(w[k].y), n(w[k].z)]) };
+}
+function formEnergy(a, b) {
+  // どれだけ動いたか（肩・手首・腰・ひざの平均。1秒あたり、画面の幅を 1 として）
+  const ks = [1, 2, 5, 6, 7, 8, 9, 10]; let s = 0;
+  for (const k of ks) s += Math.hypot(a.i[k][0] - b.i[k][0], a.i[k][1] - b.i[k][1]);
+  return s / ks.length / Math.max(.05, (b.t - a.t) / 1000);
+}
+function formBones(g, pts, map, a) {
+  // 骨組み（17 点の [x, y, 見えやすさ]。x と y は 0〜1）を緑の線で描く。map は 0〜1 → 画面の位置
+  const P = pts.map((p) => Object.assign(map(p[0], p[1]), { v: p[2] ?? 1 }));
+  g.strokeStyle = `rgba(141, 255, 106, ${a})`; g.fillStyle = `rgba(141, 255, 106, ${a})`; g.lineWidth = 2; g.lineCap = "round";
+  for (const [p, q] of FORM_BONES) {
+    if (P[p].v < .5 || P[q].v < .5) continue;
+    g.beginPath(); g.moveTo(P[p].x, P[p].y); g.lineTo(P[q].x, P[q].y); g.stroke();
+  }
+  for (const p of P) if (p.v >= .5) g.fillRect(p.x - 2, p.y - 2, 4, 4);
+}
+function formCard(d, el, pick) {
+  // 結果のカード：結論・種目と向きと回数・見た所ごと（OK／直す／見えない）・前回との違い。pick があれば種目を選び直せる
+  const unk = !d.ok || d.verdict === "unknown", ok = !unk && d.verdict === "ok";
+  const head = unk ? "測れませんでした" : ok ? "大きな崩れはありません" : "直す所があります";
+  const rows = (d.items || []).map((i) => {
+    const cls = i.ok === true ? "ok" : i.ok === false ? "fix" : "wait";
+    const icon = i.ok === true ? LOOK_OK_ICON : i.ok === false ? LOOK_WARN_ICON : FORM_EYE_ICON;
+    const mark = i.ok === true ? "OK" : i.ok === false ? "直す" : "見えない";
+    return `<li class="${cls}">${icon}<span>${esc(String(i.part || ""))}：${mark}${i.note ? `<small>${esc(String(i.note))}</small>` : ""}</span></li>`;
+  }).join("");
+  const meta = d.ok && d.name ? `<p>${esc(d.name)}・${esc(d.view_ja || "")}・${d.reps}回${d.side ? `（${esc(d.side)}側で数えた）` : ""}</p>` : "";
+  const why = unk ? `<p>${esc(d.summary || d.error || "うまく測れませんでした")}</p>` : "";
+  const cmp = (d.compare || []).length ? `<p class="fcmp">前回（${esc(d.prev_at || "")}）と比べて：${d.compare.map((c) => esc(c)).join("、")}</p>` : "";
+  const chips = pick ? `<div class="fchips" role="group" aria-label="種目を選び直す">${FORM_EX.map(([k, n]) => `<button type="button" data-ex="${k}" aria-pressed="${(d.ok ? d.exercise || "" : "") === k && k !== ""}">${n}</button>`).join("")}</div>` : "";
+  el.innerHTML = `<h3 class="${ok ? "ok" : "fix"}">${ok ? LOOK_OK_ICON : LOOK_WARN_ICON}${head}</h3>${meta}${why}<ul>${rows}</ul>${cmp}${chips}`;
+  el.hidden = false;
+  if (pick) el.querySelectorAll("[data-ex]").forEach((b) => b.addEventListener("click", () => pick(b.dataset.ex)));
+}
+/* カメラモードの中 */
+async function formTool(c) {
+  if (c.name !== "form_check") return null;
+  if (FORM.on) return { result: "いま測っています。終わると結果が届きます" };
+  try { await formPoser("pose"); } catch (e) { return { error: "骨組みを見る係を読み込めませんでした（Mac の Ray で MediaPipe を取ってくる必要があります）" }; }
+  formBegin(String((c.args || {}).exercise || ""));
+  return { result: "測り始めました。持ち主が動き終わると、画面から結果が届きます。それまで黙って待ってください" };
+}
+function formBegin(ex) {
+  Object.assign(FORM, { on: true, ex, frames: [], snaps: [], t0: performance.now(), last: 0, prev: null, moved: 0, still: 0, energy: 0, pts: null });
+  formReplayStop(); $("lookcard").hidden = true;
+  const how = /lateral|サイド|ラテラル/i.test(ex) ? "正面" : /push|腕立て|rdl|ルーマニアン|デッド|curl|カール/i.test(ex) ? "横" : "横か正面";
+  lookSpeak(`${how}から、全身が映るように立ってください。3回から5回やって、終わったら2秒止まってください`);
+  lookGuide(`${how}から全身が映るように。終わったら2秒止まる`);
+  liveStatus("フォームを見ています");
+}
+function formSnap(v) {
+  // ゆっくり見せる用の小さな写真（この画面の中だけ。どこにも送らない）
+  const c = document.createElement("canvas"); c.width = 320; c.height = Math.round(320 * v.videoHeight / v.videoWidth);
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", .6);
+}
+function formStep(v, now) {
+  if (!FORM.on || !FORM.pose || !v.videoWidth || now - FORM.last < 90) return;
+  FORM.last = now;
+  let r; try { r = FORM.pose.detectForVideo(v, now); } catch (e) { return; }
+  const t = now - FORM.t0, f = formPack(r, t);
+  FORM.pts = f ? f.i : null;
+  if (f) {
+    if (FORM.prev) {  // 動き始めてから、2秒止まったら終わり
+      FORM.energy = FORM.energy * .6 + formEnergy(FORM.prev, f) * .4;
+      if (FORM.energy > .08) { FORM.moved += f.t - FORM.prev.t; FORM.still = 0; }
+      else if (FORM.moved > 2500) FORM.still += f.t - FORM.prev.t;
+    }
+    FORM.prev = f; FORM.frames.push(f); FORM.snaps.push({ t: f.t, src: formSnap(v) });
+    if (FORM.frames.length > 1200) { FORM.frames.shift(); FORM.snaps.shift(); }
+  }
+  liveStatus(`フォームを見ています ${Math.round(t / 1000)}秒`);
+  LIVE.last = Date.now();  // 測っている間は、黙っていても終わらない
+  if (FORM.still > 2000 || t > 60000) formFinish();
+}
+async function formFinish() {
+  if (!FORM.on) return;
+  FORM.on = false; FORM.pts = null;
+  lookGuide(""); liveStatus("フォームを調べています…");
+  const v = $("livecam");
+  const d = await livePost("/api/live/form", { source: "camera", exercise: FORM.ex, frames: FORM.frames, aspect: (v.videoWidth / v.videoHeight) || 1 });
+  if (!LIVE.on) return;
+  formCard(d, $("lookcard"), null);
+  if (d.ok && d.worst) formReplayCam(d.worst);
+  liveText(d.gemini || `（フォームチェックの結果：測れませんでした。${d.error || ""}。持ち主に伝えてください）`);
+  liveStatus("フォームチェック");
+}
+function formReplayStop() {
+  if (FORM.replay) clearInterval(FORM.replay);
+  FORM.replay = null; $("formreplay").hidden = true;
+}
+function formReplayCam(w) {
+  // いちばん浅かった回を、骨組みつきで半分の速さでくり返す（押すと閉じる）
+  const byT = new Map(FORM.frames.map((f) => [f.t, f]));
+  const seg = FORM.snaps.filter((s) => s.t >= w.start - 300 && s.t <= w.end + 300)
+    .map((s) => { const im = new Image(); im.src = s.src; return { t: s.t, im, f: byT.get(s.t) }; });
+  if (seg.length < 3) return;
+  const c = $("formreplayc"), g = c.getContext("2d");
+  $("formreplayt").textContent = `いちばん浅かった回（${w.index}回目）・ゆっくり`;
+  $("formreplay").hidden = false;
+  let k = 0;
+  FORM.replay = setInterval(() => {
+    const s = seg[k++ % seg.length];
+    if (!s.im.complete || !s.im.naturalWidth) return;
+    c.width = s.im.naturalWidth; c.height = s.im.naturalHeight;
+    g.drawImage(s.im, 0, 0);
+    if (s.f) formBones(g, s.f.i, (x, y) => ({ x: x * c.width, y: y * c.height }), .95);
+  }, 200);
+}
+$("formreplay").addEventListener("click", formReplayStop);
+function formReset() { FORM.on = false; FORM.pts = null; FORM.frames = []; FORM.snaps = []; formReplayStop(); }
+/* あとで動画で見せる */
+function fvStat(t) { $("fvstat").textContent = t; }
+function formSeeked(v) {
+  return new Promise((ok) => { const done = () => { v.removeEventListener("seeked", done); clearTimeout(tm); ok(); }; const tm = setTimeout(done, 3000); v.addEventListener("seeked", done); });
+}
+async function formVideo(file) {
+  formClose();
+  const v = $("fvvideo"), fv = FORM.video = { url: URL.createObjectURL(file), frames: [], cur: null, aspect: 1, loop: null, note: "" };
+  $("formview").hidden = false; $("fvcard").hidden = true;
+  v.loop = false; v.playbackRate = 1; v.src = fv.url;
+  fvStat("動画を読み込んでいます…");
+  requestAnimationFrame(fvFrame);
+  try {
+    await new Promise((ok, ng) => { v.onloadeddata = ok; v.onerror = () => ng(new Error("この動画は開けません（MP4・MOV にしてください）")); });
+    await v.play().catch(() => {}); v.pause();  // iPhone：一度動かさないと、コマが描けないことがある
+    const pose = await formPoser("poseV").catch(() => { throw new Error("骨組みを見る係を読み込めませんでした"); });
+    const dur = Math.min(v.duration || 0, 120);
+    if (!dur || !isFinite(dur)) throw new Error("動画の長さが分かりません");
+    if ((v.duration || 0) > 120) fv.note = "最初の2分だけ見ました";
+    fv.aspect = (v.videoWidth / v.videoHeight) || 1;
+    for (let t = 0; t <= dur; t += .1) {  // 1秒に10コマ
+      if (FORM.video !== fv) return;  // 閉じた・別の動画を選んだ
+      v.currentTime = t; await formSeeked(v);
+      FORM.vclock += 100;  // 係は、前より新しい時間しか受けない
+      let r; try { r = pose.detectForVideo(v, FORM.vclock); } catch (e) { continue; }
+      const f = formPack(r, t * 1000);
+      fv.cur = f ? f.i : null;
+      if (f) fv.frames.push(f);
+      fvStat(`骨組みを見ています ${Math.min(100, Math.round(t / dur * 100))}%`);
+    }
+    await formVideoCheck("");
+  } catch (e) { if (FORM.video === fv) fvStat(String((e && e.message) || e)); }
+}
+async function formVideoCheck(ex) {
+  const fv = FORM.video;
+  if (!fv) return;
+  fvStat("フォームを調べています…");
+  const d = await livePost("/api/live/form", { source: "video", exercise: ex, frames: fv.frames, aspect: fv.aspect, speak: !REMOTE });
+  if (FORM.video !== fv) return;
+  formCard(d, $("fvcard"), (k) => formVideoCheck(k));
+  if (REMOTE && d.say) phoneVoice(d.say, () => {});  // 机の Mac は Ray が声で言う
+  const v = $("fvvideo");
+  if (d.ok && d.worst) {
+    fv.loop = [Math.max(0, d.worst.start / 1000 - .3), d.worst.end / 1000 + .3];
+    v.currentTime = fv.loop[0]; v.playbackRate = .5; v.play().catch(() => {});
+    fvStat(`いちばん浅かった回（${d.worst.index}回目）をゆっくり${fv.note ? `・${fv.note}` : ""}`);
+  } else fvStat(fv.note);
+}
+function fvNear(frames, t) {
+  // その時間にいちばん近い点（frames は時間の順）
+  let lo = 0, hi = frames.length - 1;
+  if (hi < 0) return null;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (frames[m].t < t) lo = m + 1; else hi = m; }
+  const a = frames[Math.max(0, lo - 1)], b = frames[lo];
+  const f = Math.abs(a.t - t) < Math.abs(b.t - t) ? a : b;
+  return Math.abs(f.t - t) < 200 ? f : null;
+}
+function fvFrame() {
+  const fv = FORM.video, v = $("fvvideo"), c = $("fvhud");
+  if (!fv || $("formview").hidden) return;
+  requestAnimationFrame(fvFrame);
+  if (fv.loop && !v.paused && v.currentTime > fv.loop[1]) v.currentTime = fv.loop[0];
+  const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  if (!v.videoWidth) return;
+  const k = Math.min(W / v.videoWidth, H / v.videoHeight), vw = v.videoWidth * k, vh = v.videoHeight * k, ox = (W - vw) / 2, oy = (H - vh) / 2;
+  const pts = fv.loop ? (fvNear(fv.frames, v.currentTime * 1000) || {}).i : fv.cur;
+  if (pts) formBones(g, pts, (x, y) => ({ x: ox + x * vw, y: oy + y * vh }), .95);
+}
+function formClose() {
+  const fv = FORM.video, v = $("fvvideo");
+  FORM.video = null;
+  v.pause(); v.removeAttribute("src"); v.load();
+  if (fv) URL.revokeObjectURL(fv.url);
+  $("formview").hidden = true; $("fvcard").hidden = true; fvStat("");
+}
+$("fvclose").addEventListener("click", formClose);
+$("fvvideo").addEventListener("click", () => { const v = $("fvvideo"); if (FORM.video && FORM.video.loop) v.paused ? v.play().catch(() => {}) : v.pause(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("formview").hidden) { e.stopImmediatePropagation(); formClose(); } }, true);
+window.__form = FORM;
 function hudFrame(now) {
   // 見た目は「暗い映像に、細い緑の線だけ」（Design/アプリ/Ray.md のカメラモード）。走査線などの動く飾りは出さない
   requestAnimationFrame(hudFrame);
@@ -3368,6 +3623,7 @@ function hudFrame(now) {
   if (!LIVE.on || !c || !v.videoWidth) return;
   visionStep(v, now);
   if (LOOK.body) poseStep(v, now);
+  if (FORM.on) formStep(v, now);
   const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
   if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
   const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
@@ -3411,6 +3667,7 @@ function hudFrame(now) {
       text(ps[i].x - 12, ps[i].y + (i === 8 ? 28 : 22), Math.abs(h[i].z || 0).toFixed(4), .7);
     }
   }
+  if (FORM.on && FORM.pts) formBones(g, FORM.pts, (x, y) => pt({ x: x * vw, y: y * vh }), .9);  // フォームチェック中：骨組み
   HUD.points = HUD.points.filter((p) => now - p.t0 < 6000);
   for (const p of HUD.points) {  // Gemini が示した物：太めの角の枠が縮んで止まり（ロックオン）、名前は緑の札。6秒で消える
     const age = now - p.t0, s = 1 + .35 * Math.max(0, 1 - age / 400), fade = (age > 5000 ? 1 - (age - 5000) / 1000 : 1) * (p.refining ? .35 : 1);  // 聞き直している間は薄く

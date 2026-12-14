@@ -37,6 +37,8 @@ FROM_URL = {
     "gesture_recognizer.task": f"{MODELS}/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
     # 体の形（頭・肩・足首など）を見つける。身だしなみチェックで「全身が入っているか」を案内する（約6MB）
     "pose_landmarker_lite.task": f"{MODELS}/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+    # 体の形をくわしく見る。筋トレのフォームチェックに使う（約9MB）
+    "pose_landmarker_full.task": f"{MODELS}/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
 }
 FILES = {**{k: "npm" for k in FROM_NPM}, **{k: "url" for k in FROM_URL}}
 
@@ -44,7 +46,7 @@ FILES = {**{k: "npm" for k in FROM_NPM}, **{k: "url" for k in FROM_URL}}
 def needed(model: str = "lite2") -> list[str]:
     """選んだ見分け役で要るもの（本体・wasm・物のモデル・手のモデル）"""
     return [*FROM_NPM, OBJECT_MODELS.get(model, OBJECT_MODELS["lite2"]), "hand_landmarker.task", "gesture_recognizer.task",
-            "pose_landmarker_lite.task"]
+            "pose_landmarker_lite.task", "pose_landmarker_full.task"]
 TYPES = {".mjs": "text/javascript; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".wasm": "application/wasm",
          ".tflite": "application/octet-stream", ".task": "application/octet-stream"}
 
