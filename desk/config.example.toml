@@ -228,6 +228,13 @@ suggest = true               # 記録がたまったら、朝のまとめで「�
 every_days = 7               # 前の学習から、この日数たってから聞く
 min_new = 30                 # 外に出してよい記録が、前の学習よりこの件数増えたら聞く
 auto_use = false             # true なら、試験に通ったモデルを言われる前に入れ替えて知らせる
+compe = true                 # 朝のまとめで、Kaggle の新しいコンペを知らせる（1日1回・同じものは1回だけ。Kaggle に送るのは探す言葉だけ）
+compe_words = ["speech", "audio", "voice"]  # 探す言葉（英語。5つまで）
+
+[outfit]
+enabled = true               # 「今日何着よう？」「明日のコーデ考えて」に、クローゼットのいいね／いまいちと天気から選んで答える（Mac の中だけ。Claude は呼ばない）
+outer_below = 18             # 最高気温がこれより低ければアウターを入れる
+brief = false                # true で、朝のまとめにも今日の服を入れる
 
 [sfx]
 enabled = true               # 起動・画面を開く／閉じる・聞き取り開始・聞き取れたときの効果音

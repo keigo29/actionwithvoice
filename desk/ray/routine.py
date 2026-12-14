@@ -143,6 +143,14 @@ def brief(cfg: dict, actions, now: dt.datetime) -> tuple[str, str | None]:
     news = kaggle.news() if kaggle is not None else ""
     if news:
         parts.insert(1, news)
+    if cfg.get("outfit", {}).get("brief", False):
+        from . import outfit
+        wear = outfit.spoken(cfg, today)
+        if wear and "いいねがいります" not in wear:
+            parts.insert(1, wear)
+    compe = kaggle.compe_news(today.isoformat()) if kaggle is not None else ""
+    if compe:
+        parts.append(compe)
     ask = None
     daily = daily_text(root, today)
     if cfg.get("routine", {}).get("sleep_question", True) and daily is not None and not re.search(r"^\s*-\s+睡眠", daily, re.M):

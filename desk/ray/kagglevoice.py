@@ -5,6 +5,7 @@
   「新しいモデルにして」             → 試験に通っていれば入れ替える
   「前のモデルに戻して」             → 1つ前に戻す
   「GPU の残りは？」                 → 今週の残り
+  「Kaggle の新しいコンペある？」     → 探す言葉（compe_words）で、新しく始まったコンペ（kagglenews.py）
 
 - [kaggle] username が無ければ何もしない（これまでどおり Claude へ）
 - 学習を始めるのは「はい」と言われたときだけ（データを Mac の外に出すため。60秒で取り消し）
@@ -24,7 +25,7 @@ import threading
 import time
 from typing import Callable
 
-from . import intent, kagglerun
+from . import intent, kagglenews, kagglerun
 
 JOB = "intent"
 NAME = "振り分けのモデル"
@@ -35,6 +36,7 @@ STATUS_RE = re.compile(rf"(?:学習|{KAGGLE_WORD}).{{0,8}}(?:どう(?:なった|
 USE_RE = re.compile(r"(?:新しい|学習した)(?:モデル|の)に(?:して|変えて|入れ替え|切り替え)|新しいモデルを使って")
 ROLLBACK_RE = re.compile(r"(?:前|元|もと)の(?:モデル)に戻して")
 QUOTA_RE = re.compile(r"(?:gpu|ジーピーユー).{0,8}(?:残り|どれくらい|使った|あと何時間)", re.I)
+COMPE_RE = re.compile(rf"{KAGGLE_WORD}.{{0,8}}コンペ", re.I)  # 「会社のコンペ」は拾わない
 YES_RE = re.compile(r"^(?:はい|うん|お願い|おねがい|お願いします|始めて|はじめて|いいよ|オッケー|ok|どうぞ)[。！!]?$", re.I)
 CONFIRM_SEC = 60
 SUGGEST_CONFIRM_SEC = 180  # 朝のまとめで聞いたとき：まとめを話し終えるまでの分も待つ
@@ -76,7 +78,7 @@ class KaggleVoice:
             if waiting and YES_RE.match(t):
                 return self._begin()
         for rx, fn in ((RUN_RE, self._ask), (STATUS_RE, self._status), (USE_RE, self._use),
-                       (ROLLBACK_RE, self._rollback), (QUOTA_RE, self._quota)):
+                       (ROLLBACK_RE, self._rollback), (QUOTA_RE, self._quota), (COMPE_RE, self._compe)):
             if rx.search(t):
                 try:
                     return fn()
@@ -204,6 +206,28 @@ class KaggleVoice:
             n["told"] = True
             kagglerun.save_state(self.cfg, JOB, state)
         return n["text"]
+
+    # --- 新しいコンペ ---
+    def compe_news(self, today: str) -> str:
+        """朝のまとめに足す、新しいコンペの知らせ（1日1回。無ければ ""）。探せなくても、まとめは止めない"""
+        if not self.ready:
+            return ""
+        try:
+            return kagglenews.spoken(kagglenews.check(self.cfg, today))
+        except Exception as e:  # noqa: BLE001
+            print(f"（Kaggle：コンペを探せませんでした：{e}）")
+            return ""
+
+    def _compe(self) -> str:
+        found: dict[str, dict] = {}
+        for word in list(self.cfg.get("kaggle", {}).get("compe_words") or kagglenews.DEFAULT_WORDS)[:5]:
+            for c in kagglenews.search(str(word))[:3]:
+                found.setdefault(c["slug"], c)
+        if not found:
+            return "探している言葉では、いま Kaggle のコンペは見つかりませんでした。"
+        top = list(found.values())[:3]
+        names = "、".join(kagglenews.title_of(c["slug"]) for c in top)
+        return f"新しい順に、{names}があります。画面の Kaggle で、名前で探してください。"
 
     # --- 自動で回す（段階3）：記録がたまったら、朝のまとめで聞く ---
     def suggestion(self, today: str) -> str:

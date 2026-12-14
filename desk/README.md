@@ -695,6 +695,24 @@ SF らしさは、次の要素を組み合わせて出しています（映画�
 - 終わったら段階2と同じく結果を知らせます。`auto_use = true` にすると、**試験に通ったときだけ**自動で入れ替えて「新しいモデルに入れ替えました」と言います（ふだんは `false`。落ちたモデルは入れ替えません）。戻すのは「前のモデルに戻して」
 - 聞かれたくないときは `[kaggle] suggest = false`
 
+### Kaggle の新しいコンペを知らせる
+
+`[kaggle] username` があれば、朝のまとめで「Kaggle に、新しいコンペが1件出ました。〇〇。締め切りは3月1日です。」と知らせます（`ray/kagglenews.py`）。「Kaggle の新しいコンペある？」と聞くこともできます。
+
+- 探す言葉は `[kaggle] compe_words`（既定は `speech`・`audio`・`voice`）。Kaggle に送るのは探す言葉だけです
+- 探すのは1日1回。一度知らせたコンペは二度と言いません。はじめて探した日は、いま出ているものを覚えるだけで黙ります
+- 取ってきた名前は Kaggle の URL の形かを確かめてから使います。止めるときは `[kaggle] compe = false`
+
+## 今日の服の提案
+
+「今日何着よう？」「明日のコーデ考えて」と聞くと、クローゼットアプリのいいね／いまいち（Cmd の `Data/closet/reviews.json`）と台帳（`Notes/クローゼット.md`）、今日の天気から服を選び、表を出して答えます（`ray/outfit.py`。2026-12-14）。
+
+- **Mac の中だけで選びます。** 服の記録は Kaggle にも Gemini にも出しません。Claude も呼びません。考え方は Kaggle の「おすすめ」（レコメンド）の解き方と同じで、服ごと・組み合わせごとのいいね／いまいちを数えます
+- 組み合わせのいいねを、服ごとより重く見ます。今と違う季節のいいね／いまいちは軽く数え、台帳の季節が今に合わない服は選びません
+- 最高気温が `outer_below`（18度）より低ければアウターを入れます。2日以内に着た服は少し下げます
+- 台帳が無いときは、これまでどおりの振り分けで答えます。いいねがまだ無いときは、そう言います
+- `[outfit] brief = true` で、朝のまとめにも入れます。使わないときは `enabled = false`
+
 ## OpenCode＋Gemini（Cmd の調べ役・任意）
 
 機微でない Cmd についての質問（「頭痛予報アプリってどういう仕組みだっけ？」「どこなにってどんなアプリ？」「プロジェクト一覧」）は、OpenCode が自分で Cmd を探して読み、画面つきで答えます（`ray/opencode.py`。4〜12秒ほど）。書き換えの頼みは受けません（Aider・Codex へ）。
@@ -821,6 +839,8 @@ python3 -m unittest discover -s tests -t .   # マイク・スピーカーなし
 | `ray/intentcore.py` | 分類モデルの芯（特徴・モデル・学習。Mac と Kaggle の両方で使う） |
 | `ray/kagglerun.py` | Ray から Kaggle で学習する（上げる・動かす・見る・取ってくる・試験・入れ替え） |
 | `ray/kagglevoice.py` | Kaggle を声で動かす（「はい」を待つ・見守り・知らせ） |
+| `ray/kagglenews.py` | Kaggle の新しいコンペを朝のまとめで知らせる |
+| `ray/outfit.py` | 今日の服の提案（クローゼットのいいね／いまいちと天気から） |
 | `kaggle/intent/train_body.py` | Kaggle で動かすスクリプトの後半 |
 | `ray/ui.py`・`ray/ui/index.html` | 光る円と、場面ごとの絵の画面（http://localhost:8765） |
 | `island/RayIsland.swift` | 右の端の小さな窓（RayIsland）。Ray の /events で様子を受け、頼みは X-Ray: 1 を付けて送る |

@@ -304,8 +304,13 @@ DEFAULTS: dict = {
     # voice：声で動かす（「振り分けのモデルを学習し直して」など。ray/kagglevoice.py）。username が無ければ使わない
     # suggest：記録がたまったら、朝のまとめで学習し直すか聞く（前の学習から every_days 日・外に出してよい記録が min_new 件増えたら）
     # auto_use：試験に通ったモデルを、言われる前に入れ替える（既定は言われるまで待つ）
+    # 今日の服の提案（ray/outfit.py。2026-12-14）：「今日何着よう？」に、クローゼットの 👍/👎 と天気から選んで答える（Mac の中だけ）
+    # outer_below：最高気温がこれより低ければアウターを入れる。brief：朝のまとめにも入れる
+    "outfit": {"enabled": True, "outer_below": 18, "brief": False},
+    # compe：朝のまとめで、compe_words で探した新しいコンペを知らせる（1日1回・同じものは1回だけ。送るのは探す言葉だけ）
     "kaggle": {"username": "", "min_accuracy": 0.8, "voice": True,
-               "suggest": True, "every_days": 7, "min_new": 30, "auto_use": False},
+               "suggest": True, "every_days": 7, "min_new": 30, "auto_use": False,
+               "compe": True, "compe_words": ["speech", "audio", "voice"]},
     # n8n などから Ray に話させる受け口（POST http://127.0.0.1:{ui.port}/notify）。token が空なら受け付けない
     # wait_sec：会話の途中なら終わるまで待つ。これより長く待ったら捨てる
     # listen：Mac の外（Tailscale の IP など）からも受けるとき、その IP。受けるのは /notify だけ

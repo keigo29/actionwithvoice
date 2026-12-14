@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import cmdlog, templates, visuals
+from . import cmdlog, outfit, templates, visuals
 
 UNDO_RE = re.compile(r"^(?:今の|いまの|さっきの)?(?:取り消して|取り消し|とりけして|なしにして|無しにして|やっぱりなし|やっぱり無し)[。.!！]?$")
 UNDO_SEC = 600          # 取り消せるのは、足してからこの秒数まで
@@ -147,6 +147,15 @@ class Actions:
         from .kagglevoice import KaggleVoice
         self.kaggle = KaggleVoice(cfg)  # Kaggle を声で動かす（[kaggle] username があるときだけ）
 
+    def _outfit(self, question: str) -> str:
+        """今日（明日）の服：クローゼットアプリの 👍 は Worker が Cmd に書くので、先に最新にしてから選ぶ（Mac の中だけ）"""
+        root = Path(self.cfg["cmd_dir"]).expanduser()
+        if not outfit.ledger(root):
+            return ""
+        self.pull(root)
+        day, when = outfit.day_asked(question, self.now().date())
+        return outfit.spoken(self.cfg, day, when=when)
+
     @property
     def enabled(self) -> bool:
         return self.cfg.get("actions", {}).get("enabled", True)
@@ -160,6 +169,10 @@ class Actions:
         said = self.kaggle.handle(question)
         if said:
             return Done(said, {"name": "kaggle"})
+        if self.cfg.get("outfit", {}).get("enabled", True) and outfit.wanted(question):
+            said = self._outfit(question)
+            if said:
+                return Done(said, {"name": "outfit"})
         from .rewrite import tidy  # 言いよどみ・呼びかけ・言い直しを落とす（テンプレと同じ下ごしらえ）
         t = templates.match(tidy(question), self.cfg["cmd_dir"], self.now())
         if not t:
