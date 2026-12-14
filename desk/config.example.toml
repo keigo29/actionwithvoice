@@ -117,6 +117,10 @@ word_sec = 1.2               # 呼び名を言い終わるまでの目安（秒�
 confirm = true               # 反応したら手元の Whisper で聞き直し、呼び名でなければ黙って戻る（内蔵の英語の呼び名ではしない）
 names = ["レイ", "Ray"]       # 聞き直しで「呼ばれた」とみなす言葉
 confirm_after = 0.3          # 反応したあと、何秒分の音を足して聞き直すか
+collect = true               # 空耳から学び直す（段階1）：反応したときの点数・聞き直しの結果を ~/.ray/wake/ にためる（Mac の外に出さない）
+keep_audio = false           # true で、生の音も keep_days 日だけ残す（仕分けを耳で確かめたいとき）
+keep_days = 7
+daily_max = 30               # 1日に、空耳・本物の呼びかけをそれぞれ何件までためるか
 
 [ui]
 enabled = true

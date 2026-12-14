@@ -266,6 +266,9 @@ DEFAULTS: dict = {
         "confirm": True,
         "names": ["レイ", "Ray"],
         "confirm_after": 0.3,
+        # 空耳から学び直す（段階1。ray/wakelog.py）：反応したときの点数・聞き直しの結果・特徴の数字を ~/.ray/wake/ にためる（Mac の外に出さない）
+        # keep_audio：生の音も keep_days 日だけ残す（仕分けを耳で確かめたいとき）。daily_max：1日に種類ごとためる上限
+        "collect": True, "keep_audio": False, "keep_days": 7, "daily_max": 30,
     },
     # usage：Claude（Pro の枠）と Gemini（無料枠）の残りを画面の隅に出す
     # theme：画面の見た目。neon（暗い背景・オレンジの光）／blueprint（明るい設計図風）

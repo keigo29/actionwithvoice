@@ -146,6 +146,8 @@ class Actions:
         self.last: tuple[Path, str, float] | None = None  # 直前に足した行（取り消し用）
         from .kagglevoice import KaggleVoice
         self.kaggle = KaggleVoice(cfg)  # Kaggle を声で動かす（[kaggle] username があるときだけ）
+        from .wakelog import WakeVoice
+        self.wake = WakeVoice(cfg)  # 「呼んでないよ」「空耳を減らして」（ウェイクワードを使うときだけ）
 
     def _outfit(self, question: str) -> str:
         """今日（明日）の服：クローゼットアプリの 👍 は Worker が Cmd に書くので、先に最新にしてから選ぶ（Mac の中だけ）"""
@@ -166,6 +168,9 @@ class Actions:
             return None
         if UNDO_RE.match(question.strip()):
             return self.undo()
+        said = self.wake.handle(question)
+        if said:
+            return Done(said, {"name": "wake"})
         said = self.kaggle.handle(question)
         if said:
             return Done(said, {"name": "kaggle"})

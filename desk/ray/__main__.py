@@ -582,6 +582,36 @@ def hand_to_iterm(argv: list[str], env=os.environ, run=subprocess.run, app: Path
     return True
 
 
+def wake_cli(cfg: dict, a) -> int:
+    """--wake-report・--wake-apply・--wake-reset（空耳から学び直す：段階1）"""
+    from . import wakelog
+    original = float(cfg["wake"]["threshold"])  # config.toml の値
+    if a.wake_reset:
+        wakelog.reset(cfg, original)
+        print(f"しきい値を config.toml の値（{original:g}）に戻しました。Ray を起動し直すと効きます")
+        return 0
+    wakelog.use_saved(cfg)
+    if a.wake_report:
+        print(wakelog.report(cfg, a.days or 30))
+        return 0
+    if a.wake_apply == "suggested":
+        t = wakelog.suggest(wakelog.load(cfg), float(cfg["wake"]["threshold"]))["threshold"]
+        if not t:
+            print("勧めるしきい値がありません（--wake-report で理由を見てください）")
+            return 1
+    else:
+        try:
+            t = float(a.wake_apply)
+            if not 0 < t < 1:
+                raise ValueError
+        except ValueError:
+            print("しきい値は 0 と 1 の間の数で書いてください（例：--wake-apply 0.65）")
+            return 1
+    wakelog.apply(cfg, t)
+    print(f"しきい値を {t:g} にしました。Ray を起動し直すと効きます（戻すときは --wake-reset）")
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="ray", description="デスク常駐型の音声アシスタント")
     p.add_argument("--config", help="設定ファイル（既定：desk/config.toml）")
@@ -596,6 +626,10 @@ def main(argv=None) -> int:
     p.add_argument("--intent-check", action="store_true", help="振り分けの分類モデル：ルールとモデルの食い違いを見る")
     p.add_argument("--kaggle", nargs="+", metavar="ACTION",
                    help="Kaggle で学習する：run|status|fetch|use|rollback [intent]・quota（ray/kagglerun.py）")
+    p.add_argument("--wake-report", action="store_true", help="空耳から学び直す：ためた空耳と本物の呼びかけ・しきい値の提案（~/.ray/wake/）")
+    p.add_argument("--wake-apply", nargs="?", const="suggested", metavar="THRESHOLD",
+                   help="空耳から学び直す：しきい値を変える（数を省くと --wake-report の提案の値）")
+    p.add_argument("--wake-reset", action="store_true", help="空耳から学び直す：しきい値を config.toml の値に戻す")
     p.add_argument("--sync-workstation", metavar="DIR", help="Workstation のチェックアウトから、図を描く部分を写し直す")
     p.add_argument("--server", action="store_true", help="サーバーの Ray として動く（マイク・スピーカーを使わず、iPhone の画面から使う）")
     a = p.parse_args(argv)
@@ -617,6 +651,8 @@ def main(argv=None) -> int:
         from . import promptcheck
         print(promptcheck.run(cfg, a.days or 7))
         return 0
+    if a.wake_report or a.wake_apply or a.wake_reset:
+        return wake_cli(cfg, a)
     if a.kaggle:
         from . import kagglerun
         return kagglerun.main(cfg, a.kaggle)

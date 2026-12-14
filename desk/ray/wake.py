@@ -4,6 +4,9 @@
 - 前のひと息（quiet_before）：名前を呼ぶときは「……レイ」と前に間がある。文の途中の「レイ」には間が無いので、呼ばれたとはみなさない
 - Whisper の聞き直し（confirm）：反応した瞬間の音を手元の Whisper で文字にし、呼び名で始まっていなければ黙って戻る
   聞き直しの間も、そのあとの声は録り続けるので、「レイ、明日の天気」と続けて話してもよい。音は Mac の外に出ない
+
+空耳から学び直す（段階1。wakelog.py）：反応したときの点数・聞き直しの結果・特徴の数字を Mac の中にためる。
+点数は、反応したコマと、そのあと PEAK_FRAMES コマの一番高い点（しきい値を上げたときに通るかを見るため）
 """
 
 from __future__ import annotations
@@ -12,17 +15,20 @@ import array
 import re
 import tempfile
 import threading
+import time
 import unicodedata
 from collections import deque
 from pathlib import Path
 from typing import Callable
 
+from . import wakelog
 from .audio import RATE, SilenceDetector, rms, save_wav
 
 FRAME = 1280  # 80ms。openWakeWord がこの長さで判定する
 FRAME_SEC = FRAME / RATE
 QUIET_FLOOR = 300   # これより小さい音は、まわりの音によらず「静か」
 QUIET_RATIO = 0.25  # 呼び名のいちばん大きい音の 1/4 以下（約 -12dB）も「静か」。テレビがついていても、呼ぶ声のほうが大きければ通る
+PEAK_FRAMES = 6     # 反応したあと、この数のコマ（約0.5秒）も点数を見て、一番高い点を残す
 CHECK_WAIT = 5.0    # 聞き取りが終わっても聞き直しの答えが無いとき、待つ上限（秒）。過ぎたら呼ばれたとみなす
 
 # 呼び名の前に付けてよい言葉（「ヘイ、レイ」「ねえレイ」）
@@ -95,6 +101,7 @@ class Check:
         self.need = need
         self.started = False
         self.ok = True  # 聞き直せなかったときは、呼ばれたとみなす
+        self.failed = False  # 聞き直しそのものができなかった（ためない）
         self.text = ""
         self.done = threading.Event()
 
@@ -113,6 +120,8 @@ class WakeListener:
         # tflite は Mac の Python で入らないことが多いので、.tflite のファイルを指したときだけ使う
         framework = "tflite" if w["model"].endswith(".tflite") else "onnx"
         self.model = Model(wakeword_models=[w["model"]], inference_framework=framework)
+        wakelog.use_saved(cfg)  # 前に変えたしきい値（--wake-apply・「空耳を減らして」）
+        self.samples = wakelog.Samples(cfg) if w.get("collect", True) else None
         self.cfg = w
         self.full_cfg = cfg
         self.on_wake = on_wake
@@ -144,6 +153,24 @@ class WakeListener:
         scores = self.model.predict(np.frombuffer(data, dtype=np.int16))
         return max(scores.values(), default=0)
 
+    def _features(self):
+        """反応した瞬間に openWakeWord が見ていた特徴（16×96）。取れなければ None"""
+        try:
+            return self.model.preprocessor.get_features(16)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _keep(self, hit: dict | None, kind: str, why: str, text: str = "") -> None:
+        """空耳・本物の呼びかけを1件ためる（wakelog）。ためられなくても、ウェイクワードは止めない"""
+        samples = getattr(self, "samples", None)
+        if samples is None or hit is None:
+            return
+        try:
+            samples.add(kind, why, hit["score"], hit["peak"], text=text, features=hit["features"],
+                        audio=hit["clip"], at=hit["at"])
+        except Exception as e:  # noqa: BLE001
+            print(f"（ウェイクワード：記録をためられませんでした：{e}）")
+
     def _loop(self, stream) -> None:
         w = self.cfg
         quiet_sec, word_sec = float(w.get("quiet_before", 0)), float(w.get("word_sec", 1.2))
@@ -154,6 +181,8 @@ class WakeListener:
         after = max(0, round(float(w.get("confirm_after", 0.3)) / FRAME_SEC))
         capturing = None
         check: Check | None = None
+        hit: dict | None = None  # 反応したときの様子（点数・特徴・音。wakelog にためる）
+        peak_left = 0
         buf: list[bytes] = []
         while not self.stop_flag.is_set():
             data, _ = stream.read(FRAME)
@@ -161,7 +190,7 @@ class WakeListener:
             if self.tap is not None and self.tap.recording:
                 self.tap.feed(data)  # キーを押している間は、ウェイクワードを聞かずに録音へ
                 if capturing is not None or buf or check is not None:
-                    capturing, buf, check = None, [], None  # 呼ばれたあとの聞き取りの途中でキーが押された：キーのほうを使う
+                    capturing, buf, check, hit = None, [], None, None  # 呼ばれたあとの聞き取りの途中でキーが押された：キーのほうを使う
                     self.model.reset()
                 continue
             level = rms(array.array("h", data))
@@ -169,14 +198,20 @@ class WakeListener:
             recent.append(data)
             if capturing is not None:
                 buf.append(data)
+                if hit is not None and peak_left > 0:
+                    peak_left -= 1
+                    hit["peak"] = max(hit["peak"], self._score(data))
                 if check is not None:
                     if not check.started and len(buf) >= check.need:
                         self._start_check(check, b"".join(buf[:check.need]))
                     if check.done.is_set():
                         if not check.ok:
-                            capturing, buf, check = None, [], None  # 呼び名ではなかった：黙って戻る
+                            self._keep(hit, "neg", "whisper", check.text)
+                            capturing, buf, check, hit = None, [], None, None  # 呼び名ではなかった：黙って戻る
                             self.model.reset()
                             continue
+                        if hit is not None and not check.failed:
+                            hit["why"] = "whisper"
                         self.on_wake()
                         check = None
                 if capturing.feed(level):
@@ -188,25 +223,48 @@ class WakeListener:
                         check.done.wait(CHECK_WAIT)
                         ok = check.ok
                         if ok:
+                            if hit is not None and not check.failed:
+                                hit["why"] = "whisper"
                             self.on_wake()
-                    capturing, buf, check = None, [], None
+                        else:
+                            self._keep(hit, "neg", "whisper", check.text)
+                            hit = None
+                    if ok and hit is not None and hit["why"]:
+                        self._keep(hit, "pos", hit["why"])
+                    capturing, buf, check, hit = None, [], None, None
                     self.model.reset()
                     if ok:
                         self.on_audio(audio)
                 continue
             if self.is_busy():
                 continue
-            if self._score(data) >= w["threshold"]:
+            score = self._score(data)
+            if score >= w["threshold"]:
+                clip = b"".join(recent)
+                found = {"at": time.time(), "score": score, "peak": score, "features": self._features(),
+                         "clip": clip, "why": "" if confirm else "nocheck"}
                 if not quiet_before(levels, quiet_sec, word_sec):
                     print("（ウェイクワード：前にひと息が無いので、呼ばれたとはみなしません）")
+                    if confirm and getattr(self, "samples", None) is not None:
+                        self._check_later(found)  # 本当に呼んでいたかを、裏で Whisper に聞いてからためる
                     self.model.reset()
                     continue
                 capturing = SilenceDetector(FRAME_SEC, silence_sec=w["silence_sec"], max_sec=w["max_sec"])
+                hit, peak_left = found, PEAK_FRAMES
                 buf = []
                 if confirm:
                     check = Check(b"".join(recent), after)  # 呼んだ音は聞き直してから知らせる。その間も録り続ける
                 else:
                     self.on_wake()
+
+    def _check_later(self, found: dict) -> None:
+        """ひと息が無くて止めた音：呼び名だったら「止めた本物の呼びかけ」、違えば空耳としてためる"""
+        def work():
+            check = Check(found["clip"], 0)
+            self._run_check(check, found["clip"])
+            if not check.failed:
+                self._keep(found, "pos" if check.ok else "neg", "no_pause", check.text)
+        threading.Thread(target=work, daemon=True).start()
 
     def _start_check(self, check: Check, tail: bytes) -> None:
         check.started = True
@@ -226,6 +284,7 @@ class WakeListener:
             if not check.ok:
                 print(f"（ウェイクワード：聞き直すと「{check.text}」だったので、呼ばれたとはみなしません）")
         except Exception as e:  # noqa: BLE001  聞き直せなくても、呼ばれたことにする（呼んでも反応しないよりよい）
+            check.failed = True
             print(f"ウェイクワードの聞き直しができませんでした：{e}")
         finally:
             check.done.set()
