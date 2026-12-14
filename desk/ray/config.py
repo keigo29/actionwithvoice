@@ -291,6 +291,9 @@ DEFAULTS: dict = {
                 "remind": {"enabled": True, "lead_min": 10},
                 "evening": {"enabled": True, "at": "22:00", "until": "23:59"}},
     "log": {"enabled": True, "push": True, "dir": "Data/ray", "push_delay": 60},
+    # 振り分けの分類モデル（段階1：見るだけ。2026-12-14）。true にすると、モデルの当て（intent・intent_p）を記録に足す。振り分けは変えない
+    # model：重みの JSON（python -m ray --intent-train で作る）。空なら ~/.ray/intent/model.json
+    "intent": {"enabled": False, "model": ""},
     # n8n などから Ray に話させる受け口（POST http://127.0.0.1:{ui.port}/notify）。token が空なら受け付けない
     # wait_sec：会話の途中なら終わるまで待つ。これより長く待ったら捨てる
     # listen：Mac の外（Tailscale の IP など）からも受けるとき、その IP。受けるのは /notify だけ

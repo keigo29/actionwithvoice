@@ -589,7 +589,10 @@ def main(argv=None) -> int:
     p.add_argument("--no-ui", action="store_true", help="状態の画面を出さない")
     p.add_argument("--quiet", action="store_true", help="--text のとき読み上げない")
     p.add_argument("--prompt-report", action="store_true", help="送ったプロンプトの効率を、記録からまとめる")
-    p.add_argument("--days", type=int, default=7, help="--prompt-report で見る日数（既定7）")
+    p.add_argument("--days", type=int, default=None, help="--prompt-report（既定7）・--intent-check（既定14）で見る日数")
+    p.add_argument("--intent-data", action="store_true", help="振り分けの分類モデル：記録から学習のデータを作る（~/.ray/intent/）")
+    p.add_argument("--intent-train", action="store_true", help="振り分けの分類モデル：data.csv で学習する（scikit-learn が要る）")
+    p.add_argument("--intent-check", action="store_true", help="振り分けの分類モデル：ルールとモデルの食い違いを見る")
     p.add_argument("--sync-workstation", metavar="DIR", help="Workstation のチェックアウトから、図を描く部分を写し直す")
     p.add_argument("--server", action="store_true", help="サーバーの Ray として動く（マイク・スピーカーを使わず、iPhone の画面から使う）")
     a = p.parse_args(argv)
@@ -609,7 +612,22 @@ def main(argv=None) -> int:
         return 0 if check(cfg) else 1
     if a.prompt_report:
         from . import promptcheck
-        print(promptcheck.run(cfg, a.days))
+        print(promptcheck.run(cfg, a.days or 7))
+        return 0
+    if a.intent_data or a.intent_train or a.intent_check:
+        from . import intent
+        if a.intent_data:
+            path, outside, n, m = intent.make_dataset(cfg)
+            print(f"{n}件を書きました：{path}（label を見直す。見直した行は check を「済」で始める）")
+            print(f"外に出してよい{m}件だけ：{outside}（Kaggle に上げてよいのはこちらだけ）")
+        if a.intent_train:
+            try:
+                print(intent.train(cfg)[1])
+            except RuntimeError as e:
+                print(e)
+                return 1
+        if a.intent_check:
+            print(intent.check_report(cfg, a.days or 14))
         return 0
     if a.text:
         class Silent:

@@ -607,6 +607,25 @@ SF らしさは、次の要素を組み合わせて出しています（映画�
 
 ウェイクワードを使うときは、キーを押している間の録音も、ウェイクワードが開いているマイクから取ります（`audio.TapRecorder`）。マイクを2つ開くと、止める処理が戻らずに30秒ほど固まることがあったためです。どちらの場合も、マイクを止めるのは2秒までしか待ちません。
 
+## 振り分けの分類モデル（任意・段階1：見るだけ）
+
+「何の話か」（天気・調べもの・Cmd の書き換え・お金など13種類）を、言葉のルール（`ray/route.py`）とは別に小さなモデルにも当てさせて、記録（Cmd の `Data/ray/`）に `intent`・`intent_p` として足します（`ray/intent.py`。2026-12-14）。**振り分けは今までどおりルールで決めます**。1〜2週間ためて、ルールと食い違ったところを見て、段階2（ルールで決まらない質問をモデルで拾う）に進むかを決めます。
+
+- 持ち主の話かどうか（`maybe_owner`・`personal`・`is_sensitive`）は、モデルに決めさせません。段階2でも、モデルが変えてよいのは「外に出さない」側だけにします
+- モデルは、1〜3文字の並びの重み（ロジスティック回帰）を JSON に並べたものです。文章を作る AI ではありません。読み込んでもプログラムは動きません（pickle は使わない）
+- 学習のデータは Mac の `~/.ray/intent/` にだけ置きます（Cmd には入れない）
+
+使い方（Mac で）：
+
+1. 学習のデータを作る：`python -m ray --intent-data`
+   - `~/.ray/intent/data.csv`：記録の質問に、今のルールでの仮ラベル（`rule`・`label`）が付きます。`check` に「ルールで決まらない」「直後に言い直し」などと出た行を見て、`label` を直します。見直した行は `check` を「済」で始めます。作り直しても、直したラベルと「済」は残ります
+   - `~/.ray/intent/data-outside.csv`：Mac の外（Kaggle など）に出してよい行だけ。持ち主の話・お金・体調・予定・Cmd の話・金額・メールアドレスや電話番号を含む行は入りません
+2. 学習する：`pip install scikit-learn` のあと `python -m ray --intent-train`（数秒）。2割を取っておいて数え直した結果も出ます
+3. `config.toml` の `[intent]` を `enabled = true` にして、ふだんどおり使う
+4. 食い違いを見る：`python -m ray --intent-check`（直近14日。`--days` で変える）
+
+ラベル：`weather`・`search`・`deep_search`・`general`・`chat`・`code`・`cmd_read`・`cmd_write`・`schedule`・`money`・`health`・`pc_op`・`ray_self`
+
 ## OpenCode＋Gemini（Cmd の調べ役・任意）
 
 機微でない Cmd についての質問（「頭痛予報アプリってどういう仕組みだっけ？」「どこなにってどんなアプリ？」「プロジェクト一覧」）は、OpenCode が自分で Cmd を探して読み、画面つきで答えます（`ray/opencode.py`。4〜12秒ほど）。書き換えの頼みは受けません（Aider・Codex へ）。
@@ -729,6 +748,7 @@ python3 -m unittest discover -s tests -t .   # マイク・スピーカーなし
 | `ray/speech.py` | 読み上げ（say）と、記号を消す整形 |
 | `ray/audio.py` | 録音・黙ったら止める判定 |
 | `ray/wake.py` | ウェイクワード |
+| `ray/intent.py` | 振り分けの分類モデル（段階1：見るだけ） |
 | `ray/ui.py`・`ray/ui/index.html` | 光る円と、場面ごとの絵の画面（http://localhost:8765） |
 | `island/RayIsland.swift` | 右の端の小さな窓（RayIsland）。Ray の /events で様子を受け、頼みは X-Ray: 1 を付けて送る |
 | `ray/screenlog.py` | 共同操作モード：画面のログ（伏せ字・探す・候補・RayScreen.app を動かす）。撮って文字にするのは `screenlog/RayScreen.swift` |
