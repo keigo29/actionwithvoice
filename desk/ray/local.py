@@ -785,14 +785,22 @@ class HybridBrain:
         if (self.cfg.get("news") or {}).get("voice") and news.is_plain_news_ask(text):
             # 「ニュース教えて」：RSS から、重要な一般ニュース → 選んだ用語・別の出どころの知らせの順に話す（検索 API を使わない）
             try:
-                lines = news.voice_digest(Path(self.cfg["cmd_dir"]).expanduser())
+                parts = news.voice_scenes(Path(self.cfg["cmd_dir"]).expanduser())
             except Exception as e:  # noqa: BLE001 読めなければ、これまでどおり検索で答える
                 print(f"RSS のニュースを読めませんでした：{e}")
-                lines = []
-            if lines:
-                for s in lines:
-                    on_text(s)
-                return self._done(text, "".join(lines), "news", search={"route": "rss"}), {"route": "rss"}
+                parts = []
+            if parts:
+                # 声：1文ごとに、話している見出しを光らせる。チャット：同じ表が何枚も並ばないように、最初の1枚だけ
+                raw = []
+                for n, (line, s) in enumerate(parts):
+                    piece = f"{line}\n{s}" if n == 0 or not chatting() else s
+                    on_text(piece)
+                    raw.append(piece)
+                plain = "".join(s for _, s in parts)
+                self.history.append((text, plain, "news"))
+                self.unseen.append((text, plain))
+                res = Result(answer="\n".join(raw), session_id=self.conv, by="news", search={"route": "rss"})
+                return res, {"route": "rss"}
         if not deep:
             found = self.search.ask(text, history, on_text)
             search_log = found.log
