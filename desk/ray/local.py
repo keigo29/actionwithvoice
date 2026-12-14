@@ -858,8 +858,7 @@ class HybridBrain:
         t.everything = [(q, a) for q, a, _ in self.history]
         # 外（Gemini・無料枠）に渡すのは、Claude と Cmd の Codex が答えたもの（お金・予定などを含みうる）を除いたやり取りだけ
         # 持ち主の話かもしれない頼み（maybe_owner）も、だれが答えたかによらず渡さない（2026-12-12）
-        t.outside_ok = [(q, a) for q, a, by in self.history
-                        if by not in ("claude", "codex_cmd") and not maybe_owner(q, cmd_dir)]
+        t.outside_ok = [(q, a) for q, a, by in self.history if self._share_ok(q, a, by)]
         t.private = maybe_owner(text, cmd_dir)  # 持ち主の話かもしれない：外の段（無料枠・Gemini・検索）を飛ばす
         t.mine = personal(text)  # 自分・身近な人・体などの話：Cmd を読む外の段（OpenCode・Aider）も飛ばす
         t.pick = self.pick if chatting() else ""
@@ -879,6 +878,18 @@ class HybridBrain:
                        or CLAUDE_CUE_RE.search(text) or RAY_SELF_RE.search(text) or t.pick == "claude"
                        or pcops.wanted(self.cfg, text))
         return t
+
+    def _share_ok(self, q: str, a: str, by: str) -> bool:
+        """このやり取りを、外（Gemini・無料枠・Ray のフォルダの Codex）に渡してよいか。
+        持ち主の話かもしれない問い（maybe_owner）は、だれが答えたかによらず渡さない（2026-12-12）。
+        Claude と Cmd の Codex の答えは Cmd を読んでいるので、答えにも持ち主のデータらしいものがないときだけ渡す。
+        頭が切り替わっても話が続くように（2026-12-14。share_answers = false で、前のように渡さない）"""
+        cmd_dir = self.cfg["cmd_dir"]
+        if maybe_owner(q, cmd_dir):
+            return False
+        if by in ("claude", "codex_cmd"):
+            return bool(self.cfg.get("share_answers", True)) and not (maybe_owner(a, cmd_dir) or SENSITIVE_RE.search(a))
+        return True
 
     def _cut(self, by: str) -> Result:
         return Result(answer="", session_id=self.conv, is_error=True, by=by)
@@ -1239,7 +1250,7 @@ class HybridBrain:
             print("（許可のいる操作なので、Codex ではなく Claude に回します）")
             return None
         if where == "self":
-            history = [(q, a) for q, a, by in self.history if by not in ("claude", "codex_cmd")]
+            history = [(q, a) for q, a, by in self.history if self._share_ok(q, a, by)]
         on_text(CONNECTING_CODEX)
         n = self.cfg.get("codex", {}).get("history", 4)
         kw = {"files": files} if files is not None else {}

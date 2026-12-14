@@ -351,6 +351,12 @@ def run(cfg: dict, use_ui: bool) -> None:
     if cfg.get("follow_sec", 10) > 0:
         from .audio import listen_once
         assistant.follow = lambda stop: listen_once(wait_sec=cfg["follow_sec"], should_stop=stop)
+    lc = cfg.get("listen", {})
+    if lc.get("enabled", True):  # 聞き取りモード（「ずっと聞いて」）：1回分の声を待って録る
+        from .audio import listen_once
+        assistant.listen_fn = lambda wait, stop: listen_once(wait_sec=wait, silence_sec=lc.get("silence_sec", 1.0),
+                                                              max_sec=lc.get("max_sec", 30), should_stop=stop,
+                                                              threshold=lc.get("threshold", 500))
     from . import stt
     threading.Thread(target=stt.warm, args=(cfg,), daemon=True).start()  # 聞き取りのモデルを先に読み込む
     from . import heartbeat

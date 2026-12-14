@@ -684,6 +684,16 @@
   #gesture .gsbar svg { flex: none; color: var(--hi); }
   #gesture .gsnote { font-size: 16px; line-height: 24px; color: var(--muted); }
   #gesture.seen .gsbar svg { color: var(--good); }  /* 手が見えている */
+  /* 聞き取りモード（「ずっと聞いて」）：左下の札。声は Mac の中で文字にすることを、字でも出す（Design/アプリ/Ray.md） */
+  #listenpill { display: none; }
+  body.listen-on #listenpill { display: flex; position: fixed; left: 16px; bottom: 16px; z-index: 6; align-items: center; gap: 8px;
+    padding: 8px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; font: 16px/24px var(--font); color: var(--fg); }
+  body.typing.listen-on #listenpill { bottom: 80px; }
+  body.gesture-on.listen-on #listenpill { left: 232px; }  /* 手で操作するカードの右 */
+  body.live-on #listenpill { display: none; }  /* カメラモードの間は休む */
+  #listenpill svg { flex: none; color: var(--good); }
+  #listenpill b { font-weight: 700; }
+  #listenpill span { color: var(--muted); }
   #gtoast { position: fixed; left: 50%; bottom: 96px; transform: translate(-50%, 16px); z-index: 30; opacity: 0; pointer-events: none;
     display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line);
     color: var(--fg); font: 700 16px/24px var(--font); transition: opacity .2s ease, transform .2s ease; }
@@ -898,6 +908,7 @@
   <div class="gsbar"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg><span>手で操作中</span></div>
   <div class="gsnote">カメラは Mac の中だけ</div></div>
 <div id="gtoast" role="status"></div>
+<div id="listenpill" role="status" aria-live="polite"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg><b>聞き取りモード</b><span id="listennote">声は Mac の中で文字にします</span></div>
 <div id="annot"></div>
 <div id="night" aria-label="おやすみモード（押すと戻ります）"><div class="tv"><div class="tc">
   <div class="bar" role="timer"><div class="digits" id="night-time">--:--:--</div><div class="hatch" id="night-hatch" aria-hidden="true"></div></div>
@@ -1981,6 +1992,7 @@ let lastApplied = {};
 function apply(s) {
   liveFollow(s);
   gestureFollow(s);
+  listenFollow(s);
   // 設定の見た目は、変わったときだけ当てる（T キーで選んだ見た目を、毎回の状態で戻さないため）
   if (!urlTheme && s.theme && s.theme !== lastServerTheme) { lastServerTheme = s.theme; setTheme(s.theme); }
   for (const id of ["orb", "orb2"]) $(id).dataset.state = s.state;
@@ -3766,6 +3778,13 @@ function gToast(icon, text) {
   t.innerHTML = (G_ICON[icon] || "") + `<span>${esc(text)}</span>`;
   t.classList.add("on");
   clearTimeout(gToast.timer); gToast.timer = setTimeout(() => t.classList.remove("on"), 1200);
+}
+function listenFollow(s) {
+  // 聞き取りモード（app.py の set_listen）：左下に札を出す。name があれば「レイ と呼んでから」
+  const L = s.listen;
+  if (REMOTE || !L) return;  // iPhone の画面では出さない（マイクは Mac にある）
+  document.body.classList.toggle("listen-on", !!L.on);
+  if (L.on) $("listennote").textContent = L.name ? `「${L.name}」と呼んでから話す・声は Mac の中で文字にします` : "声は Mac の中で文字にします";
 }
 function gestureFollow(s) {
   const g = s.gesture;

@@ -4,6 +4,7 @@ cmd_dir = "~/Cmd"            # Cmd のローカルクローン
 hotkey = "alt_r"             # 押している間だけ聞く（右 Option）。f13 や "§" なども可
 conversation_timeout = 300   # この秒数以内なら前の話の続き
 auto_continue = true         # 長い返事も「続き」「次」を待たずに最後まで話して見せる（キーで止まる）。false で6文で止める
+share_answers = true          # 頭（Groq・Gemini・Claude・Codex）が切り替わっても話を引き継ぐ。Claude の答えも、持ち主のデータらしいものがなければ無料枠に渡す（false で渡さない）
 
 [self_improve]
 enabled = true               # 頼まれたら Ray が自分のコード（このリポジトリ）を書きかえてよい。コミット・push は確認してから
@@ -261,3 +262,12 @@ muse = false                 # true で「ミューズに聞いて、…」を M
 [diary]
 token = ""                   # 空なら Ray が作る（~/.ray/diary-token）
 # places = { 家 = "35.4500, 139.6300" }   # 名前をつける場所。ここは Google に送らず、Cmd にも緯度経度を書かない
+
+
+[listen]                      # 聞き取りモード（「ずっと聞いて」で入る・「聞き取り終わり」で終わる）
+enabled = true
+idle_minutes = 10             # だれも話さないまま、この分たつと終わる
+silence_sec = 1.0             # この秒数黙ったら、話し終わりとみなす
+max_sec = 30                  # 1回に聞く長さの上限
+threshold = 500               # 声とみなす音の大きさ（まわりがうるさくて誤って聞くときは上げる）
+name = ""                     # "レイ" にすると、その名前が入った話だけに答える（テレビなどに答えないように）

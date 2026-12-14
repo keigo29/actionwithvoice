@@ -37,6 +37,14 @@ CLOSE_RE = re.compile(r"^(閉じて|画面を閉じて|画面を消して)" + _E
 # 手で操作するモード（ジェスチャー）。カメラは Mac の中だけで使い、映像は外に送らない
 GESTURE_ON_RE = re.compile(r"^(?:手で(?:操作|動かす|動かし)|ジェスチャー(?:モード)?|ハンドモード)(?:を|に)?(?:して|する|で|開始|オン|使う|使って)?(?:ください)?" + _END)
 GESTURE_OFF_RE = re.compile(r"^(?:手の操作|手で操作|ジェスチャー(?:モード)?|ハンドモード)(?:を|は)?(?:やめて|やめる|終わり|終了|オフ|止めて|切って)" + _END)
+# 聞き取りモード（listen）：キーもウェイクワードも使わずに、話すたびに聞き取って答える（2026-12-14）。声は Mac の中で文字にする
+_LISTEN_NAME = r"(?:ずっと聞(?:いて|く)(?:て)?|聞きっぱなし(?:モード)?|聞き取りモード|会話モード|音声(?:の)?ライブ(?:モード)?|ライブモード)"
+LISTEN_ON_RE = re.compile(r"^(?:レイ[、。,\s]*)?" + _LISTEN_NAME + r"(?:に|を|で)?(?:して|する|入って|オン|開始|始めて|お願い)?(?:ください|くれる|ほしい|よ|ね)?" + _END)
+LISTEN_OFF_RE = re.compile(r"^(?:レイ[、。,\s]*)?(?:(?:聞き取り(?:モード)?|聞きっぱなし(?:モード)?|会話モード|音声(?:の)?ライブ(?:モード)?|ライブモード)(?:を|は)?"
+                           r"(?:終わり|終了|おわり|やめて|やめる|オフ|止めて|切って|終わって|終わる)|もう聞かなくて(?:いい|大丈夫)(?:よ|です)?)(?:ください)?" + _END)
+# 聞き取りモードで、答えずに聞き流す言葉（あいづち・物音の聞き違い）
+LISTEN_NOISE_RE = re.compile(r"^(?:[うんーえあおはいへぇふむ、。.!！?？…\s]{0,6}|ん+|うーん|えっと|あのー?|そっか|なるほど|ありがとう(?:ございます)?)[。.!！?？]?$")
+LISTEN_IDLE_TEXT = "聞き取りモード・話しかけてください"
 # おやすみモード：画面を真っ暗にして、今の時刻だけを出す（2026-12-07）。
 # 「おやすみなさい」だけは聞き取りの空耳（stt.py）と同じ言葉なので、「おやすみモード」と言ったときだけ入る
 NIGHT_ON_RE = re.compile(r"^(?:レイ[、。,\s]*)?おやすみモード(?:に|を)?(?:して|する|入って|オン|開始|始めて)?(?:ください)?" + _END)
@@ -167,6 +175,10 @@ class Assistant:
         self.live = None  # カメラモードの係（live.LiveDesk）。画面があるときだけ
         self.vision = None  # 見つける枠の準備（vision.Vision）。手で操作するモードにも使う
         self.gesture_id = 0
+        self.listen_fn = None  # 聞き取りモードで、1回分の声を待って録る関数（wait_sec, should_stop → 音）。None なら使えない
+        self.listen_on = False
+        self.listen_id = 0
+        self.listen_last = 0.0
         self.announce_lock = threading.Lock()  # 知らせと声かけが重ならないように
         self.last_reply: dict | None = None  # 直前の答えの全文と、答えた頭（RayChat のチャットに残す）
         self.thread_state: dict | None = None  # RayChat のチャットで答え終わった時の、会話の続き
@@ -408,9 +420,10 @@ class Assistant:
         return None
 
     # --- 中身 ---
-    def handle_audio(self, frames: bytes, gen: int | None = None) -> None:
+    def handle_audio(self, frames: bytes, gen: int | None = None, listen: bool = False) -> None:
+        """録った声を文字にして答える。listen：聞き取りモードの声（聞き取れない・あいづちは、黙って聞き流す）"""
         if duration(frames) < MIN_SEC:
-            self.hub.set(state="idle", text="")
+            self.hub.set(state="idle", text=LISTEN_IDLE_TEXT if listen else "")
             return
         self.busy.set()
         try:
@@ -427,6 +440,9 @@ class Assistant:
             if gen is not None and gen != self.gen:
                 # 聞き取りの途中で、もう次のキーが押された：この分は答えない（2つ同時に Claude が動くのを防ぐ）
                 print(f"（前の聞き取りは捨てました：{text.strip()}）")
+                return
+            if listen and not self._listen_wanted(text):
+                self.hub.set(state="idle", text=LISTEN_IDLE_TEXT)
                 return
             if text.strip():
                 self.sfx.play("ack")  # 聞き取れた。考え始める合図
@@ -467,6 +483,10 @@ class Assistant:
                 return self._local(question, "画面を戻しました")
         elif NIGHT_OFF_RE.match(question) and "モード" in question:
             return self._local(question, "おやすみモードには、入っていません")  # 頭脳に回すと、ないモードの話を合わせてしまう
+        if LISTEN_OFF_RE.match(question):
+            return self.set_listen(False, question=question)
+        if LISTEN_ON_RE.match(question):
+            return self.set_listen(True, question=question)
         if GESTURE_OFF_RE.match(question):
             return self.set_gesture(False, question=question)
         if GESTURE_ON_RE.match(question):
@@ -510,7 +530,8 @@ class Assistant:
             if kind == "yes":
                 confirmed, prompt = True, CONFIRMED_PROMPT
 
-        fresh = self.clock() - self.last < self.cfg["conversation_timeout"]
+        # 聞き取りモードの間は、時間があいても同じ話の続き（だれも話さないとモードごと終わる）
+        fresh = self.listen_on or self.clock() - self.last < self.cfg["conversation_timeout"]
         session = self.session_id if (fresh or confirmed) else None
         self.hub.set(state="thinking", question=question, text="考えています…", scene=None, steps=[])
         self.on_screen = None  # 新しい返事の画面は、同じ種類でも開く音を鳴らす
@@ -662,7 +683,7 @@ class Assistant:
 
     def _follow_up(self) -> None:
         """「続きを話しましょうか？」のあと、ボタンなしで少しのあいだ聞く（話さなければ、そのまま待つ）"""
-        if self.follow is None:
+        if self.follow is None or self.listen_on:  # 聞き取りモードなら、いつも聞いている
             return
         gen = self.gen
 
@@ -816,6 +837,95 @@ class Assistant:
         path = canned.save(q, raw, canned.saved_dir(self.cfg))
         print(f"（定番に保存しました：{path}）")
         return self._local(question, "今の答えを定番にしました。次からは同じ答えをすぐ返します")
+
+    # --- 聞き取りモード（「ずっと聞いて」） ---
+    def set_listen(self, on: bool, question: str = "", reason: str = "") -> str:
+        """聞き取りモードを入れる・切る。入っている間は、話すたびに聞き取って答える（キーもウェイクワードもいらない）。
+        Ray が話している・考えている間は聞かない（自分の声を拾わない）。だれも話さないまま idle_minutes たつと終わる"""
+        c = self.cfg.get("listen", {})
+        if on:
+            if not c.get("enabled", True) or self.listen_fn is None:
+                return self._local(question, "聞き取りモードは、この Ray では使えません")
+            if self.listen_on:
+                return self._local(question, "もう聞き取りモードです。終わるときは、聞き取り終わり、と言ってください")
+            self.listen_on, self.listen_last = True, self.clock()
+            self.listen_id += 1
+            self.hub.set(listen={"on": True, "id": self.listen_id, "name": str(c.get("name") or "")})
+            name = str(c.get("name") or "")
+            how = f"{name}、と呼んでから話してください" if name else "そのまま話しかけてください"
+            answer = self._local(question, f"聞き取りモードにします。{how}。終わるときは、聞き取り終わり、と言ってください")
+            print("（聞き取りモード：声はこの Mac の中で文字にします）")
+            self._listen_loop(self.listen_id)
+            return answer
+        was = self.listen_on
+        self.listen_on = False
+        self.hub.set(listen={"on": False, "id": self.listen_id, "reason": reason or "user"})
+        if question:
+            return self._local(question, "聞き取りモードを終えます" if was else "聞き取りモードには、入っていません")
+        if was and reason == "idle":
+            said = "しばらく話がなかったので、聞き取りモードを終えます"
+            print(f"🔊 {said}")
+            self.speaker.say(said)
+            self.hub.set(state="idle", text="")
+        return ""
+
+    def _listen_wanted(self, text: str) -> bool:
+        """聞き取りモードで聞こえた言葉に、答えるか（空・あいづち・名前のない話は聞き流す）"""
+        t = (text or "").strip()
+        if not t:
+            return False
+        asked = str(self.hub.state.get("answer") or "").rstrip().endswith(("？", "?")) and self.clock() - self.last < 60
+        if self.awaiting_confirm or self.expect or asked:  # 「はい」「いいえ」・Ray から聞いたことへの答えを待っている
+            return True
+        if LISTEN_NOISE_RE.match(t):
+            print(f"（聞き取りモード：聞き流しました：{t}）")
+            return False
+        name = str(self.cfg.get("listen", {}).get("name") or "")
+        if name and name not in t and not LISTEN_OFF_RE.match(t):
+            print(f"（聞き取りモード：「{name}」がないので聞き流しました：{t[:30]}）")
+            return False
+        self.listen_last = self.clock()
+        return True
+
+    def _listen_ready(self) -> bool:
+        """いま聞いてよいか（Ray が話している・考えている・カメラモードの間は聞かない）"""
+        working = self.worker is not None and self.worker.is_alive()
+        return (not self.busy.is_set() and not working and self.speaker.wait(timeout=0)
+                and not (self.live and getattr(self.live, "active", False))
+                and self.hub.state.get("state") in ("idle", "confirm", "listening"))
+
+    def _listen_loop(self, lid: int) -> None:
+        c = self.cfg.get("listen", {})
+
+        def mine() -> bool:
+            return self.listen_on and self.listen_id == lid
+
+        def run() -> None:
+            while mine():
+                if not self._listen_ready():
+                    time.sleep(0.2)
+                    continue
+                time.sleep(0.4)  # 話し終えた直後の響きを聞かない
+                if not (mine() and self._listen_ready()):
+                    continue
+                if self.hub.state.get("state") == "idle" and not self.hub.state.get("text"):
+                    self.hub.set(text=LISTEN_IDLE_TEXT)
+                gen = self.gen
+                try:
+                    frames = self.listen_fn(30, lambda: not mine() or self.gen != gen or not self._listen_ready())
+                except Exception as e:  # マイクのエラーで、モードごと止めない（少し待ってやり直す）
+                    print(f"聞き取りモードのマイクのエラー：{e}")
+                    time.sleep(2)
+                    frames = b""
+                if not mine():
+                    return
+                if frames and gen == self.gen:
+                    self.handle_audio(frames, self.gen, listen=True)
+                elif self.clock() - self.listen_last > float(c.get("idle_minutes", 10)) * 60:
+                    self.set_listen(False, reason="idle")
+                    return
+
+        threading.Thread(target=run, daemon=True).start()
 
     def set_gesture(self, on: bool, question: str = "", quiet: bool = False) -> str:
         """手で操作するモードを入れる・切る。画面が live の合図と同じように hub の gesture を見て、カメラを開け閉めする"""
