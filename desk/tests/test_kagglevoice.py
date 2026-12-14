@@ -19,7 +19,9 @@ class Clock:
         return self.t
 
 
-class VoiceTest(unittest.TestCase):
+class VoiceBase(unittest.TestCase):
+    """kaggle コマンドを差し替え、裏の仕事は手で動かす"""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -47,6 +49,8 @@ class VoiceTest(unittest.TestCase):
         while self.jobs:
             self.jobs.pop(0)()
 
+
+class VoiceTest(VoiceBase):
     def test_not_configured_does_nothing(self):
         self.cfg["kaggle"]["username"] = ""
         with mock.patch.dict("os.environ", {"KAGGLE_USERNAME": ""}):
@@ -165,3 +169,73 @@ class FetchWithoutDataTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutoTest(VoiceBase):
+    """段階3：記録がたまったら朝のまとめで聞き、「はい」で回す。auto_use なら入れ替えまで"""
+
+    def brief(self, day="2026-12-15"):
+        a = actions.Actions(self.cfg)
+        a.kaggle = self.v
+        when = dt.datetime.fromisoformat(f"{day}T08:00:00").replace(tzinfo=templates.JST)
+        with mock.patch("ray.routine.weather_part", return_value="晴れです。"):
+            return routine.brief(self.cfg, a, when)
+
+    def test_first_time_asks_in_the_morning_then_yes_runs(self):
+        text, ask = self.brief()
+        self.assertIn("まだ一度も学習していません", text)
+        self.assertIn("45件増えました", text)
+        self.assertEqual(ask, "kaggle")
+        self.clock.t = 170  # まとめを話し終えてから答えても間に合う
+        self.assertIn("送って", self.v.handle("はい"))
+        self.run_jobs()
+        self.assertIn("合格です", self.told[0])
+        self.assertIn("新しいモデルにして", self.told[0])  # 入れ替えは言われるまで待つ
+
+    def test_asks_once_a_day(self):
+        self.assertIn("増えました", self.brief()[0])
+        text, ask = self.brief()
+        self.assertNotIn("増えました", text)
+        self.assertIsNone(ask)
+
+    def test_not_again_until_enough_new_rows_and_days(self):
+        self.brief()
+        self.v.handle("はい")
+        self.run_jobs()
+        state = kagglerun.load_state(self.cfg, "intent")
+        self.assertEqual(state["rows"], 45)
+        self.assertNotIn("増えました", self.brief("2026-12-16")[0])  # 7日たっていない
+        state["started"] = "2026-11-01T10:00:00+09:00"
+        kagglerun.save_state(self.cfg, "intent", state)
+        self.assertNotIn("増えました", self.brief("2026-12-17")[0])  # 7日たったが、記録が増えていない
+        self.cfg["kaggle"]["min_new"] = 0
+        self.assertIn("0件増えました", self.brief("2026-12-18")[0])
+
+    def test_off_and_sleep_question_day(self):
+        self.cfg["kaggle"]["suggest"] = False
+        self.assertNotIn("増えました", self.brief()[0])
+        self.cfg["kaggle"]["suggest"] = True
+        with mock.patch("ray.routine.daily_text", return_value="## メモ\n"):  # 睡眠がまだ：そちらを聞く日
+            text, ask = self.brief()
+        self.assertEqual(ask, "sleep")
+        self.assertNotIn("増えました", text)
+
+    def test_auto_use_swaps_and_tells(self):
+        self.cfg["kaggle"]["auto_use"] = True
+        cur = intent.model_path(self.cfg)
+        intentcore.IntentModel(["chat"], [0.0], {}).save(cur)
+        self.brief()
+        self.v.handle("はい")
+        self.run_jobs()
+        self.assertIn("入れ替えました", self.told[0])
+        self.assertNotEqual(intentcore.IntentModel.load(cur).labels, ["chat"])
+        self.assertIn("1つ前に戻しました", self.v.handle("前のモデルに戻して"))
+
+    def test_auto_use_never_swaps_a_failed_model(self):
+        self.cfg["kaggle"]["auto_use"] = True
+        self.fake.model = intentcore.IntentModel(["chat"], [0.0], {})
+        self.brief()
+        self.v.handle("はい")
+        self.run_jobs()
+        self.assertIn("足りませんでした", self.told[0])
+        self.assertFalse(intent.model_path(self.cfg).exists())

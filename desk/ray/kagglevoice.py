@@ -11,6 +11,10 @@
 - 学習の間は、裏で5分ごとに様子を見る。終わったら結果を取ってきて試験し、知らせる（入れ替えは言われるまでしない）
   Ray を起動し直しても、動いている学習があれば見守りを続ける（resume）
 - 知らせが会話に埋もれて話せなかったときのために、朝のまとめにも1回だけ足す（news）
+
+段階3（自動で回す）：外に出してよい記録が前の学習より min_new 件（既定30）以上増え、every_days 日（既定7）たったら、
+朝のまとめの最後で「学習し直すなら『はい』と言ってください」と聞く（1日1回。睡眠を聞く日は聞かない）。
+「はい」で段階2と同じ流れ。auto_use = true なら、試験に通ったモデルを言われる前に入れ替えて知らせる（既定は false）
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ import threading
 import time
 from typing import Callable
 
-from . import kagglerun
+from . import intent, kagglerun
 
 JOB = "intent"
 NAME = "振り分けのモデル"
@@ -33,6 +37,7 @@ ROLLBACK_RE = re.compile(r"(?:前|元|もと)の(?:モデル)に戻して")
 QUOTA_RE = re.compile(r"(?:gpu|ジーピーユー).{0,8}(?:残り|どれくらい|使った|あと何時間)", re.I)
 YES_RE = re.compile(r"^(?:はい|うん|お願い|おねがい|お願いします|始めて|はじめて|いいよ|オッケー|ok|どうぞ)[。！!]?$", re.I)
 CONFIRM_SEC = 60
+SUGGEST_CONFIRM_SEC = 180  # 朝のまとめで聞いたとき：まとめを話し終えるまでの分も待つ
 POLL_SEC = 300
 MAX_POLL_ERRORS = 6  # 様子を見るのが続けて失敗したら、見守りをやめる（30分）
 LOCK = threading.Lock()  # 会話と見守りが、同時に state.json を書かないように
@@ -153,6 +158,16 @@ class KaggleVoice:
             print(f"（Kaggle：結果を取ってこられませんでした：{e}）")
             self._news(f"Kaggle での{NAME}の学習は終わりましたが、結果を取ってこられませんでした。")
             return
+        f = kagglerun.load_state(self.cfg, JOB).get("fetched") or {}
+        if f.get("passed") and self.cfg.get("kaggle", {}).get("auto_use", False):
+            try:
+                with LOCK:
+                    kagglerun.use(self.cfg, JOB)
+                self._news(f"{NAME}の学習が終わりました。試験の正解率は{round(f.get('accuracy', 0) * 100)}パーセントで合格したので、"
+                           "新しいモデルに入れ替えました。戻すときは「前のモデルに戻して」と言ってください。")
+                return
+            except Exception as e:  # noqa: BLE001  入れ替えられなければ、いつもの知らせ（言われてから入れ替える）
+                print(f"（Kaggle：自動で入れ替えられませんでした：{e}）")
         self._news(self._result_text())
 
     def _result_text(self) -> str:
@@ -189,6 +204,37 @@ class KaggleVoice:
             n["told"] = True
             kagglerun.save_state(self.cfg, JOB, state)
         return n["text"]
+
+    # --- 自動で回す（段階3）：記録がたまったら、朝のまとめで聞く ---
+    def suggestion(self, today: str) -> str:
+        """学習し直すか聞く1文（聞かないときは ""）。聞いたら「はい」を待つ
+
+        聞くのは：声で使う設定・学習中でない・今日まだ聞いていない・前の学習から every_days 日たった・
+        外に出してよい記録が前の学習より min_new 件以上増えた、のすべてを満たすとき
+        """
+        k = self.cfg.get("kaggle", {})
+        if not self.ready or not k.get("suggest", True):
+            return ""
+        with LOCK:
+            state = kagglerun.load_state(self.cfg, JOB)
+            if state.get("status") in ("queued", "running") or state.get("asked_on") == today:
+                return ""
+            if state.get("started") and kagglerun._minutes(state["started"]) < float(k.get("every_days", 7)) * 1440:
+                return ""
+            try:
+                n = intent.make_dataset(self.cfg)[3]
+            except Exception as e:  # noqa: BLE001  記録が読めなくても、朝のまとめは止めない
+                print(f"（Kaggle：記録を数えられませんでした：{e}）")
+                return ""
+            new = n - int(state.get("rows", 0))
+            if new < int(k.get("min_new", 30)) or n < 20:
+                return ""
+            state["asked_on"] = today
+            kagglerun.save_state(self.cfg, JOB, state)
+        self.pending_until = self.clock() + SUGGEST_CONFIRM_SEC
+        first = "" if state.get("rows") else "まだ一度も学習していません。"
+        return (f"{first}振り分けの記録が、外に出してよいものだけで{new}件増えました。"
+                "Kaggle で学習し直すなら「はい」と言ってください。")
 
     # --- 様子・入れ替え・戻す・残り ---
     def _status(self) -> str:

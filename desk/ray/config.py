@@ -297,7 +297,10 @@ DEFAULTS: dict = {
     # Ray から Kaggle を動かす（段階1：python -m ray --kaggle ...）。username：Kaggle のユーザー名（Dataset と Notebook の名前に使う）
     # min_accuracy：取ってきたモデルを入れ替えてよい正解率（Kaggle に出していない記録で試す）。鍵は kaggle auth login（Ray は読まない）
     # voice：声で動かす（「振り分けのモデルを学習し直して」など。ray/kagglevoice.py）。username が無ければ使わない
-    "kaggle": {"username": "", "min_accuracy": 0.8, "voice": True},
+    # suggest：記録がたまったら、朝のまとめで学習し直すか聞く（前の学習から every_days 日・外に出してよい記録が min_new 件増えたら）
+    # auto_use：試験に通ったモデルを、言われる前に入れ替える（既定は言われるまで待つ）
+    "kaggle": {"username": "", "min_accuracy": 0.8, "voice": True,
+               "suggest": True, "every_days": 7, "min_new": 30, "auto_use": False},
     # n8n などから Ray に話させる受け口（POST http://127.0.0.1:{ui.port}/notify）。token が空なら受け付けない
     # wait_sec：会話の途中なら終わるまで待つ。これより長く待ったら捨てる
     # listen：Mac の外（Tailscale の IP など）からも受けるとき、その IP。受けるのは /notify だけ
