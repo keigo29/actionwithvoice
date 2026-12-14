@@ -121,6 +121,8 @@ collect = true               # 空耳から学び直す（段階1）：反応し
 keep_audio = false           # true で、生の音も keep_days 日だけ残す（仕分けを耳で確かめたいとき）
 keep_days = 7
 daily_max = 30               # 1日に、空耳・本物の呼びかけをそれぞれ何件までためるか
+min_recall = 0.95            # 段階2：見分け役の試験で、本物の呼びかけをこの割合以上通したら合格
+min_cut = 0.3                # 段階2：見分け役の試験で、空耳をこの割合以上止めたら合格
 
 [ui]
 enabled = true

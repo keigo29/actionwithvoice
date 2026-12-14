@@ -158,7 +158,7 @@ class FlowTest(unittest.TestCase):
             with self.assertRaises(kagglerun.KaggleError):
                 kagglerun.run_job(self.cfg, "intent", run=FakeKaggle())
         with self.assertRaises(kagglerun.KaggleError):
-            kagglerun.status(self.cfg, "wake")
+            kagglerun.status(self.cfg, "speaker")
 
     def test_quota_and_status_words(self):
         self.assertEqual(kagglerun.quota(run=FakeKaggle()), "GPU：今週 1.20h 使用・残り 28.80h（全部で 30.00h）")

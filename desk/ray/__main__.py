@@ -625,11 +625,14 @@ def main(argv=None) -> int:
     p.add_argument("--intent-train", action="store_true", help="振り分けの分類モデル：data.csv で学習する（scikit-learn が要る）")
     p.add_argument("--intent-check", action="store_true", help="振り分けの分類モデル：ルールとモデルの食い違いを見る")
     p.add_argument("--kaggle", nargs="+", metavar="ACTION",
-                   help="Kaggle で学習する：run|status|fetch|use|rollback [intent]・quota（ray/kagglerun.py）")
+                   help="Kaggle で学習する：run|status|fetch|use|rollback [intent|wake]・quota（ray/kagglerun.py）")
     p.add_argument("--wake-report", action="store_true", help="空耳から学び直す：ためた空耳と本物の呼びかけ・しきい値の提案（~/.ray/wake/）")
     p.add_argument("--wake-apply", nargs="?", const="suggested", metavar="THRESHOLD",
                    help="空耳から学び直す：しきい値を変える（数を省くと --wake-report の提案の値）")
     p.add_argument("--wake-reset", action="store_true", help="空耳から学び直す：しきい値を config.toml の値に戻す")
+    p.add_argument("--wake-train", action="store_true", help="空耳から学び直す：Kaggle を使わずに、Mac にためた分だけで見分け役を学んで試す")
+    p.add_argument("--wake-use", action="store_true", help="空耳から学び直す：試験に通った見分け役を使い始める")
+    p.add_argument("--wake-rollback", action="store_true", help="空耳から学び直す：1つ前の見分け役に戻す（無ければ外す）")
     p.add_argument("--sync-workstation", metavar="DIR", help="Workstation のチェックアウトから、図を描く部分を写し直す")
     p.add_argument("--server", action="store_true", help="サーバーの Ray として動く（マイク・スピーカーを使わず、iPhone の画面から使う）")
     a = p.parse_args(argv)
@@ -651,6 +654,11 @@ def main(argv=None) -> int:
         from . import promptcheck
         print(promptcheck.run(cfg, a.days or 7))
         return 0
+    if a.wake_train or a.wake_use or a.wake_rollback:
+        from . import kagglerun
+        if a.wake_train:
+            return kagglerun.train_wake_local(cfg)
+        return kagglerun.main(cfg, ["use" if a.wake_use else "rollback", "wake"])
     if a.wake_report or a.wake_apply or a.wake_reset:
         return wake_cli(cfg, a)
     if a.kaggle:

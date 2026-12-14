@@ -158,7 +158,7 @@ def not_called(cfg: dict, now: float | None = None) -> bool:
 def suggest(rows: list[dict], current: float) -> dict:
     """{"pos", "neg", "threshold"（勧める値。無ければ None）, "removed"（減る空耳の件数）, "blocked"（ひと息で止めた本物）}"""
     pos = [r["peak"] for r in rows if r["kind"] == "pos" and r["why"] != "no_pause" and r["peak"] != ""]
-    neg = [r["peak"] for r in rows if r["kind"] == "neg" and r["why"] != "no_pause" and r["peak"] != ""
+    neg = [r["peak"] for r in rows if r["kind"] == "neg" and r["why"] not in ("no_pause", "verifier") and r["peak"] != ""
            and r["peak"] >= current]  # いまのしきい値でも反応する空耳だけ（前に上げて止まったものは数えない）
     blocked = sum(1 for r in rows if r["kind"] == "pos" and r["why"] == "no_pause")
     out = {"pos": len(pos), "neg": len(neg), "threshold": None, "removed": 0, "blocked": blocked}
@@ -209,7 +209,8 @@ def report(cfg: dict, days: int = 30, now: float | None = None) -> str:
     return "\n".join(lines)
 
 
-WHY_NAMES = {"whisper": "聞き直しで違った", "said_not_called": "「呼んでない」と言われた", "no_pause": "前にひと息が無かった"}
+WHY_NAMES = {"whisper": "聞き直しで違った", "said_not_called": "「呼んでない」と言われた", "no_pause": "前にひと息が無かった",
+             "verifier": "見分け役が止めた"}
 
 
 def _hist(pos: list[dict], neg: list[dict]) -> str:

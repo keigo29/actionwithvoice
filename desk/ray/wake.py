@@ -7,6 +7,9 @@
 
 空耳から学び直す（段階1。wakelog.py）：反応したときの点数・聞き直しの結果・特徴の数字を Mac の中にためる。
 点数は、反応したコマと、そのあと PEAK_FRAMES コマの一番高い点（しきい値を上げたときに通るかを見るため）
+
+段階2（wakemodel.py）：見分け役（~/.ray/wake/verifier.json）があれば、反応したときの特徴を見せ、空耳と言われたら黙って戻る。
+見分け役が無い・読めない・特徴が取れないときは、いままでどおり
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from collections import deque
 from pathlib import Path
 from typing import Callable
 
-from . import wakelog
+from . import wakelog, wakemodel
 from .audio import RATE, SilenceDetector, rms, save_wav
 
 FRAME = 1280  # 80ms。openWakeWord がこの長さで判定する
@@ -122,6 +125,7 @@ class WakeListener:
         self.model = Model(wakeword_models=[w["model"]], inference_framework=framework)
         wakelog.use_saved(cfg)  # 前に変えたしきい値（--wake-apply・「空耳を減らして」）
         self.samples = wakelog.Samples(cfg) if w.get("collect", True) else None
+        self.verifier = wakemodel.Active(cfg)
         self.cfg = w
         self.full_cfg = cfg
         self.on_wake = on_wake
@@ -247,6 +251,12 @@ class WakeListener:
                     print("（ウェイクワード：前にひと息が無いので、呼ばれたとはみなしません）")
                     if confirm and getattr(self, "samples", None) is not None:
                         self._check_later(found)  # 本当に呼んでいたかを、裏で Whisper に聞いてからためる
+                    self.model.reset()
+                    continue
+                verifier = getattr(self, "verifier", None)
+                if verifier is not None and verifier.says_no(found["features"]):
+                    print("（ウェイクワード：見分け役が空耳と判断したので、呼ばれたとはみなしません）")
+                    self._keep(found, "neg", "verifier")  # 学びには使わない（自分の判断で自分を学ばない）
                     self.model.reset()
                     continue
                 capturing = SilenceDetector(FRAME_SEC, silence_sec=w["silence_sec"], max_sec=w["max_sec"])
