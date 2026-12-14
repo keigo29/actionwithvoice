@@ -1,7 +1,11 @@
-"""振り分けの分類モデル（段階1：見るだけ。2026-12-14）
+"""振り分けの分類モデル（段階1：見るだけ・段階2：ルールの漏れを拾う。2026-12-14）
 
-「何の話か」を小さなモデルにも当てさせて、記録に残すだけ。振り分けは今までどおり言葉のルール（route.py）で決める。
-1〜2週間ためて、ルールと食い違ったところを --intent-check で見る（段階2で、ルールの漏れを拾うのに使うか決める）。
+段階1（shadow）：「何の話か」を小さなモデルにも当てさせて、記録に残すだけ。
+段階2（pickup。[intent] use = true のときだけ）：言葉のルール（route.py）で決まらない質問に限って、モデルの当てを使う。
+  - お金・体調・予定の話と当てたら、外の段（無料枠・Gemini・検索・OpenCode・Aider）に渡さない（Codex・Claude へ）
+  - Cmd の話（読む・書く）と当てたら、学習しうる外の段（無料枠・Gemini・検索）に渡さない
+  - 調べものと当てたら、無料枠が答える前に検索の経路へ（外に出す範囲は変わらない。もともと無料枠に渡る質問）
+  - ルールで決まる質問・確からしさが min_p に届かない当ては、使わない（今までどおり）
 
 - 持ち主の話かどうか（maybe_owner・personal・is_sensitive）は、モデルに決めさせない。段階2でも、モデルが変えてよいのは
   「外に出さない」側だけにする
@@ -84,6 +88,52 @@ def shadow(cfg: dict, text: str) -> dict:
     except Exception as e:  # noqa: BLE001
         print(f"振り分けのモデルで当てられませんでした：{e}")
         return {}
+
+
+# ------------------------------------------------------------ 段階2：ルールの漏れを拾う
+MINE_LABELS = {"money", "health", "schedule"}  # 自分のことの話：Cmd を読む外の段（OpenCode・Aider）にも渡さない
+SEARCH_LABELS = {"search", "deep_search"}
+PICK_MIN_P = 0.85
+
+
+def pickup(cfg: dict, text: str) -> dict:
+    """段階2：ルールで決まらない質問だけ、モデルの当てで振り分けを足す。
+    返すのは {"label", "p", "do"}（do は mine・private・search）。使わないときは {}（会話は止めない）
+    モデルが変えてよいのは「外に出さない」側と、無料枠より先に検索を試すことだけ。外に出す側へは変えない"""
+    got = guess(cfg, text)
+    if got:
+        print(f"（ルールで決まらないので、モデルの当て {got['label']}（{got['p']:.2f}）で振り分けました）")
+    return got
+
+
+def kept_inside(cfg: dict, text: str) -> bool:
+    """段階2で「外に出さない」側に寄せた質問か（あとのやり取りでも、外の段に渡さないため）"""
+    return guess(cfg, text).get("do") in ("mine", "private")
+
+
+def guess(cfg: dict, text: str) -> dict:
+    """pickup の中身（何も表示しない）"""
+    c = cfg.get("intent", {})
+    if not (c.get("enabled") and c.get("use")) or not text or rule_label(text, cfg):
+        return {}
+    try:
+        model = _cached(model_path(cfg))
+        if model is None:
+            return {}
+        label, p = model.predict(text)
+    except Exception:  # noqa: BLE001  読めないモデルは _cached が1回だけ知らせる。会話は止めない
+        return {}
+    if p < float(c.get("min_p", PICK_MIN_P)):
+        return {}
+    if label in MINE_LABELS:
+        do = "mine"
+    elif label in PRIVATE_LABELS:
+        do = "private"
+    elif label in SEARCH_LABELS and c.get("search", True):
+        do = "search"
+    else:
+        return {}
+    return {"label": label, "p": round(p, 3), "do": do}
 
 
 # ------------------------------------------------------------ 言葉のルールでのラベル
@@ -284,4 +334,28 @@ def check_report(cfg: dict, days: int = 14, examples: int = 5) -> str:
             lines.append(f"- {r} → {m}：{n}件")
             for q, _, _, p in [x for x in differ if (x[1], x[2]) == (r, m)][:examples]:
                 lines.append(f"    {q[:40]}（{p:.2f}）")
+    picked = _picked_report(logs, examples)
+    if picked:
+        lines += picked
     return "\n".join(lines)
+
+
+def _picked_report(logs: list[dict], examples: int) -> list[str]:
+    """段階2：モデルの当てで振り分けたもの（記録の intent_pick）と、その直後に言い直されたもの"""
+    picked, missed = Counter(), []
+    for i, d in enumerate(logs):
+        pick = d.get("intent_pick")
+        if not isinstance(pick, dict) or not pick.get("label"):
+            continue
+        picked[pick["label"]] += 1
+        nxt = logs[i + 1] if i + 1 < len(logs) else None
+        if nxt and REASK_RE.search(nxt["question"].strip()) and _gap(d, nxt) <= REASK_SEC:
+            missed.append((d["question"].strip(), pick["label"]))
+    if not picked:
+        return []
+    total = sum(picked.values())
+    out = [f"\n■ 段階2：モデルの当てで振り分けたもの {total}件（直後に言い直し {len(missed)}件）",
+           "  " + "・".join(f"{k} {n}件" for k, n in picked.most_common())]
+    for q, label in missed[:examples]:
+        out.append(f"  言い直し：{label}：{q[:40]}")
+    return out

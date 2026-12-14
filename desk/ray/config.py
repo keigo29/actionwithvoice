@@ -293,7 +293,9 @@ DEFAULTS: dict = {
     "log": {"enabled": True, "push": True, "dir": "Data/ray", "push_delay": 60},
     # 振り分けの分類モデル（段階1：見るだけ。2026-12-14）。true にすると、モデルの当て（intent・intent_p）を記録に足す。振り分けは変えない
     # model：重みの JSON（python -m ray --intent-train で作る）。空なら ~/.ray/intent/model.json
-    "intent": {"enabled": False, "model": ""},
+    # 段階2（2026-12-14）：use = true で、ルールで決まらない質問だけモデルの当てを使う（外に出さない側へ寄せる・検索を先に）
+    # min_p：これより確からしくない当ては使わない。search = false で、検索の当ては使わない
+    "intent": {"enabled": False, "model": "", "use": False, "min_p": 0.85, "search": True},
     # Ray から Kaggle を動かす（段階1：python -m ray --kaggle ...）。username：Kaggle のユーザー名（Dataset と Notebook の名前に使う）
     # min_accuracy：取ってきたモデルを入れ替えてよい正解率（Kaggle に出していない記録で試す）。鍵は kaggle auth login（Ray は読まない）
     # voice：声で動かす（「振り分けのモデルを学習し直して」など。ray/kagglevoice.py）。username が無ければ使わない

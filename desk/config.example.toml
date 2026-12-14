@@ -214,6 +214,9 @@ push_delay = 60              # push はまとめて、最後に書いてから �
 [intent]
 enabled = false              # 振り分けの分類モデル（段階1：見るだけ）。true でモデルの当てを記録に足す。振り分けは変えない
 model = ""                   # 重みの JSON。空なら ~/.ray/intent/model.json（python -m ray --intent-train で作る）
+use = false                  # 段階2：true で、ルールで決まらない質問だけモデルの当てで振り分ける（お金・体調・予定・Cmd の話は外に出さない側へ、調べものは検索へ）
+min_p = 0.85                 # これより確からしくない当ては使わない（今までどおりの振り分け）
+search = true                # false で、調べものの当ては使わない（外に出さない側への寄せだけにする）
 
 [kaggle]
 username = ""                # Kaggle のユーザー名（python -m ray --kaggle で使う。鍵は kaggle auth login で、Ray は読まない）

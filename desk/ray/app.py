@@ -657,7 +657,8 @@ class Assistant:
                  extra={"raw": raw if raw.strip() != res.answer else "", "trimmed": budget.overflow,
                         "brain": getattr(res, "by", ""), "rewrite": getattr(res, "rewrite", None),
                         "search": getattr(res, "search", None), "usage": getattr(res, "usage", None),
-                        "action": done.log if done else None, **intent.shadow(self.cfg, question)})
+                        "action": done.log if done else None, **intent.shadow(self.cfg, question),
+                        **({"intent_pick": pick} if (pick := not done and getattr(self.brain, "last_intent", None)) else {})})
         # チャットの画面（RayChat）用：書き方を残した答えの全文と、答えた頭。声で聞いた分も出す
         # 読み上げ用に直す前（改行・箇条書き・英字を残す）。画面の指示の行だけ消す
         # 改行は残す（strip_directives は読み上げ用に1つの文へつなぐので使わない）
