@@ -1,0 +1,152 @@
+"""ウェイクワードの空耳対策：前のひと息（quiet_before）と Whisper の聞き直し（heard_name・confirm）"""
+
+import array
+import threading
+import unittest
+from unittest import mock
+
+from ray import wake
+from ray.config import DEFAULTS
+
+LOUD, QUIET, TV = 3000, 50, 1000
+
+
+def frame(level: int) -> bytes:
+    return array.array("h", [level] * wake.FRAME).tobytes()
+
+
+def frames(level: int, sec: float) -> list[bytes]:
+    return [frame(level)] * round(sec / wake.FRAME_SEC)
+
+
+class QuietBeforeTest(unittest.TestCase):
+    def levels(self, *parts):
+        out = []
+        for level, sec in parts:
+            out += [float(level)] * round(sec / wake.FRAME_SEC)
+        return out
+
+    def test_pause_then_name_passes(self):
+        self.assertTrue(wake.quiet_before(self.levels((LOUD, 2), (QUIET, 0.5), (LOUD, 0.6)), 0.3, 1.2))
+
+    def test_name_in_the_middle_of_talk_is_stopped(self):
+        self.assertFalse(wake.quiet_before(self.levels((LOUD, 3)), 0.3, 1.2))
+
+    def test_short_breath_is_not_enough(self):
+        self.assertFalse(wake.quiet_before(self.levels((LOUD, 2), (QUIET, 0.16), (LOUD, 0.6)), 0.3, 1.2))
+
+    def test_voice_louder_than_tv_passes(self):
+        self.assertTrue(wake.quiet_before(self.levels((TV, 3), (LOUD * 2, 0.6)), 0.3, 1.2))
+
+    def test_off_and_just_opened(self):
+        self.assertTrue(wake.quiet_before(self.levels((LOUD, 3)), 0, 1.2))
+        self.assertTrue(wake.quiet_before(self.levels((LOUD, 0.5)), 0.3, 1.2))  # 足りない分は静かだったとみなす
+
+
+class HeardNameTest(unittest.TestCase):
+    names = DEFAULTS["wake"]["names"]
+
+    def test_calls(self):
+        for t in ["レイ", "レイ。", "ヘイ、レイ", "ヘイレイ", "ねえレイ", "Hey, Ray.", "ray", "レイ、明日の天気は",
+                  "Rayに聞きたい", "礼", "零。", "れい"]:
+            self.assertTrue(wake.heard_name(t, self.names), t)
+
+    def test_not_calls(self):
+        for t in ["", "冷蔵庫", "きれい", "きれいだね", "プレイ", "レイアウト", "array", "rays", "例えば", "お礼を言う",
+                  "整理しよう", "ご視聴ありがとうございました"]:
+            self.assertFalse(wake.heard_name(t, self.names), t)
+
+
+class FakeStream:
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+
+    def read(self, n):
+        if not self.chunks:
+            raise StopIteration
+        return self.chunks.pop(0), False
+
+
+def listener(confirm=False, said="レイ", fire_at=None):
+    """マイクを開かずに作る。fire_at コマ目で openWakeWord が反応したことにする"""
+    w = wake.WakeListener.__new__(wake.WakeListener)
+    w.stop_flag = threading.Event()
+    w.cfg = dict(DEFAULTS["wake"], threshold=0.5)
+    w.full_cfg = {"stt": {"prompt": "Cmd"}, "wake": w.cfg}
+    w.confirm = confirm
+    w.is_busy = lambda: False
+    w.tap = None
+    w.model = mock.Mock()
+    w.calls = []
+    w.on_wake = lambda: w.calls.append("wake")
+    w.on_audio = lambda audio: w.calls.append(("audio", len(audio)))
+    w.seen_cfg = []
+
+    def transcribe(path, cfg):
+        w.seen_cfg.append(cfg)
+        return said
+
+    w.transcribe = transcribe
+    count = {"n": 0}
+
+    def score(data):
+        count["n"] += 1
+        return 1.0 if count["n"] == fire_at else 0.0
+
+    w._score = score
+    return w
+
+
+def run(w, chunks):
+    with mock.patch("builtins.print"):
+        with unittest.TestCase().assertRaises(StopIteration):
+            w._loop(FakeStream(chunks))
+
+
+class LoopTest(unittest.TestCase):
+    # 1.5秒しゃべる → 0.5秒の間 → 「レイ」0.6秒（ここで反応）→ 用件1秒 → 1.5秒黙る
+    def talk(self):
+        before = frames(LOUD, 1.5) + frames(QUIET, 0.5) + frames(LOUD, 0.6)
+        return before, before + frames(LOUD, 1) + frames(QUIET, 1.5)
+
+    def test_called_after_a_breath(self):
+        before, chunks = self.talk()
+        w = listener(fire_at=len(before))
+        run(w, chunks)
+        self.assertEqual(w.calls[0], "wake")
+        self.assertEqual(w.calls[1][0], "audio")
+
+    def test_no_breath_no_wake(self):
+        chunks = frames(LOUD, 4) + frames(QUIET, 1.5)
+        w = listener(fire_at=30)
+        run(w, chunks)
+        self.assertEqual(w.calls, [])
+        w.model.reset.assert_called()
+
+    def test_whisper_says_name(self):
+        before, chunks = self.talk()
+        w = listener(confirm=True, said="ヘイ、レイ", fire_at=len(before))
+        run(w, chunks)
+        self.assertEqual([c if c == "wake" else c[0] for c in w.calls], ["wake", "audio"])
+        self.assertEqual(w.seen_cfg[0]["stt"]["prompt"], "")  # ヒントの言葉は渡さない
+
+    def test_whisper_says_something_else(self):
+        before, chunks = self.talk()
+        w = listener(confirm=True, said="冷蔵庫", fire_at=len(before))
+        run(w, chunks)
+        self.assertEqual(w.calls, [])
+
+    def test_whisper_fails_counts_as_called(self):
+        before, chunks = self.talk()
+        w = listener(confirm=True, fire_at=len(before))
+
+        def broken(path, cfg):
+            raise RuntimeError("no engine")
+
+        w.transcribe = broken
+        run(w, chunks)
+        self.assertEqual([c if c == "wake" else c[0] for c in w.calls], ["wake", "audio"])
+
+
+if __name__ == "__main__":
+    unittest.main()
