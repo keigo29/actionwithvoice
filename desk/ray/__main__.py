@@ -347,6 +347,7 @@ def run(cfg: dict, use_ui: bool) -> None:
     brain = make_brain(cfg)
     assistant = Assistant(cfg, brain, speaker, hub, sfx=sfx)
     assistant.restart = restart
+    assistant.actions.kaggle.resume()  # Kaggle で学習中なら、終わるまで見守る
     restarted = os.environ.pop(RESTARTED, None)
     if cfg.get("follow_sec", 10) > 0:
         from .audio import listen_once

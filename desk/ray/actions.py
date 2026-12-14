@@ -144,6 +144,8 @@ class Actions:
         self.pull, self.push = pull, push
         self.capture = None  # 画面を撮る関数（テストで差し替える。None なら outbox.capture_screen）
         self.last: tuple[Path, str, float] | None = None  # 直前に足した行（取り消し用）
+        from .kagglevoice import KaggleVoice
+        self.kaggle = KaggleVoice(cfg)  # Kaggle を声で動かす（[kaggle] username があるときだけ）
 
     @property
     def enabled(self) -> bool:
@@ -155,6 +157,9 @@ class Actions:
             return None
         if UNDO_RE.match(question.strip()):
             return self.undo()
+        said = self.kaggle.handle(question)
+        if said:
+            return Done(said, {"name": "kaggle"})
         from .rewrite import tidy  # 言いよどみ・呼びかけ・言い直しを落とす（テンプレと同じ下ごしらえ）
         t = templates.match(tidy(question), self.cfg["cmd_dir"], self.now())
         if not t:

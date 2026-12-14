@@ -227,6 +227,8 @@ def fetch(cfg: dict, job: str = "intent", run=subprocess.run) -> str:
             raise KaggleError(f"{name} が大きすぎます")
     model = intentcore.IntentModel.load(out / "model.json")  # 形が違えば ValueError
     rows = [r for r in intent.read_csv(intent.data_dir(cfg) / "data.csv") if r.get("label") in intentcore.LABELS]
+    if not rows:
+        raise KaggleError("試験に使う記録がありません（--intent-data で data.csv を作ってから fetch してください）")
     private = [r for r in rows if not intent.outside_ok(r["question"], cfg, r["label"])]
     test, lenient = (private, False) if len(private) >= MIN_TEST else (rows, True)
     acc = intentcore.accuracy(model, [r["question"] for r in test], [r["label"] for r in test])
@@ -273,16 +275,24 @@ def rollback(cfg: dict, job: str = "intent") -> str:
     return f"1つ前のモデルに戻しました（{olds[-1].name}）"
 
 
-def quota(run=subprocess.run) -> str:
-    """kaggle quota の GPU の行 → 「GPU：今週 1.2時間使用・残り 28.8時間」"""
+def quota_info(run=subprocess.run) -> dict | None:
+    """kaggle quota の GPU の行 → {"used": "1.20h", "remaining": "28.80h", "total": "30.00h"}。分からなければ None"""
     text = kaggle(["quota", "--format", "json"], run=run)
     try:
         rows = json.loads(text)
         rows = rows if isinstance(rows, list) else [rows]
         gpu = next(r for r in rows if str(r.get("resource", "")).upper() == "GPU")
-        return f"GPU：今週 {gpu.get('used')} 使用・残り {gpu.get('remaining')}（全部で {gpu.get('total')}）"
+        return {k: str(gpu.get(k, "")) for k in ("used", "remaining", "total")}
     except (ValueError, StopIteration, AttributeError):
-        return text.strip() or "GPU の残りが分かりませんでした"
+        return None
+
+
+def quota(run=subprocess.run) -> str:
+    """「GPU：今週 1.20h 使用・残り 28.80h（全部で 30.00h）」"""
+    q = quota_info(run=run)
+    if not q:
+        return "GPU の残りが分かりませんでした"
+    return f"GPU：今週 {q['used']} 使用・残り {q['remaining']}（全部で {q['total']}）"
 
 
 def main(cfg: dict, args: list[str]) -> int:

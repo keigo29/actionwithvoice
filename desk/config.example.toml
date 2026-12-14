@@ -218,6 +218,7 @@ model = ""                   # 重みの JSON。空なら ~/.ray/intent/model.js
 [kaggle]
 username = ""                # Kaggle のユーザー名（python -m ray --kaggle で使う。鍵は kaggle auth login で、Ray は読まない）
 min_accuracy = 0.8           # Kaggle で学習したモデルを入れ替えてよい正解率（Kaggle に出していない記録で試す）
+voice = true                 # 声で動かす（「振り分けのモデルを学習し直して」「学習どうなった？」「新しいモデルにして」）
 
 [sfx]
 enabled = true               # 起動・画面を開く／閉じる・聞き取り開始・聞き取れたときの効果音

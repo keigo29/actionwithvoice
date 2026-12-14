@@ -139,6 +139,10 @@ def brief(cfg: dict, actions, now: dt.datetime) -> tuple[str, str | None]:
     root, today = Path(cfg["cmd_dir"]), now.date()
     parts = [weather_part(cfg, today), actions._schedule({"dates": [today.isoformat()], "mode": "day"}).text.strip(),
              todos_part(root)]
+    kaggle = getattr(actions, "kaggle", None)
+    news = kaggle.news() if kaggle is not None else ""
+    if news:
+        parts.insert(1, news)
     ask = None
     daily = daily_text(root, today)
     if cfg.get("routine", {}).get("sleep_question", True) and daily is not None and not re.search(r"^\s*-\s+睡眠", daily, re.M):
