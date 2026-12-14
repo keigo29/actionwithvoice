@@ -1,14 +1,36 @@
-"""ウェイクワード（openWakeWord・手元で動くので無料）。呼ばれたら、黙るまで聞き取って渡す"""
+"""ウェイクワード（openWakeWord・手元で動くので無料）。呼ばれたら、黙るまで聞き取って渡す
+
+空耳を減らす2つの確かめ（2026-12-14）。「レイ」のような短い呼び名は、「冷蔵庫」「きれい」の中にも同じ音があるため
+- 前のひと息（quiet_before）：名前を呼ぶときは「……レイ」と前に間がある。文の途中の「レイ」には間が無いので、呼ばれたとはみなさない
+- Whisper の聞き直し（confirm）：反応した瞬間の音を手元の Whisper で文字にし、呼び名で始まっていなければ黙って戻る
+  聞き直しの間も、そのあとの声は録り続けるので、「レイ、明日の天気」と続けて話してもよい。音は Mac の外に出ない
+"""
 
 from __future__ import annotations
 
 import array
+import re
+import tempfile
 import threading
+import unicodedata
+from collections import deque
+from pathlib import Path
 from typing import Callable
 
-from .audio import RATE, SilenceDetector, rms
+from .audio import RATE, SilenceDetector, rms, save_wav
 
 FRAME = 1280  # 80ms。openWakeWord がこの長さで判定する
+FRAME_SEC = FRAME / RATE
+QUIET_FLOOR = 300   # これより小さい音は、まわりの音によらず「静か」
+QUIET_RATIO = 0.25  # 呼び名のいちばん大きい音の 1/4 以下（約 -12dB）も「静か」。テレビがついていても、呼ぶ声のほうが大きければ通る
+CHECK_WAIT = 5.0    # 聞き取りが終わっても聞き直しの答えが無いとき、待つ上限（秒）。過ぎたら呼ばれたとみなす
+
+# 呼び名の前に付けてよい言葉（「ヘイ、レイ」「ねえレイ」）
+CALL_PREFIXES = ("ヘイ", "へい", "hey", "ねえ", "ねぇ", "オーケー", "おーけー", "ok", "okay")
+# Whisper が「レイ」1語を漢字やひらがなで書いたもの。文の頭に単独であるときだけ呼び名とみなす（「例えば」「きれい」は違う）
+ALONE_NAMES = ("れい", "零", "礼", "霊", "例", "麗", "玲", "令")
+_KANA_OR_LATIN = re.compile(r"[ァ-ヺーa-z]")
+_PUNCT = "、。，．,.!?！？・…「」『』 　"
 
 
 def is_builtin(model: str) -> bool:
@@ -16,9 +38,70 @@ def is_builtin(model: str) -> bool:
     return bool(model) and "/" not in model and not model.endswith((".onnx", ".tflite"))
 
 
+def quiet_before(levels: list[float], quiet_sec: float, word_sec: float, frame_sec: float = FRAME_SEC) -> bool:
+    """呼ばれる前にひと息あったか。levels は古い順の音の大きさで、最後が反応したコマ
+
+    呼び名は word_sec 以内に言い終わる前提で、最後の word_sec＋quiet_sec の中に、quiet_sec 続く静かなところがあれば通す。
+    「静か」は、呼び名の大きさの 1/4 以下か QUIET_FLOOR 以下。マイクを開いたばかりで足りない分は静かだったとみなす。
+    """
+    if quiet_sec <= 0:
+        return True
+    need = max(1, round(quiet_sec / frame_sec))
+    word = max(1, round(word_sec / frame_sec))
+    levels = list(levels)
+    limit = max(QUIET_FLOOR, max(levels[-word:], default=0.0) * QUIET_RATIO)
+    window = levels[-(word + need):]
+    window = [0.0] * (word + need - len(window)) + window
+    run = 0
+    for level in window:
+        run = run + 1 if level <= limit else 0
+        if run >= need:
+            return True
+    return False
+
+
+def heard_name(text: str, names: list[str]) -> bool:
+    """Whisper が書いた文字に、呼び名が1語として入っているか（「レイアウト」「プレイ」「array」の一部は数えない）"""
+    t = unicodedata.normalize("NFKC", text).lower().strip(_PUNCT)
+    if not t:
+        return False
+    for name in names:
+        n = unicodedata.normalize("NFKC", name).lower()
+        if not n:
+            continue
+        start = 0
+        while (i := t.find(n, start)) >= 0:
+            start = i + 1
+            before, after = t[:i].rstrip(_PUNCT), t[i + len(n):]
+            if after and _KANA_OR_LATIN.match(after):
+                continue
+            if before and _KANA_OR_LATIN.match(before[-1]) and not before.endswith(CALL_PREFIXES):
+                continue
+            return True
+    bare = t.lstrip(_PUNCT)
+    for name in ALONE_NAMES:
+        if bare.startswith(name):
+            rest = bare[len(name):]
+            if not rest or rest[0] in _PUNCT:
+                return True
+    return False
+
+
+class Check:
+    """反応したときの聞き直し1回分。clip は反応したところまでの音、need はそのあと何コマ足してから聞き直すか"""
+
+    def __init__(self, clip: bytes, need: int):
+        self.clip = clip
+        self.need = need
+        self.started = False
+        self.ok = True  # 聞き直せなかったときは、呼ばれたとみなす
+        self.text = ""
+        self.done = threading.Event()
+
+
 class WakeListener:
     def __init__(self, cfg: dict, on_wake: Callable[[], None], on_audio: Callable[[bytes], None],
-                 is_busy: Callable[[], bool], tap=None):
+                 is_busy: Callable[[], bool], tap=None, transcribe=None):
         w = cfg["wake"]
         if not w["model"]:
             raise RuntimeError("wake.model にウェイクワードのモデルを指定してください（README 参照）")
@@ -31,11 +114,17 @@ class WakeListener:
         framework = "tflite" if w["model"].endswith(".tflite") else "onnx"
         self.model = Model(wakeword_models=[w["model"]], inference_framework=framework)
         self.cfg = w
+        self.full_cfg = cfg
         self.on_wake = on_wake
         self.on_audio = on_audio
         self.is_busy = is_busy
         self.stop_flag = threading.Event()
         self.tap = tap  # audio.TapRecorder：キーを押している間の録音にも、このマイクの音を渡す
+        self.transcribe = transcribe
+        # 内蔵の英語の呼び名（hey_jarvis など）は、names の「レイ」と合わないので聞き直さない
+        self.confirm = bool(w.get("confirm")) and not is_builtin(w["model"])
+        if w.get("confirm") and not self.confirm:
+            print("内蔵の呼び名なので、Whisper での聞き直しはしません")
 
     def run(self) -> None:
         import sounddevice as sd
@@ -49,36 +138,97 @@ class WakeListener:
             if self.tap is not None:
                 self.tap.alive = False
 
+    def _score(self, data: bytes) -> float:
+        import numpy as np
+
+        scores = self.model.predict(np.frombuffer(data, dtype=np.int16))
+        return max(scores.values(), default=0)
+
     def _loop(self, stream) -> None:
+        w = self.cfg
+        quiet_sec, word_sec = float(w.get("quiet_before", 0)), float(w.get("word_sec", 1.2))
+        keep = max(1, round((quiet_sec + word_sec) / FRAME_SEC)) + 1
+        levels: deque[float] = deque(maxlen=keep)  # 直前の音の大きさ（前のひと息を見る）
+        recent: deque[bytes] = deque(maxlen=keep)  # 直前の音（聞き直しに渡す）
+        confirm = getattr(self, "confirm", False)
+        after = max(0, round(float(w.get("confirm_after", 0.3)) / FRAME_SEC))
         capturing = None
+        check: Check | None = None
         buf: list[bytes] = []
         while not self.stop_flag.is_set():
             data, _ = stream.read(FRAME)
             data = bytes(data)
             if self.tap is not None and self.tap.recording:
                 self.tap.feed(data)  # キーを押している間は、ウェイクワードを聞かずに録音へ
-                if capturing is not None or buf:
-                    capturing, buf = None, []  # 呼ばれたあとの聞き取りの途中でキーが押された：キーのほうを使う
+                if capturing is not None or buf or check is not None:
+                    capturing, buf, check = None, [], None  # 呼ばれたあとの聞き取りの途中でキーが押された：キーのほうを使う
                     self.model.reset()
                 continue
-            samples = array.array("h", data)
+            level = rms(array.array("h", data))
+            levels.append(level)
+            recent.append(data)
             if capturing is not None:
                 buf.append(data)
-                if capturing.feed(rms(samples)):
+                if check is not None:
+                    if not check.started and len(buf) >= check.need:
+                        self._start_check(check, b"".join(buf[:check.need]))
+                    if check.done.is_set():
+                        if not check.ok:
+                            capturing, buf, check = None, [], None  # 呼び名ではなかった：黙って戻る
+                            self.model.reset()
+                            continue
+                        self.on_wake()
+                        check = None
+                if capturing.feed(level):
                     audio = b"".join(buf)
-                    capturing, buf = None, []
+                    ok = True
+                    if check is not None:  # 聞き取りが先に終わった：聞き直しの答えを待つ
+                        if not check.started:
+                            self._start_check(check, audio)
+                        check.done.wait(CHECK_WAIT)
+                        ok = check.ok
+                        if ok:
+                            self.on_wake()
+                    capturing, buf, check = None, [], None
                     self.model.reset()
-                    self.on_audio(audio)
+                    if ok:
+                        self.on_audio(audio)
                 continue
             if self.is_busy():
                 continue
-            import numpy as np
-
-            scores = self.model.predict(np.frombuffer(data, dtype=np.int16))
-            if max(scores.values(), default=0) >= self.cfg["threshold"]:
-                self.on_wake()
-                capturing = SilenceDetector(FRAME / RATE, silence_sec=self.cfg["silence_sec"], max_sec=self.cfg["max_sec"])
+            if self._score(data) >= w["threshold"]:
+                if not quiet_before(levels, quiet_sec, word_sec):
+                    print("（ウェイクワード：前にひと息が無いので、呼ばれたとはみなしません）")
+                    self.model.reset()
+                    continue
+                capturing = SilenceDetector(FRAME_SEC, silence_sec=w["silence_sec"], max_sec=w["max_sec"])
                 buf = []
+                if confirm:
+                    check = Check(b"".join(recent), after)  # 呼んだ音は聞き直してから知らせる。その間も録り続ける
+                else:
+                    self.on_wake()
+
+    def _start_check(self, check: Check, tail: bytes) -> None:
+        check.started = True
+        threading.Thread(target=self._run_check, args=(check, check.clip + tail), daemon=True).start()
+
+    def _run_check(self, check: Check, frames: bytes) -> None:
+        try:
+            full = getattr(self, "full_cfg", {}) or {}
+            # ヒントの言葉（stt.prompt）は渡さない。ヒントに引っぱられて、雑音を「レイ」と書くことがあるため
+            cfg = {**full, "stt": {**full.get("stt", {}), "prompt": ""}}
+            transcribe = getattr(self, "transcribe", None)
+            if transcribe is None:
+                from .stt import transcribe
+            with tempfile.TemporaryDirectory() as d:
+                check.text = transcribe(save_wav(Path(d) / "wake.wav", frames), cfg)
+            check.ok = heard_name(check.text, self.cfg.get("names") or ["レイ", "Ray"])
+            if not check.ok:
+                print(f"（ウェイクワード：聞き直すと「{check.text}」だったので、呼ばれたとはみなしません）")
+        except Exception as e:  # noqa: BLE001  聞き直せなくても、呼ばれたことにする（呼んでも反応しないよりよい）
+            print(f"ウェイクワードの聞き直しができませんでした：{e}")
+        finally:
+            check.done.set()
 
     def stop(self) -> None:
         self.stop_flag.set()

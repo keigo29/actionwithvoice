@@ -257,6 +257,15 @@ DEFAULTS: dict = {
         # 呼ばれたあと、この秒数黙ったら聞き取りを終える
         "silence_sec": 1.2,
         "max_sec": 15,
+        # 空耳を減らす（2026-12-14）。quiet_before：呼ぶ前のひと息（秒）。文の途中の「レイ」（冷蔵庫など）には反応しない。0 で見ない
+        # word_sec：呼び名を言い終わるまでの長さの目安（秒）。「ヘイ、レイ」のように長い呼び名で反応しにくければ上げる
+        "quiet_before": 0.3,
+        "word_sec": 1.2,
+        # confirm：反応したら、その音を手元の Whisper で文字にし、names のどれかが1語として入っているときだけ呼ばれたとみなす
+        # confirm_after：反応したあと、何秒分の音を足して聞き直すか（呼び名の終わりが切れないように）
+        "confirm": True,
+        "names": ["レイ", "Ray"],
+        "confirm_after": 0.3,
     },
     # usage：Claude（Pro の枠）と Gemini（無料枠）の残りを画面の隅に出す
     # theme：画面の見た目。neon（暗い背景・オレンジの光）／blueprint（明るい設計図風）
