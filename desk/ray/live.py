@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import cmdlog, looks, ownlive, speech
+from . import cmdlog, form, looks, ownlive, speech
 
 JST = timezone(timedelta(hours=9))
 API = "https://generativelanguage.googleapis.com"
@@ -36,7 +36,8 @@ WS = "wss://generativelanguage.googleapis.com"
 # 入る言葉（「カメラで見て」「カメラモード」「これ見て」など）
 START_RE = re.compile(
     r"^(?:ねえ|ねぇ)?[、,\s]*(?:レイ[、,\s]*)?"
-    r"(?:(?:カメラ|かめら)(?:で|を)?(?:見て|みて|つけて|オンにして|オン|起動して|起動)|(?:カメラ|かめら)モード(?:にして|で|開始)?|これ(?:を)?見てて?|手元(?:を)?見てて?)"
+    r"(?:(?:カメラ|かめら)(?:で|を)?(?:見て|みて|つけて|オンにして|オン|起動して|起動)|(?:カメラ|かめら)モード(?:にして|で|開始)?|これ(?:を)?見てて?|手元(?:を)?見てて?"
+    r"|フォーム(?:を)?(?:見て|みて|チェック(?:して)?)|フォームチェック(?:して)?)"
     r"(?:ください|くれる|もらえる|ほしい|欲しい|よ|ね)?[。！!？?\s]*$")  # その言葉だけのとき（「これを見てから…」は普通の頼み）
 
 LIVE_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。今はカメラモードで、持ち主の手元の映像と声が届いています。
@@ -107,6 +108,14 @@ RECALL_TOOL = {"name": "recall_past",
                    "required": ["query"]}}
 
 
+FORM_RE = re.compile(r"フォーム")
+
+
+def wants_form(question: str) -> bool:
+    """「フォーム見て」で入ったか（入ったらすぐ、フォームチェックを始める）"""
+    return bool(FORM_RE.search(question or ""))
+
+
 def tools_for(cfg: dict) -> list:
     """Gemini に渡す道具。過去のメモを渡す recall_past は、[live] recall = true のときだけ。
     身だしなみチェックの道具（looks.py）は [live] looks = true（既定）のとき"""
@@ -115,12 +124,15 @@ def tools_for(cfg: dict) -> list:
         decls.insert(-1, RECALL_TOOL)  # end_session の前に
     if cfg["live"].get("looks", True):
         decls[-1:-1] = looks.LOOK_TOOLS
+    if cfg["live"].get("form", True):  # 筋トレのフォームチェック（form.py）
+        decls[-1:-1] = form.FORM_TOOLS
     return [{"functionDeclarations": decls}]
 
 
 def prompt_for(cfg: dict) -> str:
     """Gemini への指示。身だしなみチェックを使うときは、その進め方を足す"""
-    return LIVE_PROMPT + (looks.LOOK_PROMPT if cfg["live"].get("looks", True) else "")
+    return (LIVE_PROMPT + (looks.LOOK_PROMPT if cfg["live"].get("looks", True) else "")
+            + (form.FORM_PROMPT if cfg["live"].get("form", True) else ""))
 
 
 def tidy(text) -> str:
@@ -408,6 +420,7 @@ class LiveDesk:
         self.gemini = None  # ふつうの Ray の GeminiBrain（枠の取り直しの回数を、同じ無料枠に数える。__main__・server がつなぐ）
         self.usage = LiveUsage(c.get("usage_file") or "~/.ray/live-usage.json", reset_hour=cfg.get("gemini", {}).get("reset_hour", 17))  # 今日どれだけ使ったか（状態の画面に出す）
         self.looks = looks.LocalPhotos(c.get("look_dir") or "~/.ray/looks", c.get("look_keep", 30))
+        self.form_history = form.History(c.get("form_history") or "~/.ray/form-history.jsonl")  # 前回と比べる数字（Mac の中）
 
     def available(self) -> str:
         """使えない理由（使えるなら空）"""
@@ -440,7 +453,7 @@ class LiveDesk:
         def go():
             self.speaker.wait(timeout=15)
             if self.active and self.id == n:
-                self.hub.set(live={"on": True, "id": n}, state="listening", text="カメラで見ています")
+                self.hub.set(live={"on": True, "id": n, "form": wants_form(question)}, state="listening", text="カメラで見ています")
         threading.Thread(target=go, daemon=True).start()
         return said
 
@@ -469,6 +482,8 @@ class LiveDesk:
             return self._look_save(body)
         if what == "look_last":
             return self._look_last()
+        if what == "form":  # 筋トレのフォームチェック（カメラモードの道具・あとで見せる動画）
+            return self._form(body)
         if what == "locate":
             return self._locate(body)
         if what == "box":  # Gemini の枠と Mac の枠を並べた記録（位置のずれを測る。boxes.py）
@@ -667,6 +682,19 @@ class LiveDesk:
         meta = last.get("meta") or {}
         return {"ok": True, "found": True, "photo": last["photo"], "date": str(meta.get("date") or last["name"][:10]),
                 "summary": str(meta.get("summary") or "")}
+
+    def _form(self, body: dict) -> dict:
+        """画面が測った骨組みの点で、フォームを見る。結果を Cmd（文字）と Mac（数字）に残す。
+        speak = true（机の画面の動画）なら、結果をいつもの Ray の声で言う"""
+        if not self.cfg["live"].get("form", True):
+            return {"ok": False, "error": "フォームチェックは止めてあります"}
+
+        def save(p, msg):
+            threading.Thread(target=self.save, args=(p, msg), daemon=True).start()
+        r = form.check(self.cfg, body, self.form_history, save=save)
+        if body.get("speak") and r.get("say"):
+            self.speaker.say(r["say"])
+        return r
 
     def _end(self, body: dict) -> dict:
         """画面から「終わった」が来た。会話を Data/ray に残し、待機に戻す（同じ回は1度だけ）"""
