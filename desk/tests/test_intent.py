@@ -1,7 +1,6 @@
 """振り分けの分類モデル（段階1：見るだけ）：特徴・モデルの読み書き・ルールのラベル・学習のデータ・記録への書き足し"""
 
 import copy
-import csv
 import importlib.util
 import json
 import tempfile
@@ -144,7 +143,7 @@ class DatasetTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             cfg = make_cfg(Path(d))
             self.assertTrue(intent.outside_ok("光の速さは？", cfg))
-            for t in ["3000円のランチ", "a@example.com に送って", "090-1234-5678 に電話", "今月いくら使った？", "明日の予定は？"]:
+            for t in ["3000円のランチ", "a@example.com に送って", "090-1234-5678 に電話", "今月いくら使った？", "明日の予定は？", "食費はいくら？", "最近よく眠れない"]:
                 self.assertFalse(intent.outside_ok(t, cfg), t)
 
 

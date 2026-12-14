@@ -294,6 +294,9 @@ DEFAULTS: dict = {
     # 振り分けの分類モデル（段階1：見るだけ。2026-12-14）。true にすると、モデルの当て（intent・intent_p）を記録に足す。振り分けは変えない
     # model：重みの JSON（python -m ray --intent-train で作る）。空なら ~/.ray/intent/model.json
     "intent": {"enabled": False, "model": ""},
+    # Ray から Kaggle を動かす（段階1：python -m ray --kaggle ...）。username：Kaggle のユーザー名（Dataset と Notebook の名前に使う）
+    # min_accuracy：取ってきたモデルを入れ替えてよい正解率（Kaggle に出していない記録で試す）。鍵は kaggle auth login（Ray は読まない）
+    "kaggle": {"username": "", "min_accuracy": 0.8},
     # n8n などから Ray に話させる受け口（POST http://127.0.0.1:{ui.port}/notify）。token が空なら受け付けない
     # wait_sec：会話の途中なら終わるまで待つ。これより長く待ったら捨てる
     # listen：Mac の外（Tailscale の IP など）からも受けるとき、その IP。受けるのは /notify だけ

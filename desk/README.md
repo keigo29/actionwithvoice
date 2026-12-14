@@ -626,6 +626,25 @@ SF らしさは、次の要素を組み合わせて出しています（映画�
 
 ラベル：`weather`・`search`・`deep_search`・`general`・`chat`・`code`・`cmd_read`・`cmd_write`・`schedule`・`money`・`health`・`pc_op`・`ray_self`
 
+### Kaggle で学習する（段階1：ターミナルから）
+
+`--intent-train` の代わりに、Kaggle で学習させることもできます（`ray/kagglerun.py`。2026-12-14）。特徴の作り方（`ray/intentcore.py`）は Mac と Kaggle で同じものを使います（Ray が `intentcore.py` の中身を Kaggle に送るスクリプトの頭に貼る）。
+
+はじめの設定（1回だけ）：`pip install kaggle` → `kaggle auth login`（Kaggle にログイン。鍵は Ray は読みません）→ `config.toml` の `[kaggle]` に `username` を書く
+
+| コマンド | すること |
+|---|---|
+| `python -m ray --kaggle run intent` | `data-outside.csv` を作り直して非公開の Dataset（`ray-intent-data`）に上げ、非公開の Notebook（`ray-intent-train`）で学習を始める |
+| `python -m ray --kaggle status intent` | 様子を見る（順番待ち・学習中・終わった・失敗） |
+| `python -m ray --kaggle fetch intent` | 結果（`model.json`）を取ってきて、形を検査し、**Kaggle に出していない記録**で正解率を試す（10件に満たなければ全部で。甘めと出ます）。入れ替えはしない |
+| `python -m ray --kaggle use intent` | 試験に通った（`min_accuracy` 以上）モデルに入れ替える。前のモデルは `old/` に3つまで残す |
+| `python -m ray --kaggle rollback intent` | 1つ前のモデルに戻す |
+| `python -m ray --kaggle quota` | Kaggle の GPU の今週の残り |
+
+- Kaggle に上げるのは `data-outside.csv` だけです。持ち主の話・機微な話、お金・体調・予定・Cmd のラベルの行、お金・予定・体・家族の言葉（食費・家賃・病院・彼女 など）、金額・メールアドレス・電話番号を含む行は入りません
+- 取ってきた `model.json` は大きさと形を検査してから読みます。決まった名前（`model.json`・`report.json`）のほかは使いません
+- いまの分類モデル（モデル A）は小さいので、GPU は使いません（`enable_gpu = false`）。進み具合は `~/.ray/training/intent/state.json` に残るので、Ray を起動し直しても続きから見られます
+
 ## OpenCode＋Gemini（Cmd の調べ役・任意）
 
 機微でない Cmd についての質問（「頭痛予報アプリってどういう仕組みだっけ？」「どこなにってどんなアプリ？」「プロジェクト一覧」）は、OpenCode が自分で Cmd を探して読み、画面つきで答えます（`ray/opencode.py`。4〜12秒ほど）。書き換えの頼みは受けません（Aider・Codex へ）。
@@ -749,6 +768,9 @@ python3 -m unittest discover -s tests -t .   # マイク・スピーカーなし
 | `ray/audio.py` | 録音・黙ったら止める判定 |
 | `ray/wake.py` | ウェイクワード |
 | `ray/intent.py` | 振り分けの分類モデル（段階1：見るだけ） |
+| `ray/intentcore.py` | 分類モデルの芯（特徴・モデル・学習。Mac と Kaggle の両方で使う） |
+| `ray/kagglerun.py` | Ray から Kaggle で学習する（上げる・動かす・見る・取ってくる・試験・入れ替え） |
+| `kaggle/intent/train_body.py` | Kaggle で動かすスクリプトの後半 |
 | `ray/ui.py`・`ray/ui/index.html` | 光る円と、場面ごとの絵の画面（http://localhost:8765） |
 | `island/RayIsland.swift` | 右の端の小さな窓（RayIsland）。Ray の /events で様子を受け、頼みは X-Ray: 1 を付けて送る |
 | `ray/screenlog.py` | 共同操作モード：画面のログ（伏せ字・探す・候補・RayScreen.app を動かす）。撮って文字にするのは `screenlog/RayScreen.swift` |

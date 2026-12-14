@@ -14,23 +14,17 @@
 from __future__ import annotations
 
 import csv
-import json
-import math
 import re
-import unicodedata
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
 from . import pcops
+from .intentcore import LABELS, IntentModel, features, fit_model  # noqa: F401（ほかの部品とテストが使う）
 from .route import (AMOUNT_RE, CMD_TOPIC_RE, DEEP_SEARCH_RE, EDIT_RE, MONEY_ASK_RE, MONEY_REPORT_RE,
                     NEAR_RE, PERSONAL_ID_RE, RAY_SELF_RE, SCHEDULE_RE, SEARCH_RE, TODO_ASK_RE, WRITE_ASK_RE,
                     health_kinds, is_chat, is_code, is_sensitive, is_weather, maybe_owner, owns, personal)
 
-LABELS = ("weather", "search", "deep_search", "general", "chat", "code", "cmd_read", "cmd_write",
-          "schedule", "money", "health", "pc_op", "ray_self")
-NGRAMS = (1, 2, 3)
-MAX_MODEL_BYTES = 30 * 1024 * 1024
 FIELDS = ["datetime", "question", "brain", "why", "rule", "label", "check"]
 
 # 直後にこう言い直したら、前の振り分けが外れていたかもしれない
@@ -44,64 +38,6 @@ GENERIC_BRAINS = {"local", "gemini"}  # なんでも答える頭。ルールと�
 
 
 # ------------------------------------------------------------ 特徴とモデル
-def features(text: str) -> dict[str, float]:
-    """文 → 1〜3文字の並びの数（長さ1にそろえる）。学習と判定で同じものを使う"""
-    t = unicodedata.normalize("NFKC", text.split("（今の質問）\n")[-1]).lower().strip()
-    t = re.sub(r"\s+", " ", t)
-    t = f"^{t}$"
-    counts: Counter[str] = Counter()
-    for n in NGRAMS:
-        for i in range(len(t) - n + 1):
-            counts[t[i:i + n]] += 1
-    norm = math.sqrt(sum(v * v for v in counts.values())) or 1.0
-    return {k: v / norm for k, v in counts.items()}
-
-
-class IntentModel:
-    """JSON の重み：{"v":1, "labels":[...], "bias":[...], "weights":{"並び":[ラベルごとの重み]}}"""
-
-    def __init__(self, labels: list[str], bias: list[float], weights: dict[str, list[float]], meta: dict | None = None):
-        self.labels, self.bias, self.weights, self.meta = labels, bias, weights, meta or {}
-
-    @classmethod
-    def load(cls, path: str | Path) -> "IntentModel":
-        path = Path(path).expanduser()
-        if path.stat().st_size > MAX_MODEL_BYTES:
-            raise ValueError("モデルのファイルが大きすぎます")
-        d = json.loads(path.read_text(encoding="utf-8"))
-        labels, bias, weights = d.get("labels"), d.get("bias"), d.get("weights")
-        if d.get("v") != 1 or not isinstance(labels, list) or not isinstance(weights, dict):
-            raise ValueError("モデルの形が違います")
-        if any(x not in LABELS for x in labels) or not isinstance(bias, list) or len(bias) != len(labels):
-            raise ValueError("モデルのラベルが違います")
-        n = len(labels)
-        for k, w in weights.items():
-            if not isinstance(k, str) or not isinstance(w, list) or len(w) != n:
-                raise ValueError("モデルの重みの形が違います")
-        return cls(labels, [float(b) for b in bias], {k: [float(x) for x in w] for k, w in weights.items()}, d.get("meta"))
-
-    def save(self, path: str | Path) -> Path:
-        path = Path(path).expanduser()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        w = {k: [round(x, 4) for x in v] for k, v in self.weights.items()}
-        data = {"v": 1, "labels": self.labels, "bias": [round(b, 4) for b in self.bias], "weights": w, "meta": self.meta}
-        path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        return path
-
-    def predict(self, text: str) -> tuple[str, float]:
-        """いちばん当てはまるラベルと、その確からしさ（0〜1）"""
-        z = list(self.bias)
-        for k, v in features(text).items():
-            w = self.weights.get(k)
-            if w:
-                for i, x in enumerate(w):
-                    z[i] += x * v
-        top = max(z)
-        e = [math.exp(x - top) for x in z]
-        i = max(range(len(z)), key=z.__getitem__)
-        return self.labels[i], e[i] / sum(e)
-
-
 def model_path(cfg: dict) -> Path:
     from .chats import ray_home
 
@@ -262,12 +198,17 @@ def merge(old: list[dict], new: list[dict]) -> list[dict]:
 
 # 中身が持ち主のデータの話になるラベル。文に持ち主の言葉が無くても、外には出さない
 PRIVATE_LABELS = {"money", "health", "schedule", "cmd_read", "cmd_write"}
+# 外に出すかどうかだけに使う、お金・予定・体の言葉（振り分けのルールより広く取る。「食費はいくら」は振り分けでは調べものになる）
+PRIVATE_WORDS_RE = re.compile(r"食費|生活費|家賃|光熱費|給料|給与|ボーナス|貯金|貯蓄|口座|残高|クレジット|カード|ローン|借金|税金|保険"
+                              r"|支払|払った|買った|予定|スケジュール|約束|病院|薬|体重|体調|睡眠|寝た|起きた|気分|彼女|彼氏|家族|母|父")
 
 
 def outside_ok(text: str, cfg: dict, label: str = "") -> bool:
     """Mac の外（Kaggle）に出してよい文か：持ち主の話・機微な話・個人を特定できそうなもの・金額は出さない"""
     cmd_dir = cfg.get("cmd_dir", "")
-    if label in PRIVATE_LABELS or rule_label(text, cfg) in PRIVATE_LABELS:
+    if label in PRIVATE_LABELS or rule_label(text, cfg) in PRIVATE_LABELS or PRIVATE_WORDS_RE.search(text):
+        return False
+    if MONEY_ASK_RE.search(text) or TODO_ASK_RE.search(text) or health_kinds(text):
         return False
     return not (maybe_owner(text, cmd_dir) or personal(text) or is_sensitive(text)
                 or PERSONAL_ID_RE.search(text) or AMOUNT_RE.search(text))
@@ -288,68 +229,22 @@ def make_dataset(cfg: dict) -> tuple[Path, Path, int, int]:
 # ------------------------------------------------------------ 学習（Mac で。scikit-learn が要る）
 def train(cfg: dict, min_count: int = 2, seed: int = 0) -> tuple[Path, str]:
     """data.csv の label で学習して、モデルの JSON と、結果のまとめ（文）を返す"""
-    try:
-        from sklearn.feature_extraction import DictVectorizer
-        from sklearn.linear_model import LogisticRegression
-        from sklearn.metrics import classification_report
-        from sklearn.model_selection import train_test_split
-    except ImportError as e:
-        raise RuntimeError("学習には scikit-learn が要ります（pip install scikit-learn）") from e
+    import importlib.util
 
+    if importlib.util.find_spec("sklearn") is None:
+        raise RuntimeError("学習には scikit-learn が要ります（pip install scikit-learn）")
     rows = [r for r in read_csv(data_dir(cfg) / "data.csv") if r.get("label") in LABELS]
     if len(rows) < 20:
         raise RuntimeError(f"ラベルのついた行が{len(rows)}件しかありません（20件以上にしてから学習してください）")
     texts, ys = [r["question"] for r in rows], [r["label"] for r in rows]
-    counts = Counter(ys)
-    # 数え直し用に2割を取っておく（1件しかないラベルは全部学習に回す）
-    can_split = [i for i, y in enumerate(ys) if counts[y] >= 2]
-    test_idx: set[int] = set()
-    if len(can_split) >= 10:
-        _, test = train_test_split(can_split, test_size=0.2, random_state=seed,
-                                   stratify=[ys[i] for i in can_split] if min(counts[ys[i]] for i in can_split) >= 5 else None)
-        test_idx = set(test)
-    tr = [i for i in range(len(ys)) if i not in test_idx]
-
-    def fit(idx):
-        df: Counter[str] = Counter()
-        for i in idx:
-            df.update(features(texts[i]).keys())
-        keep = {k for k, c in df.items() if c >= min_count}
-        vec = DictVectorizer()
-        x = vec.fit_transform([{k: v for k, v in features(texts[i]).items() if k in keep} for i in idx])
-        # 正則化は弱め（C=10）。scikit-learn 1.10 からは alpha=1/C で渡す
-        strength = {"alpha": 0.1} if "alpha" in LogisticRegression().get_params() else {"C": 10.0}
-        clf = LogisticRegression(max_iter=2000, **strength)
-        clf.fit(x, [ys[i] for i in idx])
-        return vec, clf
-
-    def to_model(vec, clf) -> IntentModel:
-        labels = list(clf.classes_)
-        coef = clf.coef_ if len(labels) > 2 else [[-c for c in clf.coef_[0]], list(clf.coef_[0])]
-        bias = list(clf.intercept_) if len(labels) > 2 else [-clf.intercept_[0], clf.intercept_[0]]
-        names = vec.get_feature_names_out()
-        weights = {}
-        for j, name in enumerate(names):
-            w = [float(coef[i][j]) for i in range(len(labels))]
-            if max(abs(x) for x in w) >= 1e-3:
-                weights[str(name)] = w
-        return IntentModel(labels, [float(b) for b in bias], weights)
-
-    report = ""
-    if test_idx:
-        vec, clf = fit(tr)
-        m = to_model(vec, clf)
-        test = sorted(test_idx)
-        pred = [m.predict(texts[i])[0] for i in test]
-        report = classification_report([ys[i] for i in test], pred, zero_division=0)
-    vec, clf = fit(range(len(ys)))  # 本番のモデルは全部で学習し直す
-    model = to_model(vec, clf)
-    model.meta = {"rows": len(ys), "labels": dict(counts), "trained": datetime.now().isoformat(timespec="seconds")}
+    model, report, n_test = fit_model(texts, ys, min_count, seed)
+    model.meta["trained"] = datetime.now().isoformat(timespec="seconds")
+    model.meta["where"] = "mac"
     path = model.save(model_path(cfg))
     summary = [f"学習しました：{len(ys)}件・並び{len(model.weights)}種類 → {path}",
-               "ラベルごとの件数：" + "、".join(f"{k} {v}" for k, v in counts.most_common())]
+               "ラベルごとの件数：" + "、".join(f"{k} {v}" for k, v in Counter(ys).most_common())]
     if report:
-        summary += [f"取っておいた{len(test_idx)}件で数え直した結果：", report]
+        summary += [f"取っておいた{n_test}件で数え直した結果：", report]
     else:
         summary.append("件数が少ないので、数え直しはしていません")
     return path, "\n".join(summary)

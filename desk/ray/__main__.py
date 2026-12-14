@@ -593,6 +593,8 @@ def main(argv=None) -> int:
     p.add_argument("--intent-data", action="store_true", help="振り分けの分類モデル：記録から学習のデータを作る（~/.ray/intent/）")
     p.add_argument("--intent-train", action="store_true", help="振り分けの分類モデル：data.csv で学習する（scikit-learn が要る）")
     p.add_argument("--intent-check", action="store_true", help="振り分けの分類モデル：ルールとモデルの食い違いを見る")
+    p.add_argument("--kaggle", nargs="+", metavar="ACTION",
+                   help="Kaggle で学習する：run|status|fetch|use|rollback [intent]・quota（ray/kagglerun.py）")
     p.add_argument("--sync-workstation", metavar="DIR", help="Workstation のチェックアウトから、図を描く部分を写し直す")
     p.add_argument("--server", action="store_true", help="サーバーの Ray として動く（マイク・スピーカーを使わず、iPhone の画面から使う）")
     a = p.parse_args(argv)
@@ -614,6 +616,9 @@ def main(argv=None) -> int:
         from . import promptcheck
         print(promptcheck.run(cfg, a.days or 7))
         return 0
+    if a.kaggle:
+        from . import kagglerun
+        return kagglerun.main(cfg, a.kaggle)
     if a.intent_data or a.intent_train or a.intent_check:
         from . import intent
         if a.intent_data:
