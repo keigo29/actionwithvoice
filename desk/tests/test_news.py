@@ -115,6 +115,15 @@ class VoiceTest(unittest.TestCase):
         self.assertLess(text.index("大事な一般ニュース"), text.index("お知らせです"))
         self.assertIn("選んでいる用語", text)
 
+    def test_screen_highlights_spoken_row(self):
+        import json
+        parts = news.voice_scenes(self._root(["Atom"]), shared=self._shared())
+        for line, sentence in parts:
+            self.assertTrue(line.startswith("@画面 table "), line)
+            d = json.loads(line.split(" ", 2)[2])
+            for i in d["highlight"]:
+                self.assertIn(d["rows"][i][1], sentence.replace("Atomの", "Atom の"))
+
     def test_other_source_when_no_term_hit(self):
         text = "".join(news.voice_digest(self._root([]), shared=self._shared()))
         self.assertIn("開発の記事の新着", text)

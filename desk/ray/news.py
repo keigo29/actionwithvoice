@@ -253,8 +253,14 @@ def _has_latin(s: str) -> bool:
 
 
 def voice_digest(root: Path, shared: "News | None" = None, general: int = 3) -> list[str]:
+    """声のニュースで話す文だけを返す（取れなければ空）"""
+    return [s for _, s in voice_scenes(root, shared, general)]
+
+
+def voice_scenes(root: Path, shared: "News | None" = None, general: int = 3) -> list[tuple[str, str]]:
     """声のニュース：重要な一般ニュースを先に話し、そのあとに、選んだ用語の知らせと別の出どころの新着を話す。
-    重要度は RSS に無いので、一般の出どころ（NHK など）の新しいものを上から数件とする。話す文を返す（取れなければ空）"""
+    重要度は RSS に無いので、一般の出どころ（NHK など）の新しいものを上から数件とする。
+    [(画面の指示の行, 話す文)] を返す。画面は見出しの表で、いま話している行が光る（取れなければ空）"""
     settings = read_settings(root)
     data = (shared or SHARED).get(settings)
     items = data["items"]
@@ -262,29 +268,40 @@ def voice_digest(root: Path, shared: "News | None" = None, general: int = 3) -> 
         return []
     pick = lambda xs: sorted(xs, key=lambda i: _has_latin(i["title"]))  # noqa: E731 英字の見出しは後ろへ（sorted は安定）
     gen = [i for i in items if i["url"] in GENERAL_URLS]
-    out, used = [], set()
+    out, used, rows = [], set(), []  # out は (話す文, 光らせる行。無ければ None)
+
+    def say(item: dict) -> None:
+        rows.append([item["source"], item["title"][:60]])
+        out.append((_voiceable(item["title"]) + "。", len(rows) - 1))
+
     if gen:
         top = pick(gen[:8])[:general]
-        out.append("主なニュースです。")
+        out.append(("主なニュースです。", None))
         for i in top:
             used.add(i["link"])
-            out.append(_voiceable(i["title"]) + "。")
+            say(i)
     terms = [i for i in items if i["hit"] and i["link"] not in used]
     if terms:
         t = terms[0]
-        out.append(f"お知らせです。選んでいる用語の{_voiceable(t['hit'][0])}に関する記事が{len(terms)}件あります。")
-        out.append(_voiceable(t["title"]) + "。")
+        out.append((f"お知らせです。選んでいる用語の{_voiceable(t['hit'][0])}に関する記事が{len(terms)}件あります。", None))
+        say(t)
         used.add(t["link"])
     else:
         other = [i for i in items if i["url"] not in GENERAL_URLS and i["link"] not in used]
         if other:
             o = pick(other[:6])[0]
-            out.append(f"お知らせです。{_voiceable(o['source'])}の新着です。")
-            out.append(_voiceable(o["title"]) + "。")
+            out.append((f"お知らせです。{_voiceable(o['source'])}の新着です。", None))
+            say(o)
     if not out:
         return []
-    out.append("続きは、画面のニュースで見られます。")
-    return out
+    out.append(("続きは、画面のニュースで見られます。", None))
+    import json
+
+    def line(hl: int | None) -> str:
+        return "@画面 table " + json.dumps({"title": "ニュース", "columns": ["出どころ", "見出し"], "rows": rows,
+                                         "highlight": [] if hl is None else [hl]}, ensure_ascii=False)
+
+    return [(line(hl), s) for s, hl in out]
 
 
 def export_json(root: Path, data: dict, now: dt.datetime | None = None) -> Path:
