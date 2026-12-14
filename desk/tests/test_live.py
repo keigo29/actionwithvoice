@@ -39,7 +39,7 @@ def live_cfg(tmp, **over):
     c["gemini"]["api_key"] = "real-key"
     c["live"].update(look_dir=str(Path(tmp) / "looks"), photo_dir=str(Path(tmp) / "photos"),
                      usage_file=str(Path(tmp) / "live-usage.json"),
-                     locate_miss_dir=str(Path(tmp) / "locate-miss"))  # ~/.ray に書かない
+                     locate_miss_dir=str(Path(tmp) / "locate-miss"), form_history=str(Path(tmp) / "form.jsonl"))  # ~/.ray に書かない
     c["live"].update(over)
     return c
 
@@ -80,7 +80,7 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(s["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Kore")
         self.assertEqual(s["generationConfig"]["mediaResolution"], "MEDIA_RESOLUTION_LOW")
         self.assertEqual([f["name"] for f in s["tools"][0]["functionDeclarations"]], ["save_memo", "point_at", "show_steps", "add_todo", "find_object",
-                          "look_check", "look_angles", "look_result", "look_compare", "recheck_later", "end_session"])
+                          "look_check", "look_angles", "look_result", "look_compare", "recheck_later", "form_check", "end_session"])
         self.assertIn("point_at", s["systemInstruction"]["parts"][0]["text"])
         self.assertEqual(s["contextWindowCompression"], {"slidingWindow": {}})  # 映像つきでも長く続ける
         self.assertEqual(s["sessionResumption"], {"handle": "h1"})
@@ -93,7 +93,7 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(names, ["save_memo", "point_at", "show_steps", "add_todo", "find_object", "end_session"])
         # 予定・クローゼットを渡すのは身だしなみチェックだけ（2026-12-09 に許可）。looks を切れば道具ごと消える
         with tempfile.TemporaryDirectory() as d:
-            off = [f["name"] for f in live.tools_for(live_cfg(d, looks=False))[0]["functionDeclarations"]]
+            off = [f["name"] for f in live.tools_for(live_cfg(d, looks=False, form=False))[0]["functionDeclarations"]]
         self.assertEqual(off, names)
         box = live.TOOLS[0]["functionDeclarations"][1]["parameters"]["properties"]["items"]["items"]["properties"]["box_2d"]
         self.assertEqual(box["items"], {"type": "INTEGER"})
@@ -136,7 +136,7 @@ class DeskTest(unittest.TestCase):
         d = self.desk()
         d.start("カメラで見て")
         self.wait_live()
-        self.assertEqual(self.hub.state["live"], {"on": True, "id": 1})
+        self.assertEqual(self.hub.state["live"], {"on": True, "id": 1, "form": False})
         self.assertIn("カメラで見ますね", self.sp.said[0])
         self.assertTrue(d.active)
 
