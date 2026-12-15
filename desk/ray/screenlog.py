@@ -91,6 +91,12 @@ SCREEN_Q_RE = re.compile(
     r"|あの(?:エラー|画面|ページ|サイト|記事|表|コード|ファイル|メッセージ|ウィンドウ|ログ|警告)"
     r"|画面(?:に|で)(?:出て|映って|表示されて|見て)"
     r"|画面の(?:ログ|記録)(?:から|を|で|に)")
+# 「今何の画面見てる？」：いま前面にある画面のこと。言葉では探さず、直近の窓をそのまま渡す
+NOW_Q_RE = re.compile(
+    r"(?:今|いま)(?!日)[^。？?]{0,10}?"
+    r"(?:見て(?:い)?る|開いて(?:い)?る|読んで(?:い)?る|映って(?:い)?る|出て(?:い)?る|表示されて(?:い)?る|やって(?:い)?る|作業して(?:い)?る)"
+    r"|(?:今|いま)の画面|(?:何|なん|どこ)の画面")
+NOW_SEC = 600
 _SINCE_RES = [
     (re.compile(r"(\d+)分前"), lambda m: int(m[1]) * 60 + 300),
     (re.compile(r"昨日|きのう"), None),
@@ -104,13 +110,15 @@ _ERROR_RE = re.compile(r"(?i)error|exception|traceback|failed|fatal|エラー|�
 
 
 def wants(text: str) -> bool:
-    return bool(SCREEN_Q_RE.search(text))
+    return bool(SCREEN_Q_RE.search(text) or NOW_Q_RE.search(text))
 
 
 def query_of(text: str, now: dt.datetime | None = None) -> tuple[list[str], float, float]:
     """質問から、探す言葉と時間の範囲（UNIX 秒）"""
     now = now or dt.datetime.now()
     end = now.timestamp()
+    if NOW_Q_RE.search(text) and not SCREEN_Q_RE.search(text):
+        return [], end - NOW_SEC, end  # 新しい窓から順に
     since = end - 2 * 3600
     for r, v in _SINCE_RES:
         m = r.search(text)
@@ -281,13 +289,34 @@ SCREEN_RULES = ("答え方：画面のログは、持ち主が自分の Mac で�
                 "くわしい中身（エラーの全文・表・手順）は、画面の場面に回してください。")
 
 
-def context(snips: list[dict]) -> str:
+def now_note(text: str) -> str:
+    """「今何の画面見てる？」のとき、記録係のいまの様子を1文にする（前面の画面を記録しているか）。それ以外は空"""
+    if CURRENT is None or not NOW_Q_RE.search(text) or SCREEN_Q_RE.search(text):
+        return ""
+    try:
+        st = CURRENT.status()
+    except Exception:  # noqa: BLE001
+        return ""
+    app = f"（{st.app}）" if st.app else ""
+    if st.state == "rec":
+        return f"いま前面にある画面{app}は記録しています。ログのいちばん新しい窓が、いま見ている画面です。"
+    if st.state == "excluded":
+        why = REASON_JA.get(st.reason, "記録しない画面")
+        return f"いま前面にある画面{app}は、{why}なので記録していません。中身は分かりません。"
+    if st.state == "paused":
+        return "いまは画面の記録を止めているので、前面の画面は分かりません。"
+    return "いまは画面を記録していない（休み中）ので、前面の画面は分かりません。"
+
+
+def context(snips: list[dict], note: str = "") -> str:
     parts = []
     for s in snips:
         when = dt.datetime.fromtimestamp(s["ts"]).strftime("%m/%d %H:%M")
         head = f"[{when} {s['app']}「{s['title']}」{(' ' + s['url']) if s['url'] else ''}]"
         parts.append(head + "\n" + s["text"])
-    return "（画面のログ）\n" + "\n\n".join(parts) + "\n\n" + SCREEN_RULES
+    now = (f"（いまの様子）\n{note}\nいまの画面を聞かれたら、まずこの様子を言い、そのあと、ログの新しい窓を「その前に見ていた画面」として答えてください。\n\n"
+           if note else "")
+    return now + "（画面のログ）\n" + "\n\n".join(parts) + "\n\n" + SCREEN_RULES
 
 
 # ---------------------------------------------------------------- 動かす係（RayScreen.app と、届いた文字の取り込み）

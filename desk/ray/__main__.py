@@ -459,8 +459,9 @@ def run(cfg: dict, use_ui: bool) -> None:
         threading.Thread(target=wl.run, daemon=True).start()
         print("ウェイクワードで呼べます")
 
+    hotkeys = []  # 話すキーのほかに見るキーの組み合わせ（pynput の HotKey）。下の1つの Listener で見る
     if show and cfg["screen"].get("enabled", False):
-        sl = start_screenlog(cfg, hub, assistant)
+        sl = start_screenlog(cfg, hub, assistant, hotkeys=hotkeys)
         if sl is not None:
             local["screen"] = lambda d: screen_switch(sl, d)  # RayIsland・画面からの入り切り
     if show and cfg["ui"].get("island", True):
@@ -469,13 +470,27 @@ def run(cfg: dict, use_ui: bool) -> None:
     ptt = PushToTalk(assistant, recorder, stuck_file=log)
     is_hotkey = key_matcher(cfg["hotkey"])
 
+    listener = None
+
+    def feed(key, down: bool) -> None:
+        if not hotkeys or listener is None:
+            return
+        k = listener.canonical(key)
+        for hk in hotkeys:
+            try:
+                hk.press(k) if down else hk.release(k)
+            except Exception as e:  # noqa: BLE001 組み合わせのキーで、話すキーを止めない
+                print(f"キーの組み合わせを見られませんでした：{e}")
+
     def on_press(key):
         if is_hotkey(key):
             ptt.press()
+        feed(key, True)
 
     def on_release(key):
         if is_hotkey(key):
             ptt.release()
+        feed(key, False)
 
     print(f"「{cfg['hotkey']}」キーを押している間に話してください（終わるときは Ctrl+C）")
     sfx.play("boot", wait=3)  # 起動の音（作り終わるのを少しだけ待つ）。名乗りはしない
@@ -486,8 +501,10 @@ def run(cfg: dict, use_ui: bool) -> None:
             print("おしまい")
 
 
-def start_screenlog(cfg: dict, hub, assistant, keyboard_mod=None):
-    """共同操作モード：画面のログを始め、止める・再開するキーを付ける（机の Ray だけ）"""
+def start_screenlog(cfg: dict, hub, assistant, keyboard_mod=None, hotkeys: list | None = None):
+    """共同操作モード：画面のログを始め、止める・再開するキーを付ける（机の Ray だけ）
+    キーは hotkeys に足し、話すキーと同じ Listener で見る。GlobalHotKeys で2つ目の Listener を立てると、
+    2つのスレッドが同時にキーボードの入力方式を問い合わせ、macOS に Python ごと落とされる（SIGABRT・2026-12-15）"""
     from . import screenlog
     try:
         sl = screenlog.ScreenLog(cfg, hub)
@@ -508,7 +525,11 @@ def start_screenlog(cfg: dict, hub, assistant, keyboard_mod=None):
                 paused = sl.toggle()
                 print("画面の記録を止めました" if paused else "画面の記録を再開しました")
                 assistant.sfx.play("ack")
-            keyboard_mod.GlobalHotKeys({key: flip}).start()
+            # キーの知らせの中では何もしない（音を鳴らすと、キーの監視が止まることがある。PushToTalk を参照）
+            hk = keyboard_mod.HotKey(keyboard_mod.HotKey.parse(key),
+                                     lambda: threading.Thread(target=flip, daemon=True, name="screen-key").start())
+            if hotkeys is not None:
+                hotkeys.append(hk)
         except Exception as e:  # noqa: BLE001
             print(f"画面の記録を止めるキー（{key}）を付けられませんでした：{e}")
     print(f"共同操作モード：画面を文字で記録します（{key} か「画面の記録を止めて」で止まる）")

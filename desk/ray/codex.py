@@ -127,7 +127,7 @@ def work_dir(cfg: dict, where: str = "self") -> Path | None:
     return self_dir(cfg)
 
 
-def build_command(cfg: dict, where: str = "self", read_only: bool = False) -> list[str]:
+def build_command(cfg: dict, where: str = "self", read_only: bool = False, ops: set[str] | None = None) -> list[str]:
     c = cfg["codex"]
     me = work_dir(cfg, where)
     cmd = [c["bin"], "exec", "--skip-git-repo-check", "--color", "never", "--ephemeral",
@@ -150,6 +150,9 @@ def build_command(cfg: dict, where: str = "self", read_only: bool = False) -> li
         cmd += ["-m", c["model"]]
     if c.get("effort"):
         cmd += ["-c", f'model_reasoning_effort="{c["effort"]}"']
+    if ops:
+        from .pcops import codex_args
+        cmd += codex_args(cfg, ops)[1]  # ブラウザの道具（その回だけ）
     return cmd + ["-"]  # 指示は標準入力から
 
 
@@ -277,7 +280,8 @@ class CodexBrain:
         self.wrote: list[str] = []  # 最後に Cmd に書いたファイル（ログ用）
 
     def ask(self, text: str, on_text: Callable[[str], None], history: list[tuple[str, str]] | None = None,
-            where: str = "self", data: str = "", files: dict[str, str] | None = None) -> Result:
+            where: str = "self", data: str = "", files: dict[str, str] | None = None,
+            ops: set[str] | None = None) -> Result:
         self.limited, self.wrote = False, []
         me = work_dir(self.cfg, where)
         if not me:  # 作業してよいフォルダが無い
@@ -297,6 +301,9 @@ class CodexBrain:
         if question:
             head += "".join(f"\n（レイが先に読んだファイル：{rel}）\n{body}\n" for rel, body in files.items()) or \
                 "\n（レイが先に読んだファイルはありません。必要なものを探して読む）\n"
+        if ops:
+            from .pcops import codex_args
+            head += codex_args(self.cfg, ops)[0]
         if data:
             head += f"\n持ち主の記録（レイが Cmd から読んだもの。これを元に答える。数は書いてあるものをそのまま使う）：\n{data}\n"
         prompt = head + screen + (f"\n（ここまでのやり取り）\n{lines}\n" if lines else "") + f"\n（今の頼み）\n{text}\n"
@@ -310,7 +317,7 @@ class CodexBrain:
         started = time.monotonic()
         progress.step("Codex に頼みました" + ("（ファイルを見て作業します。終わるまで途中は見えません）" if where == "cmd" else ""))
         try:
-            proc = self.popen(build_command(self.cfg, where, read_only=question), cwd=str(me),
+            proc = self.popen(build_command(self.cfg, where, read_only=question, ops=ops), cwd=str(me),
                               env=clean_env(), text=True,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:

@@ -38,10 +38,17 @@ class MaskTest(unittest.TestCase):
 
 class QueryTest(unittest.TestCase):
     def test_wants(self):
-        for q in ["さっき見てたやつ何だっけ", "あのエラーの直し方は？", "さっきブラウザで開いてたページの値段", "画面に出てたエラーを教えて"]:
+        for q in ["さっき見てたやつ何だっけ", "あのエラーの直し方は？", "さっきブラウザで開いてたページの値段", "画面に出てたエラーを教えて",
+                  "今何の画面見てる?", "いま開いてるページは何？", "今の画面を説明して"]:
             self.assertTrue(screenlog.wants(q), q)
-        for q in ["今日の天気は？", "さっきの話の続き", "画面を閉じて", "エラーの意味を教えて"]:
+        for q in ["今日の天気は？", "さっきの話の続き", "画面を閉じて", "エラーの意味を教えて", "今日の予定は？", "今何時？"]:
             self.assertFalse(screenlog.wants(q), q)
+
+    def test_now_question_takes_latest_windows(self):
+        now = dt.datetime(2026, 12, 15, 21, 14)
+        words, since, end = screenlog.query_of("今何の画面見てる?", now)
+        self.assertEqual(words, [])
+        self.assertEqual(end - since, screenlog.NOW_SEC)
 
     def test_query_words_and_time(self):
         now = dt.datetime(2026, 12, 13, 15, 0)
@@ -284,3 +291,90 @@ class VoiceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScreenHotkeyTest(unittest.TestCase):
+    """止める・再開するキーは、2つ目の Listener（GlobalHotKeys）を立てず、話すキーの Listener で見る"""
+
+    def test_hotkey_joins_main_listener(self):
+        import threading
+        from pynput import keyboard
+        from ray import __main__ as main
+
+        class FakeLog:
+            paused = False
+
+            def start(self):
+                pass
+
+            def stop(self):
+                pass
+
+            def toggle(self):
+                self.paused = not self.paused
+                return self.paused
+
+        class FakeKeyboard:
+            HotKey = keyboard.HotKey
+
+            class GlobalHotKeys:
+                def __init__(self, *a, **k):
+                    raise AssertionError("2つ目の Listener を立てた")
+
+        flipped = threading.Event()
+
+        class Sfx:
+            def play(self, name):
+                flipped.set()
+
+        class A:
+            sfx = Sfx()
+
+        fake = FakeLog()
+        orig = screenlog.ScreenLog
+        screenlog.ScreenLog = lambda cfg, hub: fake
+        try:
+            hotkeys = []
+            sl = main.start_screenlog({"screen": {"hotkey": "<ctrl>+<alt>+s"}}, None, A(), keyboard_mod=FakeKeyboard,
+                                      hotkeys=hotkeys)
+        finally:
+            screenlog.ScreenLog = orig
+            screenlog.CURRENT = None
+        self.assertIs(sl, fake)
+        self.assertEqual(len(hotkeys), 1)
+        for k in (keyboard.Key.ctrl, keyboard.Key.alt, keyboard.KeyCode.from_char("s")):
+            hotkeys[0].press(k)
+        self.assertTrue(flipped.wait(2))
+        self.assertTrue(fake.paused)
+
+
+class NowNoteTest(unittest.TestCase):
+    """「今何の画面見てる？」：記録係のいまの様子を添える"""
+
+    def tearDown(self):
+        screenlog.CURRENT = None
+
+    def note(self, state, reason="", app="", text="今何の画面見てる?"):
+        class Fake:
+            def status(self):
+                return screenlog.Status(state, reason, app)
+        screenlog.CURRENT = Fake()
+        return screenlog.now_note(text)
+
+    def test_excluded_browser_says_not_recorded(self):
+        n = self.note("excluded", "browser")
+        self.assertIn("記録していません", n)
+        self.assertIn("プライベートか確かめられないブラウザ", n)
+
+    def test_rec_says_newest_is_current(self):
+        self.assertIn("いちばん新しい窓", self.note("rec", app="Code"))
+
+    def test_only_for_now_questions(self):
+        self.assertEqual(self.note("rec", text="さっき見てたやつ何だっけ"), "")
+        screenlog.CURRENT = None
+        self.assertEqual(screenlog.now_note("今何の画面見てる?"), "")
+
+    def test_context_puts_note_first(self):
+        ctx = screenlog.context([{"ts": 0, "app": "Code", "title": "t", "url": "", "text": "x"}], "いま前面は記録していません。")
+        self.assertTrue(ctx.startswith("（いまの様子）"))
+        self.assertNotIn("いまの様子", screenlog.context([]))

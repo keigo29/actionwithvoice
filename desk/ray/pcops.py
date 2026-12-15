@@ -15,7 +15,8 @@ from pathlib import Path
 
 VSCODE_RE = re.compile(r"vs ?code|visual studio code|(?:vs|ブイエス|ヴイエス|v s) ?(?:コード|code)", re.I)
 BROWSER_RE = re.compile(
-    r"ブラウザ[でをに]|(?:サイト|ホームページ|ウェブページ|webページ)(?:を開|を操作|で操作|にアクセス|に入力|でログイン)"
+    r"ブラウザー?[でをに]|(?:サイト|ホームページ|ウェブページ|webページ)(?:を開|を操作|で操作|にアクセス|に入力|でログイン)"
+    r"|の(?:ホームページ|ウェブページ|webページ|ページ|サイト)を(?:開|出|表示|見せ)"
     r"|フォーム(?:に|を|の)?(?:入力|記入|埋め|送信)|(?:chrome|クローム)で", re.I)
 
 # 使わせる道具。ページの中でコードを実行するもの・PC のファイルを送るものは入れない
@@ -27,6 +28,7 @@ BROWSER_DENY = [f"mcp__playwright__browser_{n}" for n in ("evaluate", "run_code_
 BROWSER_PROMPT = """
 ブラウザの操作（mcp__playwright__ の道具）
 - Ray 専用の Chrome を操作する。開いたままなので、前の続きは、まず画面を読んで（snapshot）確かめる
+- 「〇〇のページを出して」でアドレスが分からないときは、https://www.google.com/search?q=〇〇 を開いて、公式らしいものを選んで開く。開いたら、どのページを開いたかを1文で言う
 - 送信、購入、予約、申し込み、削除、投稿、解約など、取り消しにくいボタンを押す前、Enter で送る前は、必ず「確認です。」で聞く。何をどこに送るかを言う。持ち主が「はい」と言うまで押さない
 - パスワード、カード番号、口座番号、暗証番号、認証コードは入力しない。ログインは持ち主にこの Chrome でしてもらう
 - 氏名、住所、電話番号、メールは、持ち主がその頼みで言ったか、入力してよいと言ったものだけ入れる
@@ -46,6 +48,34 @@ def wanted(cfg: dict, text: str) -> set[str]:
     text = text.split("（今の質問）\n")[-1]  # 前のやり取りの言葉では決めない
     found = (("browser", BROWSER_RE), ("vscode", VSCODE_RE))
     return {name for name, rx in found if cfg.get(name, {}).get("enabled", True) and rx.search(text)}
+
+
+# Codex に載せるとき（codex exec の -c で、その回だけ MCP を足す）。道具は BROWSER_TOOLS と同じものだけ
+CODEX_BROWSER_NOTE = """
+- Codex で操作するときは、取り消しにくいボタンの前の問いかけを「確認です。」で始めない。「〇〇に△△を送信してよいですか？」の形で、返事のいちばん最後に聞く（持ち主の「はい」は、続きとして Codex に届く）
+"""
+
+
+def codex_wanted(cfg: dict, ops: set[str]) -> bool:
+    """この操作を、Claude の前に Codex で試すか（[browser] codex = false で Claude だけ）"""
+    return "browser" in ops and cfg.get("browser", {}).get("codex", True)
+
+
+def codex_args(cfg: dict, ops: set[str]) -> tuple[str, list[str]]:
+    """codex exec に足すもの：（指示の文, -c の引数）。ブラウザだけ（VS Code は Claude のまま）"""
+    if "browser" not in ops:
+        return "", []
+    b = cfg["browser"]
+    args = ["-y", b["package"], "--cdp-endpoint", f"http://127.0.0.1:{b['port']}"]
+    tools = [t.removeprefix("mcp__playwright__") for t in BROWSER_TOOLS]
+    flags = []
+    for kv in ('mcp_servers.playwright.command="npx"',
+               f"mcp_servers.playwright.args={json.dumps(args)}",
+               f"mcp_servers.playwright.enabled_tools={json.dumps(tools)}",  # ほかの道具（evaluate など）は見えない
+               'mcp_servers.playwright.default_tools_approval_mode="approve"',  # exec では聞き返せないので、載せた道具は許す
+               "mcp_servers.playwright.startup_timeout_sec=60"):
+        flags += ["-c", kv]
+    return BROWSER_PROMPT + CODEX_BROWSER_NOTE, flags
 
 
 def projects_dir(cfg: dict) -> Path | None:
