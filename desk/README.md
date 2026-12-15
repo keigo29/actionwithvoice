@@ -268,7 +268,8 @@ Ray（机・iPhone 用のサーバー）は、5分ごとに Cloudflare（この�
 
 - VS Code：`open -a "Visual Studio Code"` で開きます。このときだけ `~/Projects`（`[vscode] projects`）を読み書きできます。`.env` は読ませません
 - ブラウザ：Ray 専用の Chrome（`~/.ray/chrome`）を開き、Playwright MCP でつなぎます。Node.js 20 以上が必要です。ログインは自分でします
-- 送信・購入・削除・投稿の前は「確認です」と聞きます。これは Claude への指示で、道具の設定で止めているわけではありません。銀行や買い物のサイトにはログインしないでください
+- ブラウザの頼み（「〇〇のページを出して」など）は、Claude の使用量を節約するため、まず Codex（Cmd）が同じ道具で操作し、だめなら Claude が受けます。Codex には `codex exec -c mcp_servers.playwright…` でその回だけ道具を載せ、使える操作は Claude と同じものに絞ります。Codex は送信などの前に「〜してよいですか？」と聞き、「はい」は続きとして Codex に届きます。Claude だけにするときは `[browser] codex = false`
+- 送信・購入・削除・投稿の前は「確認です」（Codex は「〜してよいですか？」）と聞きます。これは Claude・Codex への指示で、道具の設定で止めているわけではありません。銀行や買い物のサイトにはログインしないでください
 - パスワードやカード番号は入力させません。ページ内でのコードの実行と、ファイルの送信は禁止しています
 - Chrome の操作の受け口（127.0.0.1:9333）は、開いている間この Mac の中のプログラムなら使えます。使い終わったら Chrome を閉じてください
 - やめるときは `config.toml` の `[browser] enabled = false`・`[vscode] enabled = false`

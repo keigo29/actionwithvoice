@@ -50,6 +50,34 @@ def wanted(cfg: dict, text: str) -> set[str]:
     return {name for name, rx in found if cfg.get(name, {}).get("enabled", True) and rx.search(text)}
 
 
+# Codex に載せるとき（codex exec の -c で、その回だけ MCP を足す）。道具は BROWSER_TOOLS と同じものだけ
+CODEX_BROWSER_NOTE = """
+- Codex で操作するときは、取り消しにくいボタンの前の問いかけを「確認です。」で始めない。「〇〇に△△を送信してよいですか？」の形で、返事のいちばん最後に聞く（持ち主の「はい」は、続きとして Codex に届く）
+"""
+
+
+def codex_wanted(cfg: dict, ops: set[str]) -> bool:
+    """この操作を、Claude の前に Codex で試すか（[browser] codex = false で Claude だけ）"""
+    return "browser" in ops and cfg.get("browser", {}).get("codex", True)
+
+
+def codex_args(cfg: dict, ops: set[str]) -> tuple[str, list[str]]:
+    """codex exec に足すもの：（指示の文, -c の引数）。ブラウザだけ（VS Code は Claude のまま）"""
+    if "browser" not in ops:
+        return "", []
+    b = cfg["browser"]
+    args = ["-y", b["package"], "--cdp-endpoint", f"http://127.0.0.1:{b['port']}"]
+    tools = [t.removeprefix("mcp__playwright__") for t in BROWSER_TOOLS]
+    flags = []
+    for kv in ('mcp_servers.playwright.command="npx"',
+               f"mcp_servers.playwright.args={json.dumps(args)}",
+               f"mcp_servers.playwright.enabled_tools={json.dumps(tools)}",  # ほかの道具（evaluate など）は見えない
+               'mcp_servers.playwright.default_tools_approval_mode="approve"',  # exec では聞き返せないので、載せた道具は許す
+               "mcp_servers.playwright.startup_timeout_sec=60"):
+        flags += ["-c", kv]
+    return BROWSER_PROMPT + CODEX_BROWSER_NOTE, flags
+
+
 def projects_dir(cfg: dict) -> Path | None:
     d = cfg.get("vscode", {}).get("projects")
     p = Path(d).expanduser().resolve() if d else None

@@ -842,7 +842,7 @@ class HybridBrain:
     # ------------------------------------------------------------ 振り分け（段の表）
     # ask() は、下の STAGES を上から順に試すだけ。段は答え（Result）か None（次の段へ）を返す。
     # 段ごとに「受ける条件・渡してよいやり取り・だめなら次」を、その段の関数の先頭に書く（2026-12-12 に ask() を分けた）
-    STAGES = ("_stage_screen", "_stage_pick", "_stage_money_report", "_stage_code", "_stage_codex_continue", "_stage_light",
+    STAGES = ("_stage_screen", "_stage_browser", "_stage_pick", "_stage_money_report", "_stage_code", "_stage_codex_continue", "_stage_light",
               "_stage_opencode", "_stage_aider", "_stage_codex_cmd", "_stage_claude_resting")
 
     def ask(self, text: str, on_text: Callable[[str], None], session_id: str | None = None,
@@ -926,6 +926,22 @@ class HybridBrain:
                 return res
         return None
 
+    def _stage_browser(self, t: "Turn") -> Result | None:
+        """ブラウザの頼み（「〇〇のページを出して」「フォームに入力して」）：まず Codex（Cmd）に道具を載せて試す。
+        だめなら Claude（道具を持つ。t.reply は立っている）。Claude の使用量を節約するため（2026-12-15 決定）"""
+        if t.confirmed or t.tried_cmd or not self._codex_cmd_ready():
+            return None
+        ops = pcops.wanted(self.cfg, t.text) & {"browser"}
+        if not pcops.codex_wanted(self.cfg, ops):
+            return None
+        try:
+            pcops.start_browser(self.cfg)
+        except Exception as e:  # noqa: BLE001 開けなければ Claude に任せる
+            print(f"Ray 専用の Chrome を開けませんでした：{e}")
+            return None
+        t.tried_cmd, t.cut_by = True, "codex"
+        return self._ask_codex(t.text, t.on_text, t.everything, why="browser", where="cmd", ops=ops)
+
     def _stage_pick(self, t: "Turn") -> Result | None:
         """チャットで選んだ頭（ChatGPT・無料枠・Gemini）。持ち主のデータの話は選んでも外に渡さない（_picked）"""
         if t.confirmed or not t.pick or t.pick in ("auto", "claude"):
@@ -987,7 +1003,13 @@ class HybridBrain:
                 continues_claude(self.history, t.text, by="codex_cmd") or is_followup(self.history, t.text, "codex_cmd")):
             return None
         t.tried_cmd, t.cut_by = True, "codex"
-        res = self._ask_codex(t.text, t.on_text, t.everything, why="continue", where="cmd")
+        ops = getattr(self, "codex_ops", set())
+        if ops:
+            try:
+                pcops.start_browser(self.cfg)
+            except Exception as e:  # noqa: BLE001
+                print(f"Ray 専用の Chrome を開けませんでした：{e}")
+        res = self._ask_codex(t.text, t.on_text, t.everything, why="continue", where="cmd", ops=ops or None)
         if not res:
             t.reply = True
         return res
@@ -1255,7 +1277,8 @@ class HybridBrain:
                 and not owns(text, self.cfg["cmd_dir"]))
 
     def _ask_codex(self, text: str, on_text: Callable[[str], None], history: list[tuple[str, str]],
-                   why: str, where: str = "self", data: str = "", files: dict[str, str] | None = None) -> Result | None:
+                   why: str, where: str = "self", data: str = "", files: dict[str, str] | None = None,
+                   ops: set[str] | None = None) -> Result | None:
         """Codex に聞く。答えられなければ None（呼んだ側が Claude へ回す）
         Ray のフォルダ（self）で動くときは、Claude と Cmd の Codex が答えたもの（お金・予定などを含みうる）を渡さない"""
         if self.cut.is_set() or self._codex_resting():
@@ -1268,6 +1291,9 @@ class HybridBrain:
         on_text(CONNECTING_CODEX)
         n = self.cfg.get("codex", {}).get("history", 4)
         kw = {"files": files} if files is not None else {}
+        if ops:
+            kw["ops"] = ops
+        self.codex_ops = set(ops or ())  # 「はい」などの続きも、同じ道具で受ける
         # 時間稼ぎ：Codex は終わるまで途中が見えない。長くかかるときだけ、声と画面で待ってもらう（2026-12-07）
         fillers = [threading.Timer(sec, lambda m=msg: None if self.cut.is_set() else on_text(m))
                    for sec, msg in CODEX_WAIT_WORDS]

@@ -33,7 +33,8 @@ DEFAULTS: dict = {
     # PC の操作（pcops.py）。頼みに「VS Code」「ブラウザで」「フォームに入力」などがあるときだけ、Claude に道具を載せる
     # projects：VS Code の頼みのときに読み書きしてよいフォルダ。profile：Ray 専用の Chrome の置き場
     "vscode": {"enabled": True, "projects": "~/Projects"},
-    "browser": {"enabled": True, "package": "@playwright/mcp@0.0.86", "port": 9333, "profile": "~/.ray/chrome"},
+    "browser": {"enabled": True, "package": "@playwright/mcp@0.0.86", "port": 9333, "profile": "~/.ray/chrome",
+                "codex": True},  # codex：ブラウザの頼みは、まず Codex に道具を載せて試す（false で Claude だけ）
     "stt": {
         # auto / mlx / whisper_cpp
         "engine": "auto",
