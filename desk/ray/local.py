@@ -623,6 +623,7 @@ class Turn:
     past: list = field(default_factory=list)  # 「先ほどの話」で読み直した会話
     screen: list = field(default_factory=list)  # 「さっき見てたやつ」で探した画面のログの断片（作業レーンにだけ渡す）
     screen_asked: bool = False  # 画面のことを聞いている（机の Ray で、共同操作モードが動いているとき）
+    screen_note: str = ""  # 「今何の画面？」のときの、記録係のいまの様子
     reply: bool = False     # Claude に回すと決まった（話の続き・添付画像など）
     tried_cmd: bool = False  # Codex（Cmd）をもう試した
     search_log: dict | None = None  # 調べものなら、使った検索の経路（ログ用）
@@ -875,6 +876,7 @@ class HybridBrain:
         # 「さっき見てたやつ」「あのエラー」：画面のログから探した断片を、作業レーン（Codex → Claude）にだけ渡す
         t.screen_asked = screenlog.CURRENT is not None and screenlog.wants(text)
         t.screen = screenlog.snippets_for(text) if t.screen_asked else []
+        t.screen_note = screenlog.now_note(text) if t.screen_asked else ""
         if t.screen_asked:
             t.private = t.mine = True  # 外の段（無料枠・Gemini・検索・OpenCode・Aider）には回さない
         # 「先ほどの話」：保存してある会話を読み直して、Claude にだけ渡す
@@ -907,6 +909,10 @@ class HybridBrain:
         見つからなければ、外に聞かずに「見つかりません」と答える"""
         if not t.screen_asked or t.confirmed:
             return None
+        if not t.screen and t.screen_note:
+            answer = t.screen_note + "最近の画面のログもありません。"
+            t.on_text(answer)
+            return self._done(t.text, answer, "local")
         if not t.screen:
             answer = "画面のログには、それらしいものが見つかりませんでした。いつごろ、何のアプリで見ていたかを足して聞いてください。"
             t.on_text(answer)
@@ -915,7 +921,7 @@ class HybridBrain:
         t.reply = True  # Codex がだめなら Claude（軽い段・OpenCode・Aider には回さない）
         if self._codex_cmd_ready():
             t.tried_cmd, t.cut_by = True, "codex"
-            res = self._ask_codex(t.text, t.on_text, t.everything, why="screen", where="cmd", data=screenlog.context(t.screen))
+            res = self._ask_codex(t.text, t.on_text, t.everything, why="screen", where="cmd", data=screenlog.context(t.screen, t.screen_note))
             if res:
                 return res
         return None
@@ -1100,7 +1106,7 @@ class HybridBrain:
         if t.past:
             prompt = recall.prompt(text, t.past)
         elif t.screen:
-            prompt = f"{screenlog.context(t.screen)}\n\n（今の質問）\n{text}"
+            prompt = f"{screenlog.context(t.screen, t.screen_note)}\n\n（今の質問）\n{text}"
         elif self.unseen and not confirmed:
             lines = "\n".join(f"持ち主：{q}\nレイ：{a}" for q, a in self.unseen)
             prompt = f"（ここまでのやり取り）\n{lines}\n（今の質問）\n{text}"
