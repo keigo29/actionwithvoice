@@ -45,6 +45,7 @@ class CodexBrowserTest(unittest.TestCase):
         prompt, _ = pcops.codex_args(c, {"browser"})
         self.assertIn("パスワード", prompt)
         self.assertIn("「確認です。」で始めない", prompt)
+        self.assertIn("再生中", prompt)
 
     def test_off_switch(self):
         c = cfg()
@@ -88,3 +89,42 @@ class CodexBrowserRouteTest(unittest.TestCase):
         h.ask("ブラウザーを開いて株式会社斜め上のページを出して", lambda s: None)
         self.assertEqual(len(cx.calls), 1)
         self.assertEqual(len(claude.calls), 1)
+
+
+class ExtensionModeTest(unittest.TestCase):
+    """ふだんの Chrome（ログインしたまま）を拡張機能でつなぐ（[browser] mode = "extension"）"""
+
+    def cfg(self, **kw):
+        c = cfg()
+        c["browser"].update(mode="extension", **kw)
+        return c
+
+    def test_default_is_ray_chrome(self):
+        args = pcops.mcp_args(cfg())
+        self.assertIn("--cdp-endpoint", args)
+        self.assertNotIn("--extension", args)
+
+    def test_extension_args_and_prompt(self):
+        import os
+        c = self.cfg(blocked_origins=["https://example-bank.jp"], extension_token="tok")
+        self.addCleanup(os.environ.pop, pcops.TOKEN_ENV, None)
+        args = pcops.mcp_args(c)
+        self.assertIn("--extension", args)
+        self.assertNotIn("--cdp-endpoint", args)
+        self.assertNotIn("tok", " ".join(args))  # 合鍵は引数に出さない
+        self.assertEqual(os.environ[pcops.TOKEN_ENV], "tok")
+        blocked = args[args.index("--blocked-origins") + 1]
+        self.assertIn("https://mail.google.com", blocked)
+        self.assertIn("https://example-bank.jp", blocked)
+        prompt, flags = pcops.codex_args(c, {"browser"})
+        self.assertIn("ふだんの Chrome", prompt)
+        self.assertIn(f'mcp_servers.playwright.env_vars=["{pcops.TOKEN_ENV}"]', flags)
+        p, _, _, extra = pcops.command_args(c, {"browser"})
+        self.assertIn("ふだんの Chrome", p)
+        self.assertIn("--extension", extra[extra.index("--mcp-config") + 1])
+
+    def test_no_ray_chrome_started(self):
+        started = []
+        pcops.start_browser(self.cfg(), popen=lambda *a, **k: started.append(a),
+                            opener=lambda *a, **k: (_ for _ in ()).throw(OSError()))
+        self.assertEqual(started, [])

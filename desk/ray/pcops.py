@@ -8,6 +8,7 @@ Playwright MCP からつなぐ（claude -p は1回ごとに終わるので、入
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import urllib.request
@@ -28,6 +29,7 @@ BROWSER_DENY = [f"mcp__playwright__browser_{n}" for n in ("evaluate", "run_code_
 BROWSER_PROMPT = """
 ブラウザの操作（mcp__playwright__ の道具）
 - Ray 専用の Chrome を操作する。開いたままなので、前の続きは、まず画面を読んで（snapshot）確かめる
+- 曲や動画を流す頼みは、再生ボタンを押したあと、もう一度画面を読んで（snapshot）、再生中（一時停止のボタンが出ている・時間が進んでいる）かを確かめてから答える。止まっていたら、もう一度再生ボタンを押す。それでも流れなければ、何が出ているか（ログインの画面・広告・自動再生の止め）を言う
 - 「〇〇のページを出して」でアドレスが分からないときは、https://www.google.com/search?q=〇〇 を開いて、公式らしいものを選んで開く。開いたら、どのページを開いたかを1文で言う
 - 送信、購入、予約、申し込み、削除、投稿、解約など、取り消しにくいボタンを押す前、Enter で送る前は、必ず「確認です。」で聞く。何をどこに送るかを言う。持ち主が「はい」と言うまで押さない
 - パスワード、カード番号、口座番号、暗証番号、認証コードは入力しない。ログインは持ち主にこの Chrome でしてもらう
@@ -50,6 +52,38 @@ def wanted(cfg: dict, text: str) -> set[str]:
     return {name for name, rx in found if cfg.get(name, {}).get("enabled", True) and rx.search(text)}
 
 
+# ふだんの Chrome（ログインしたまま）を使うとき：Playwright の拡張機能（Playwright MCP Bridge）でつなぐ（[browser] mode = "extension"）
+# ログイン中のどのサイトにも触れられるので、メール・銀行などは開かない決まりと、開けないサイトの一覧（blocked_origins）を足す
+TOKEN_ENV = "PLAYWRIGHT_MCP_EXTENSION_TOKEN"
+BLOCKED_ORIGINS = ["https://mail.google.com", "https://outlook.live.com", "https://outlook.office.com"]
+EXTENSION_PROMPT = """
+- いまは持ち主のふだんの Chrome（ログインしたまま）を操作している。Ray のタブのまとまり（Ray）の中のタブだけを使い、ほかのタブは読まない・閉じない
+- メール、銀行、証券、カード、買い物の決済、パスワード管理、SNS の投稿の画面は開かない。頼まれても、開く前に「確認です。」で聞く
+- 持ち主のアカウントの設定（パスワード、2段階認証、連絡先、支払い方法）は変えない
+"""
+
+
+def extension_mode(cfg: dict) -> bool:
+    return cfg.get("browser", {}).get("mode", "ray") == "extension"
+
+
+def mcp_args(cfg: dict) -> list[str]:
+    """Playwright MCP の起動の引数。Ray 専用の Chrome か、ふだんの Chrome（拡張機能）か"""
+    b = cfg["browser"]
+    if not extension_mode(cfg):
+        return ["-y", b["package"], "--cdp-endpoint", f"http://127.0.0.1:{b['port']}"]
+    token = b.get("extension_token", "")
+    if token:  # 合鍵があれば、つなぐたびに Chrome で許可を押さなくてよい。引数に出さず、環境変数で渡す
+        os.environ[TOKEN_ENV] = token
+    args = ["-y", b["package"], "--extension", "--session-name", "Ray", "--session-color", "orange"]
+    blocked = list(BLOCKED_ORIGINS) + list(b.get("blocked_origins", []))
+    return args + ["--blocked-origins", ";".join(dict.fromkeys(blocked))]
+
+
+def browser_prompt(cfg: dict) -> str:
+    return BROWSER_PROMPT + (EXTENSION_PROMPT if extension_mode(cfg) else "")
+
+
 # Codex に載せるとき（codex exec の -c で、その回だけ MCP を足す）。道具は BROWSER_TOOLS と同じものだけ
 CODEX_BROWSER_NOTE = """
 - Codex で操作するときは、取り消しにくいボタンの前の問いかけを「確認です。」で始めない。「〇〇に△△を送信してよいですか？」の形で、返事のいちばん最後に聞く（持ち主の「はい」は、続きとして Codex に届く）
@@ -65,17 +99,18 @@ def codex_args(cfg: dict, ops: set[str]) -> tuple[str, list[str]]:
     """codex exec に足すもの：（指示の文, -c の引数）。ブラウザだけ（VS Code は Claude のまま）"""
     if "browser" not in ops:
         return "", []
-    b = cfg["browser"]
-    args = ["-y", b["package"], "--cdp-endpoint", f"http://127.0.0.1:{b['port']}"]
+    args = mcp_args(cfg)
     tools = [t.removeprefix("mcp__playwright__") for t in BROWSER_TOOLS]
     flags = []
+    if extension_mode(cfg):  # Codex は親の環境変数を MCP に渡さないので、合鍵の名前だけを渡す許可を出す
+        flags += ["-c", f"mcp_servers.playwright.env_vars={json.dumps([TOKEN_ENV])}"]
     for kv in ('mcp_servers.playwright.command="npx"',
                f"mcp_servers.playwright.args={json.dumps(args)}",
                f"mcp_servers.playwright.enabled_tools={json.dumps(tools)}",  # ほかの道具（evaluate など）は見えない
                'mcp_servers.playwright.default_tools_approval_mode="approve"',  # exec では聞き返せないので、載せた道具は許す
                "mcp_servers.playwright.startup_timeout_sec=60"):
         flags += ["-c", kv]
-    return BROWSER_PROMPT + CODEX_BROWSER_NOTE, flags
+    return browser_prompt(cfg) + CODEX_BROWSER_NOTE, flags
 
 
 def projects_dir(cfg: dict) -> Path | None:
@@ -88,9 +123,8 @@ def command_args(cfg: dict, ops: set[str]) -> tuple[str, list[str], list[str], l
     """claude に足すもの：（指示の文, 許す道具, 禁じる道具, ほかの引数）"""
     prompt, allow, deny, extra = "", [], [], []
     if "browser" in ops:
-        b = cfg["browser"]
-        server = {"command": "npx", "args": ["-y", b["package"], "--cdp-endpoint", f"http://127.0.0.1:{b['port']}"]}
-        prompt += BROWSER_PROMPT
+        server = {"command": "npx", "args": mcp_args(cfg)}
+        prompt += browser_prompt(cfg)
         allow += BROWSER_TOOLS
         deny += BROWSER_DENY
         extra += ["--mcp-config", json.dumps({"mcpServers": {"playwright": server}})]
@@ -105,7 +139,9 @@ def command_args(cfg: dict, ops: set[str]) -> tuple[str, list[str], list[str], l
 
 
 def start_browser(cfg: dict, popen=subprocess.Popen, opener=urllib.request.urlopen) -> None:
-    """Ray 専用の Chrome が開いていなければ開く（受け口はこの Mac の中だけ）"""
+    """Ray 専用の Chrome が開いていなければ開く（受け口はこの Mac の中だけ）。ふだんの Chrome を使うときは何もしない"""
+    if extension_mode(cfg):
+        return
     b = cfg["browser"]
     try:
         opener(f"http://127.0.0.1:{b['port']}/json/version", timeout=1).close()
