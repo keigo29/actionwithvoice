@@ -3,6 +3,7 @@
 import datetime as dt
 import json
 import tempfile
+import importlib.util
 import unittest
 from pathlib import Path
 
@@ -293,6 +294,11 @@ if __name__ == "__main__":
     unittest.main()
 
 
+# CI（Linux）には pynput を入れていない（キーの監視は Mac の机の Ray だけ）
+HAS_PYNPUT = importlib.util.find_spec("pynput") is not None
+
+
+@unittest.skipUnless(HAS_PYNPUT, "pynput が無い")
 class ScreenHotkeyTest(unittest.TestCase):
     """止める・再開するキーは、2つ目の Listener（GlobalHotKeys）を立てず、話すキーの Listener で見る"""
 
