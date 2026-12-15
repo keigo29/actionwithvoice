@@ -242,6 +242,16 @@ enabled = true               # 「今日何着よう？」「明日のコーデ�
 outer_below = 18             # 最高気温がこれより低ければアウターを入れる
 brief = false                # true で、朝のまとめにも今日の服を入れる
 
+# Ray の手（段階A：読むだけ）。RayScreen.app が前面の窓の部品（ボタン・入力欄）の一覧を読む（画像は送らない）
+#   python -m ray --hands-look              # 今の窓の一覧を見る（[screen] enabled = true の Ray が動いているとき）
+#   python -m ray --hands-look --save 名前   # 試験の場面として保存（~/.ray/hands/bench/）
+#   python -m ray --hands-bench             # 保存した場面で AI を比べる
+[hands]
+max_elements = 150
+ocr = true            # 部品が少ない窓（絵・PDF）では、Mac の中で読んだ文字と位置を足す
+# 学習に使わない先だけ：tier:名前[:モデル] は [free] tiers の no_training = true の段
+candidates = ["tier:cloudflare:@cf/openai/gpt-oss-120b", "codex", "claude"]
+
 [sfx]
 enabled = true               # 起動・画面を開く／閉じる・聞き取り開始・聞き取れたときの効果音
 volume = 0.5                 # 0〜1

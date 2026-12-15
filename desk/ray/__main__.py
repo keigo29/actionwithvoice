@@ -633,6 +633,10 @@ def main(argv=None) -> int:
     p.add_argument("--wake-train", action="store_true", help="空耳から学び直す：Kaggle を使わずに、Mac にためた分だけで見分け役を学んで試す")
     p.add_argument("--wake-use", action="store_true", help="空耳から学び直す：試験に通った見分け役を使い始める")
     p.add_argument("--wake-rollback", action="store_true", help="空耳から学び直す：1つ前の見分け役に戻す（無ければ外す）")
+    p.add_argument("--hands-look", action="store_true", help="Ray の手（読むだけ）：前面の窓の部品の一覧を見る（RayScreen が動いているとき）")
+    p.add_argument("--save", metavar="NAME", help="--hands-look：試験の場面として ~/.ray/hands/bench/NAME.json に保存する")
+    p.add_argument("--request", metavar="TEXT", help="--hands-look --save：場面の頼み（あとでファイルに書いてもよい）")
+    p.add_argument("--hands-bench", action="store_true", help="Ray の手：保存した場面で AI を比べる（正解・時間・量）")
     p.add_argument("--sync-workstation", metavar="DIR", help="Workstation のチェックアウトから、図を描く部分を写し直す")
     p.add_argument("--server", action="store_true", help="サーバーの Ray として動く（マイク・スピーカーを使わず、iPhone の画面から使う）")
     a = p.parse_args(argv)
@@ -661,6 +665,9 @@ def main(argv=None) -> int:
         return kagglerun.main(cfg, ["use" if a.wake_use else "rollback", "wake"])
     if a.wake_report or a.wake_apply or a.wake_reset:
         return wake_cli(cfg, a)
+    if a.hands_look or a.hands_bench:
+        from . import hands
+        return hands.cli(cfg, a)
     if a.kaggle:
         from . import kagglerun
         return kagglerun.main(cfg, a.kaggle)

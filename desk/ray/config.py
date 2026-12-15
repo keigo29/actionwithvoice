@@ -312,6 +312,10 @@ DEFAULTS: dict = {
     # 今日の服の提案（ray/outfit.py。2026-12-14）：「今日何着よう？」に、クローゼットの 👍/👎 と天気から選んで答える（Mac の中だけ）
     # outer_below：最高気温がこれより低ければアウターを入れる。brief：朝のまとめにも入れる
     "outfit": {"enabled": True, "outer_below": 18, "brief": False},
+    # Ray の手（段階A：読むだけ。ray/hands.py）：RayScreen が前面の窓の部品の一覧を読む。送り先の試験は --hands-bench
+    "hands": {"dir": "~/.ray/hands", "max_elements": 150, "ocr": True, "timeout": 60, "max_tokens": 2000,
+              # 試す AI。tier:名前[:モデル] は [free] tiers の no_training = true の段だけ。Gemini などは断る
+              "candidates": ["tier:cloudflare:@cf/openai/gpt-oss-120b", "codex", "claude"]},
     # compe：朝のまとめで、compe_words で探した新しいコンペを知らせる（1日1回・同じものは1回だけ。送るのは探す言葉だけ）
     "kaggle": {"username": "", "min_accuracy": 0.8, "voice": True,
                "suggest": True, "every_days": 7, "min_new": 30, "auto_use": False,

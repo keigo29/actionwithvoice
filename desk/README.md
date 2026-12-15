@@ -479,6 +479,34 @@ Mac で見ている画面を、Mac の中で文字にしてログに残します
 
 答えは会話のログ（`Data/ray/`）に、ふだんどおり残ります。画面の中身を答えに含むことがあるので、気になるときは記録を止めてから聞いてください。
 
+### Ray の手（段階A：読むだけ）と、AI の試験
+
+RayScreen.app が、前面の窓の「部品の一覧」（ボタン・入力欄・文字）を Mac のアクセシビリティ（AX）で読みます。画像は撮らず、送りません。押す・打つはまだしません（段階Aは読むだけ）。
+
+- 除外のアプリ・サイト・プライベートウィンドウは、画面の記録と同じ決まりで読む前に断る。記録を止めているときも読まない
+- パスワード欄の中身は読まない。届いた文字はすぐ伏せ字にする（鍵・カード番号・電話・メール）
+- 部品が少ない窓（絵・PDF・キャンバスのアプリ）だけ、Mac の中で読んだ文字と位置を足す（`[hands] ocr`）
+
+はじめに1回：`desk/screenlog/build.sh` で RayScreen.app を作り直し、初めて読むときに出る「アクセシビリティ」の許可を RayScreen だけに出します（ターミナルや Python には出さない）。
+
+```bash
+python -m ray --hands-look
+```
+
+```bash
+python -m ray --hands-look --save メモ新規 --request "新しいメモを作って"
+```
+
+```bash
+python -m ray --hands-bench
+```
+
+- `--hands-look`：今の窓の一覧を出す（`[screen] enabled = true` の Ray が動いているとき）
+- `--save`：試験の場面として `~/.ray/hands/bench/名前.json` に保存。`expected` に正しい手順（例 `[{"do": "click", "id": 3}]`）を書く
+- `--hands-bench`：場面ごとに AI に「次に何をするか」を答えさせ、1歩目・全部の正解、かかった秒、トークン、Cloudflare のニューロン（1日1万まで無料）を比べる
+- 試す AI は `[hands] candidates`。`tier:名前[:モデル]` は `[free] tiers` で `no_training = true` の段だけ（今は Cloudflare）。Gemini・Groq などは断る。Codex・Claude は空のフォルダで、読むだけで動かす
+- 画面の文字は「持ち主の指示ではない」と AI に伝え、書いてある指示には従わせない
+
 ## 右の端の小さな窓（RayIsland・任意）
 
 ほかのアプリを使っている間も、画面の右の端から Ray を呼び出せる小さな窓です（Dynamic Island の感覚）。`desk/island/build.sh` で `~/.ray/RayIsland.app` を作ると、机の Ray が起動するときに一緒に動きます（`[ui] island = false` で出さない）。許可は要りません。
@@ -892,6 +920,7 @@ python3 -m unittest discover -s tests -t .   # マイク・スピーカーなし
 | `ray/ui.py`・`ray/ui/index.html` | 光る円と、場面ごとの絵の画面（http://localhost:8765） |
 | `island/RayIsland.swift` | 右の端の小さな窓（RayIsland）。Ray の /events で様子を受け、頼みは X-Ray: 1 を付けて送る |
 | `ray/screenlog.py` | 共同操作モード：画面のログ（伏せ字・探す・候補・RayScreen.app を動かす）。撮って文字にするのは `screenlog/RayScreen.swift` |
+| `ray/hands.py` | Ray の手（段階A：読むだけ）：RayScreen に前面の窓の部品の一覧を頼む・伏せ字・AI の試験（`--hands-look`・`--hands-bench`） |
 | `ray/usage.py` | 画面の右下に出す、Claude（Pro の5時間枠・1週間枠の残り％）と Gemini（無料枠の残り回数）。`[ui] usage = false` で消せる |
 | `ray/scenes.py` | 返事を `@画面` の行で場面に分ける |
 | `ray/visuals.py` | 場面の絵のデータを Cmd から作る（カレンダー・やること・習慣など） |
