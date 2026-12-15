@@ -39,9 +39,12 @@ class MaskTest(unittest.TestCase):
 class QueryTest(unittest.TestCase):
     def test_wants(self):
         for q in ["さっき見てたやつ何だっけ", "あのエラーの直し方は？", "さっきブラウザで開いてたページの値段", "画面に出てたエラーを教えて",
-                  "今何の画面見てる?", "いま開いてるページは何？", "今の画面を説明して"]:
+                  "今何の画面見てる?", "いま開いてるページは何？", "今の画面を説明して",
+                  "最近の画面を見て気になったことは?", "この画面何？", "画面見て", "画面の内容を教えて", "この画面のエラーの直し方は？",
+                  "画面を要約して", "今のページをまとめて"]:
             self.assertTrue(screenlog.wants(q), q)
-        for q in ["今日の天気は？", "さっきの話の続き", "画面を閉じて", "エラーの意味を教えて", "今日の予定は？", "今何時？"]:
+        for q in ["今日の天気は？", "さっきの話の続き", "画面を閉じて", "エラーの意味を教えて", "今日の予定は？", "今何時？",
+                  "この画面を閉じて", "画面を消して", "画面をつけて", "画面を戻して", "画面を見せて", "最近の調子はどう？"]:
             self.assertFalse(screenlog.wants(q), q)
 
     def test_now_question_takes_latest_windows(self):
@@ -49,6 +52,10 @@ class QueryTest(unittest.TestCase):
         words, since, end = screenlog.query_of("今何の画面見てる?", now)
         self.assertEqual(words, [])
         self.assertEqual(end - since, screenlog.NOW_SEC)
+
+    def test_recent_screen_question_takes_latest_windows(self):
+        words, _, _ = screenlog.query_of("最近の画面を見て気になったことは?", dt.datetime(2026, 12, 15, 22, 8))
+        self.assertEqual(words, [])  # 「最近」「画面」で探すと何も当たらない：直近の窓をそのまま渡す
 
     def test_query_words_and_time(self):
         now = dt.datetime(2026, 12, 13, 15, 0)
@@ -201,6 +208,43 @@ class ScreenLogTest(unittest.TestCase):
         n = len(self.calls)
         self.sl.launch()
         self.assertEqual(len(self.calls), n)
+
+    def add_row(self, app, title, text):
+        self.sl.store.add(self.now[0] - 60, app, title, "", text)
+
+    def test_now_question_reads_front_window_first(self):
+        from unittest import mock
+        self.add_row("Code", "app.py", "def main(): pass")
+        self.add_row("Chrome", "ニュース", "今日のニュース")
+        snap = {"app": "Chrome", "title": "ニュース", "elements": [{"n": 1, "role": "AXStaticText", "value": "いまの記事"}]}
+        with mock.patch("ray.hands.look", return_value=snap) as look:
+            got = self.sl.find("この画面何？", dt.datetime.fromtimestamp(self.now[0]))
+        look.assert_called_once()
+        self.assertTrue(got[0]["now"])
+        self.assertIn("いまの記事", got[0]["text"])
+        self.assertEqual([s["app"] for s in got].count("Chrome"), 1)  # ログの同じ窓は重ねない
+        self.assertIn("その場で読んだ", screenlog.context(got))
+
+    def test_now_question_falls_back_to_log(self):
+        from unittest import mock
+        self.add_row("Code", "app.py", "def main(): pass")
+        with mock.patch("ray.hands.look", return_value={"error": "timeout"}):
+            got = self.sl.find("今何の画面見てる?", dt.datetime.fromtimestamp(self.now[0]))
+        self.assertEqual(got[0]["app"], "Code")
+        self.assertFalse(got[0].get("now"))
+
+    def test_paused_does_not_read_now(self):
+        from unittest import mock
+        self.sl.paused = True
+        with mock.patch("ray.hands.look") as look:
+            self.sl.find("この画面何？")
+        look.assert_not_called()
+
+    def test_past_question_does_not_read_now(self):
+        from unittest import mock
+        with mock.patch("ray.hands.look") as look:
+            self.sl.find("さっき見てたやつ何だっけ")
+        look.assert_not_called()
 
 
 class RouteTest(unittest.TestCase):

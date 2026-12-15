@@ -347,6 +347,9 @@ def run(cfg: dict, use_ui: bool) -> None:
     brain = make_brain(cfg)
     assistant = Assistant(cfg, brain, speaker, hub, sfx=sfx)
     assistant.restart = restart
+    chores = assistant.actions.chores  # 「再起動して」「プルして」など：机の Ray として、話し終えてから片づけて起動し直す
+    chores.me, chores.wait = "desk", lambda: speaker.wait(timeout=10)
+    chores.restart_self = screen_controls(speaker, brain)["restart"]
     assistant.actions.kaggle.resume()  # Kaggle で学習中なら、終わるまで見守る
     restarted = os.environ.pop(RESTARTED, None)
     if cfg.get("follow_sec", 10) > 0:
@@ -646,7 +649,7 @@ def main(argv=None) -> int:
     p.add_argument("--intent-train", action="store_true", help="振り分けの分類モデル：data.csv で学習する（scikit-learn が要る）")
     p.add_argument("--intent-check", action="store_true", help="振り分けの分類モデル：ルールとモデルの食い違いを見る")
     p.add_argument("--kaggle", nargs="+", metavar="ACTION",
-                   help="Kaggle で学習する：run|status|fetch|use|rollback [intent|wake]・quota（ray/kagglerun.py）")
+                   help="Kaggle で学習する：run|status|fetch|use|rollback [intent|wake|wakeword]・quota（ray/kagglerun.py）")
     p.add_argument("--wake-report", action="store_true", help="空耳から学び直す：ためた空耳と本物の呼びかけ・しきい値の提案（~/.ray/wake/）")
     p.add_argument("--wake-apply", nargs="?", const="suggested", metavar="THRESHOLD",
                    help="空耳から学び直す：しきい値を変える（数を省くと --wake-report の提案の値）")

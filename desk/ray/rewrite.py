@@ -324,6 +324,8 @@ class Rewriter:
         if s["enabled"] and s["templates"] and (reason or s["templates_on_short"]):
             tidied = tidy(text)
             t = templates.match(tidied, self.cfg["cmd_dir"], self.now())
+            if t and t.name in templates.RAY_ONLY:
+                t = None  # Ray が自分で答える頼み（天気・家計・やること・筋トレ）：AI に来たときは、ふつうの流れで依頼にする
             if t:
                 prompt = unseen_prompt(unseen, t.prompt)
                 log.update(applied=True, reason=reason or "template", template=t.name, slots=t.slots,

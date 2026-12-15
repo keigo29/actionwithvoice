@@ -70,14 +70,16 @@ def extension_mode(cfg: dict) -> bool:
 def mcp_args(cfg: dict) -> list[str]:
     """Playwright MCP の起動の引数。Ray 専用の Chrome か、ふだんの Chrome（拡張機能）か"""
     b = cfg["browser"]
+    # 写真や記録の置き場。決めないと作業フォルダ（Cmd）に .playwright-mcp/ を作り、Ray がそれをコミットしていた（2026-12-15）
+    out = ["--output-dir", str(Path(b.get("output_dir") or "~/.ray/playwright").expanduser())]
     if not extension_mode(cfg):
-        return ["-y", b["package"], "--cdp-endpoint", f"http://127.0.0.1:{b['port']}"]
+        return ["-y", b["package"], "--cdp-endpoint", f"http://127.0.0.1:{b['port']}"] + out
     token = b.get("extension_token", "")
     if token:  # 合鍵があれば、つなぐたびに Chrome で許可を押さなくてよい。引数に出さず、環境変数で渡す
         os.environ[TOKEN_ENV] = token
     args = ["-y", b["package"], "--extension", "--session-name", "Ray", "--session-color", "orange"]
     blocked = list(BLOCKED_ORIGINS) + list(b.get("blocked_origins", []))
-    return args + ["--blocked-origins", ";".join(dict.fromkeys(blocked))]
+    return args + ["--blocked-origins", ";".join(dict.fromkeys(blocked))] + out
 
 
 def browser_prompt(cfg: dict) -> str:

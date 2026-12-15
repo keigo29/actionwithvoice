@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 
 from . import alarm as alarm_mod
-from . import actions, canned, intent, progress, cmdlog, guard, live, n8n, routine, scenes, screenlog, shots, speech, stt, visuals
+from . import actions, canned, intent, progress, cmdlog, guard, live, n8n, routine, scenes, screenlog, shots, speech, stt, visuals, waiting
 from .audio import MIN_SEC, duration, save_wav
 from .brain import RESET_RE, Result, classify_reply, describe_denied, is_confirm
 
@@ -22,9 +22,9 @@ SOURCE_SHOTS = 3  # 調べたページの一覧で写真を撮る数（1件 数�
 CONFIRMED_PROMPT = "はい、さきほど確認した操作を実行してください。終わったら結果を短く教えてください。"
 MORE_SCENES = "続きは、次と言ってください。"
 MORE_TEXT = "続きを聞くときは、続きと言ってください。"
+EMPTY_ANSWER = "うまく答えを作れませんでした。言い方を少し変えて、もう一度聞いてください。"
 NOTICE_POLL = 0.3  # 知らせを待たせているとき、会話が終わったかを見る間隔（秒）
 # 「再起動」とだけ言われたら、Ray を起動し直す（「マックを再起動して」などは、ここでは受けない）
-RESTART_RE = re.compile(r"^(?:レイ[、。,\s]*(?:を)?)?(?:再起動(?:して(?:ください)?|お願い(?:します)?)?|起動し直して(?:ください)?)[。.!！\s]*$")
 
 # 画面を見せながら話しているとき（話し終えたあとも）、Claude を呼ばずに扱う言葉
 _END = r"[。.!！]?$"
@@ -61,6 +61,7 @@ def asks_more(answer: str) -> bool:
 class _NoSfx:
     def play(self, name: str, wait: float = 0.0) -> None:
         pass
+
 
 
 class _Mute:
@@ -467,11 +468,6 @@ class Assistant:
             self._screen(None)
             self.hub.set(scene=None)
             return self._local(question, "新しい話にしますね")
-        if self.restart and not self.awaiting_confirm and RESTART_RE.match(question):
-            self._local(question, "再起動します")
-            self.speaker.wait(timeout=10)  # 話し終えてから起動し直す
-            self.restart()
-            return "再起動します"
         if NIGHT_ON_RE.match(question):
             self.deck, self.pos = [], -1
             self._local(question, "おやすみなさい")
@@ -547,9 +543,28 @@ class Assistant:
         partial: list[str] = []
         suggesting: list[bool] = []
 
+        def wait_say(line: str) -> None:
+            if not self.cut.is_set():
+                print(f"🔊 {line}（待ちのひとこと）")
+                self._say_plain(line)
+
+        # 待ち時間：AI を起こしたら数えはじめ、長く黙ったら「いま何をしているか」を言う（waiting.py、2026-12-15）
+        # チャットから書いて頼まれたときは言わない（進み具合の行が画面に出ている）
+        waiter = waiting.Waiting(wait_say)
+
         def on_text(t: str) -> None:
             if self.cut.is_set():
                 return
+            mark = waiting.split(t)
+            if mark is not None:  # AI を起こした印：ここから黙っている時間を数える
+                if chat:
+                    return  # 「明日の予定ですね。確認します。」は声の待ち時間うめ。チャットの答えには混ぜない（進み具合の行に出ている）
+                waiter.begin(mark[0])
+                t = mark[1]
+                if not t.strip():
+                    return
+            elif t.strip():
+                waiter.heard()
             if chat:
                 # 「候補：…」から先（最後の行）は、読み上げず、少しずつの分にも入れない（画面のボタンにする）
                 if suggesting:
@@ -560,10 +575,6 @@ class Assistant:
                     t = t[:m.start()]
                     if not t.strip():
                         return
-            # 「クロードに接続します。」「まだ調べています。」は、声の待ち時間うめ。チャットの答えには混ぜない（進み具合の行に出ている）
-            filler = t.strip() in (local.CONNECTING, local.CONNECTING_CODEX, *(w for _, w in local.CODEX_WAIT_WORDS))
-            if chat and filler:
-                return
             if chat and t.strip() and not scenes.has_directive(t):
                 # RayChat：届いた文を、答え終わる前から画面に出す（少しずつ出す）。最後に全文で置きかわる
                 s = t.strip()
@@ -619,12 +630,14 @@ class Assistant:
                 if steps and steps[-1]["text"] == t:
                     return
                 steps.append({"text": t, "sec": round(time.monotonic() - t0, 1)})
+                waiter.step(t)
                 del steps[:-STEP_MAX]
                 self.hub.set(steps=list(steps))
             progress.set_sink(on_step)
             try:
                 res = self.brain.ask(prompt, on_text, session_id=session, confirmed=confirmed)
             finally:
+                waiter.end()
                 progress.set_sink(None)
                 if steps:
                     steps.append({"text": "まとめました", "sec": round(time.monotonic() - t0, 1)})
@@ -640,6 +653,11 @@ class Assistant:
         if not res.is_error and not hit and not done:
             self.last_qa = (question, raw)
         res.answer = guard.to_japanese(scenes.strip_directives(raw)) or raw
+        if not res.answer.strip() and not new_deck and not self.cut.is_set():
+            # 頭脳が何も返さなかった（2026-12-15「最近の画面を見て気になったことは?」が無言で終わった）。黙って待機に戻らない
+            res.answer = raw = EMPTY_ANSWER
+            on_text(EMPTY_ANSWER)
+            res.spoken = [EMPTY_ANSWER]  # 下の「失敗なら読む」で、もう一度読まない
         if budget.overflow and not self.cut.is_set() and not res.is_error:
             if self.deck and self.upto < len(self.deck) - 1:
                 self.speaker.say(MORE_SCENES)

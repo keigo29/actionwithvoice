@@ -20,8 +20,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .brain import FILES_PROMPT, SCREEN_CMD, SCREEN_LITE, Result, chat_code_dir, clean_env, extra_dirs, self_dir
-from . import progress
+from .brain import FILES_PROMPT, SCREEN_PROMPT, Result, chat_code_dir, clean_env, extra_dirs, self_dir
+from . import cheatsheet, progress
 
 CODEX_PROMPT = """\
 あなたは、机の前にいる持ち主の音声アシスタント「レイ」の、コードの係です。返事はそのまま読み上げられます。
@@ -34,7 +34,7 @@ CODEX_PROMPT = """\
 - できなかったことを、できたように言わない
 作業の決まり
 - 作業してよいのは、今のフォルダ（Ray のリポジトリ）だけ。desk/config.toml には鍵が入っているので読まない
-- ファイルを直したら、リポジトリのいちばん上で python3 -m unittest discover -s desk/tests -t desk を流して確かめる（desk の外から -t desk なしで流すと、レイのモジュールが見つからず全部失敗する）。コミットと push はしない
+- ファイルを直したら、リポジトリのいちばん上で desk/.venv/bin/python -m unittest discover -s desk/tests -t desk を流して確かめる（desk の外から -t desk なしで流すと、レイのモジュールが見つからず全部失敗する）。コミットと push はしない
 - 「もうできている」「もう作られている」と答えるのは、そのコードを実際に見つけたときだけ。どのファイルにあるかを一言添える
 - 直した内容が反映されるのは Ray を起動し直したとき。そのことを最後に一言伝える
 """
@@ -53,6 +53,8 @@ CODEX_CMD_PROMPT = """\
 - git のコマンドは使わない。コミットと push はレイがする。ファイルを消さない
 - 持ち主の計画・作ったもの・アプリの話は、一般論で答えない。Projects/・Notes/・Design/ とデイリーを探して読み、書いてあることを元に答える
 - ファイル名は表記がゆれる（引っ越しと引越し、頭痛アプリと頭痛予報など）。言葉の一部や言いかえでも探す。見つからなければ、見つからないと言う
+- 音声認識が不自然な語を含むときは、検索で見つからないとだけ返さない。文脈と音の近い候補を2つまで示し、どれかを短く尋ねる。候補が絞れなければ、何を指すか確認する
+- 新しいプロジェクトを作る依頼は、作成先と名前が会話や記録から分かれば作る。足りない情報だけを尋ね、確認済みの名前や保存先を重ねて聞かない。曖昧な名前は候補を示して確かめる
 - 頼まれていないファイルは書き換えない。読むだけで答えられる質問なら、何も書き換えない
 - 書き換えたら、何をどこに書いたかを一言で伝える
 """
@@ -63,7 +65,7 @@ CODEX_SELF_NOTE = """レイ自身の改善
 - レイ（あなた自身）のソースコードは {dir} にあり、書き換えてよい（本体は desk/ray/、画面は desk/ray/ui/、説明は desk/README.md）
 - レイの機能・画面・話し方・振り分けを変える頼みは、Cmd ではなく、そのフォルダのファイルを直す
 - desk/config.toml には鍵が入っているので、読まない・書かない
-- 直したら、そのフォルダで python3 -m unittest discover -s desk/tests -t desk を流して確かめる。レイのフォルダのコミットと push はしない
+- 直したら、そのフォルダで desk/.venv/bin/python -m unittest discover -s desk/tests -t desk を流して確かめる。レイのフォルダのコミットと push はしない
 - 直した内容が反映されるのは、レイを起動し直したとき。そのことを最後に一言伝える
 """
 
@@ -289,7 +291,7 @@ class CodexBrain:
         lines = "\n".join(f"持ち主：{q}\nレイ：{a}" for q, a in (history or []))
         screen = ""
         if self.cfg.get("ui", {}).get("enabled", True):
-            screen = SCREEN_LITE + (SCREEN_CMD if where == "cmd" else "")  # Cmd ではノート・予定などの画面も使える
+            screen = "\n" + SCREEN_PROMPT  # Claude と同じ画面の決まり（2026-12-15：前は短い版で、筋トレのメニューなどを知らなかった）
         question = where == "cmd" and files is not None  # 読むだけの質問（Ray が先にファイルを読んで渡す）
         head = CODEX_CMD_ASK_PROMPT if question else CODEX_CMD_PROMPT if where == "cmd" else CODEX_PROMPT
         if where == "cmd" and not question and self_dir(self.cfg):
@@ -306,6 +308,7 @@ class CodexBrain:
             head += codex_args(self.cfg, ops)[0]
         if data:
             head += f"\n持ち主の記録（レイが Cmd から読んだもの。これを元に答える。数は書いてあるものをそのまま使う）：\n{data}\n"
+        head += cheatsheet.text(self.cfg)  # フォルダ・再起動・テストの流し方（探す往復を省く）
         prompt = head + screen + (f"\n（ここまでのやり取り）\n{lines}\n" if lines else "") + f"\n（今の頼み）\n{text}\n"
         before: set[str] = set()
         if where == "cmd" and not question:  # 読むだけの質問では、最新にする（git pull）往復も省く

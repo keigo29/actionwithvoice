@@ -7,7 +7,7 @@ import urllib.error
 from datetime import datetime
 from unittest import mock
 
-from ray import brain, config, local
+from ray import brain, config, local, waiting
 
 
 def cfg():
@@ -275,7 +275,7 @@ class HybridTest(unittest.TestCase):
         h, claude = hybrid(o)
         said = []
         res = h.ask("量子コンピューターの仕組み", said.append)
-        self.assertEqual(said, [local.CONNECTING, "クロードの答えです。"])  # 起動のあいだに先にひとこと
+        self.assertEqual(said, [waiting.MARK + "[クロード]量子コンピューターの仕組みですね。少々お待ちください。", "クロードの答えです。"])  # 起動のあいだに先にひとこと
         self.assertEqual(res.by, "claude")
         self.assertEqual(len(claude.calls), 1)
 

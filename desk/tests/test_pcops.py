@@ -103,6 +103,9 @@ class ExtensionModeTest(unittest.TestCase):
         args = pcops.mcp_args(cfg())
         self.assertIn("--cdp-endpoint", args)
         self.assertNotIn("--extension", args)
+        # 写真・記録は Cmd（作業フォルダ）の外に置く。置き場がないと Cmd に .playwright-mcp/ ができてコミットされていた
+        out = args[args.index("--output-dir") + 1]
+        self.assertTrue(out.endswith("/.ray/playwright") and not out.startswith("~"), out)
 
     def test_extension_args_and_prompt(self):
         import os
@@ -116,6 +119,7 @@ class ExtensionModeTest(unittest.TestCase):
         blocked = args[args.index("--blocked-origins") + 1]
         self.assertIn("https://mail.google.com", blocked)
         self.assertIn("https://example-bank.jp", blocked)
+        self.assertIn("--output-dir", args)
         prompt, flags = pcops.codex_args(c, {"browser"})
         self.assertIn("ふだんの Chrome", prompt)
         self.assertIn(f'mcp_servers.playwright.env_vars=["{pcops.TOKEN_ENV}"]', flags)

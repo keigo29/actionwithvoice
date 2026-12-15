@@ -10,6 +10,9 @@ Kaggle で公開の音の特徴から「いまのモデルが反応しかけた�
   python -m ray --kaggle rollback intent  1つ前のモデルに戻す
   python -m ray --kaggle quota            Kaggle の GPU の残り（今週）
 
+wakeword（呼び名「レイ」のモデルを作る。ray/wakeword.py）：上げるのは Mac の読み上げの声（say）で作った音だけ。
+Kaggle で Piper の読み上げの声を足して学び、取ってきたら学習に使っていない Mac の声で試験する。use で ~/models/ray.onnx に置く
+
 決まり（Notes の設計「Ray から Kaggle を動かす」）
 - Kaggle の公式コマンド（pip install kaggle）を呼ぶだけ。鍵は kaggle auth login か KAGGLE_API_TOKEN（keys.env）で、Ray は読まない
 - 上げるのは data-outside.csv（持ち主の話・お金・体調・予定・Cmd の話を除いた行）だけ。Dataset と Notebook は非公開で作る
@@ -31,15 +34,19 @@ from pathlib import Path
 
 from . import intent, intentcore
 
-JOBS = ("intent", "wake")
+JOBS = ("intent", "wake", "wakeword")
 DATASET_SLUG = "ray-intent-data"
 KERNEL_SLUG = "ray-intent-train"
-SLUGS = {"intent": (DATASET_SLUG, KERNEL_SLUG), "wake": ("ray-wake-data", "ray-wake-mine")}
+SLUGS = {"intent": (DATASET_SLUG, KERNEL_SLUG), "wake": ("ray-wake-data", "ray-wake-mine"),
+         "wakeword": ("ray-wakeword-data", "ray-wakeword-train")}
 BODY = Path(__file__).resolve().parent.parent / "kaggle" / "intent" / "train_body.py"
 WAKE_BODY = Path(__file__).resolve().parent.parent / "kaggle" / "wake" / "mine_body.py"
+WAKEWORD_BODY = Path(__file__).resolve().parent.parent / "kaggle" / "wakeword" / "train_body.py"
 WAKE_OUTPUT_FILES = {"hard_neg.npy": 200 * 1024 * 1024, "report.json": 1024 * 1024}
+WAKEWORD_OUTPUT_FILES = {"model.onnx": 2 * 1024 * 1024, "report.json": 1024 * 1024}
 MAX_ONNX_BYTES = 20 * 1024 * 1024
 RUN_TIMEOUT = 2 * 3600        # Kaggle で動かす上限（秒）
+RUN_TIMEOUTS = {"wakeword": 5 * 3600}  # 読み上げで音を作るぶん長い
 READY_WAIT = 300              # 上げたデータが使えるようになるまで待つ上限（秒）
 KEEP_OLD = 3                  # 入れ替える前のモデルを残す数
 MIN_TEST = 10                 # 試験に使う行がこれより少なければ、Kaggle に出した行も含めて試す（甘めになる）
@@ -167,6 +174,8 @@ def kernel_script(job: str = "intent") -> str:
     """Kaggle で動かすスクリプト：intentcore.py の中身 ＋ train_body.py（特徴の作り方を Mac とそろえる）。wake は mine_body.py"""
     if job == "wake":
         return WAKE_BODY.read_text(encoding="utf-8")
+    if job == "wakeword":
+        return WAKEWORD_BODY.read_text(encoding="utf-8")
     core = Path(intentcore.__file__).read_text(encoding="utf-8")
     return core.rstrip() + "\n\n\n" + BODY.read_text(encoding="utf-8")
 
@@ -178,10 +187,11 @@ def prepare_kernel(cfg: dict, user: str, job: str = "intent") -> Path:
     d.mkdir(parents=True)
     (d / "train.py").write_text(kernel_script(job), encoding="utf-8")
     ds, kn = SLUGS[job]
-    # wake：公開の特徴を取ってくるのでインターネットを使う（Kaggle の電話番号の確認が要る）。GPU は使わない
+    # wake・wakeword：公開の特徴・読み上げの声を取ってくるのでインターネットを使う（Kaggle の電話番号の確認が要る）
+    # GPU は wakeword の学びだけで使う
     meta = {"id": f"{user}/{kn}", "title": kn, "code_file": "train.py", "language": "python",
-            "kernel_type": "script", "is_private": True, "enable_gpu": False, "enable_tpu": False,
-            "enable_internet": job == "wake", "dataset_sources": [f"{user}/{ds}"],
+            "kernel_type": "script", "is_private": True, "enable_gpu": job == "wakeword", "enable_tpu": False,
+            "enable_internet": job in ("wake", "wakeword"), "dataset_sources": [f"{user}/{ds}"],
             "competition_sources": [], "kernel_sources": [], "model_sources": []}
     (d / "kernel-metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return d
@@ -194,7 +204,10 @@ def run_job(cfg: dict, job: str = "intent", run=subprocess.run, sleep=time.sleep
     if state.get("status") in ("queued", "running"):
         raise KaggleError(f"もう動いています（{_minutes(state.get('started', ''))}分前から）。--kaggle status で様子を見てください")
     user = username(cfg)
-    data, n = prepare_wake_dataset(cfg, user) if job == "wake" else prepare_dataset(cfg, user)
+    if job == "wakeword":
+        data, n = prepare_wakeword_dataset(cfg, user)
+    else:
+        data, n = prepare_wake_dataset(cfg, user) if job == "wake" else prepare_dataset(cfg, user)
     ds = f"{user}/{SLUGS[job][0]}"
     try:
         kaggle(["datasets", "status", ds], run=run)
@@ -206,14 +219,24 @@ def run_job(cfg: dict, job: str = "intent", run=subprocess.run, sleep=time.sleep
     else:
         kaggle(["datasets", "create", "-p", str(data)], run=run)  # 初めて：非公開で作る（--public を付けない）
     waited = 0.0
-    while parse_dataset_ready(kaggle(["datasets", "status", ds], run=run)) is False:
+    def ready() -> bool | None:
+        try:
+            return parse_dataset_ready(kaggle(["datasets", "status", ds], run=run))
+        except KaggleError:  # 作った直後は 403 が返ることがある（2026-12-15）。待つ上限までは、まだとみなす
+            if waited >= READY_WAIT:
+                raise
+            return False
+    while ready() is False:
         if waited >= READY_WAIT:
             raise KaggleError("上げたデータが5分たっても使えるようになりません。少しあとで、もう一度 run してください")
         sleep(10)
         waited += 10
     kernel = prepare_kernel(cfg, user, job)
-    kaggle(["kernels", "push", "-p", str(kernel), "-t", str(RUN_TIMEOUT)], run=run)
+    kaggle(["kernels", "push", "-p", str(kernel), "-t", str(RUN_TIMEOUTS.get(job, RUN_TIMEOUT))], run=run)
     save_state(cfg, job, {"status": "queued", "kernel": f"{user}/{SLUGS[job][1]}", "started": _now(), "rows": n})
+    if job == "wakeword":
+        return (f"Kaggle で「レイ」のモデルの学習を始めました（上げたのは Mac の読み上げの声 {n}件だけ。持ち主の声は上げていません）。"
+                "1〜2時間かかります。--kaggle status wakeword で様子を見られます")
     if job == "wake":
         return ("Kaggle で、いまの呼び名のモデルが反応しかける音を探し始めました（上げたのはモデルだけ。持ち主の音は上げていません）。"
                 "--kaggle status wake で様子を見られます")
@@ -259,9 +282,10 @@ def fetch(cfg: dict, job: str = "intent", run=subprocess.run) -> str:
     if state.get("status") != "complete":
         raise KaggleError(f"まだ終わっていません（--kaggle status {job}）")
     out = work_dir(cfg, job) / "runs" / datetime.now().strftime("%Y%m%d-%H%M%S")
-    out.mkdir(parents=True)
+    out.mkdir(parents=True, exist_ok=True)  # 同じ秒に取り直しても止まらない（上書きする）
     kaggle(["kernels", "output", state["kernel"], "-p", str(out), "-o", "-q"], run=run, timeout=600)
-    for name, limit in (WAKE_OUTPUT_FILES if job == "wake" else OUTPUT_FILES).items():
+    limits = {"wake": WAKE_OUTPUT_FILES, "wakeword": WAKEWORD_OUTPUT_FILES}.get(job, OUTPUT_FILES)
+    for name, limit in limits.items():
         p = out / name
         if not p.is_file() or p.is_symlink():
             raise KaggleError(f"結果に {name} がありません")
@@ -269,6 +293,8 @@ def fetch(cfg: dict, job: str = "intent", run=subprocess.run) -> str:
             raise KaggleError(f"{name} が大きすぎます")
     if job == "wake":
         return _fetch_wake(cfg, out, state)
+    if job == "wakeword":
+        return _fetch_wakeword(cfg, out, state)
     model = intentcore.IntentModel.load(out / "model.json")  # 形が違えば ValueError
     rows = [r for r in intent.read_csv(intent.data_dir(cfg) / "data.csv") if r.get("label") in intentcore.LABELS]
     if not rows:
@@ -300,6 +326,48 @@ def _fetch_wake(cfg: dict, out: Path, state: dict) -> str:
         "--wake-use", "--kaggle use wake（または --wake-use）")
 
 
+def prepare_wakeword_dataset(cfg: dict, user: str) -> tuple[Path, int]:
+    """呼び名「レイ」：Mac の読み上げの声（say）で作った音と、特徴を作るモデル2つを置く。持ち主の声は置かない"""
+    from . import wakeword
+    d = work_dir(cfg, "wakeword") / "dataset"
+    try:
+        n = wakeword.prepare_dataset(d, SLUGS["wakeword"][0], user)
+    except ImportError as e:
+        raise KaggleError("numpy・openWakeWord が要ります（pip install openwakeword）") from e
+    return d, n
+
+
+def _fetch_wakeword(cfg: dict, out: Path, state: dict) -> str:
+    """取ってきた model.onnx と候補（cand-fp*.onnx）の形を確かめ、学習に使っていない Mac の声で試験する。置き換えはしない"""
+    from . import wakeword
+    try:
+        report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        report = {}
+    files = ["model.onnx"] + sorted(p.name for p in out.glob("cand-fp*.onnx"))[:wakeword.MAX_CANDIDATES]
+    clips = wakeword.make_clips(test=True)
+    results = {}
+    for name in files:
+        try:
+            wakeword.check_onnx(out / name)
+        except ValueError:
+            if name == "model.onnx":
+                raise
+            continue  # 壊れた候補は飛ばす
+        results[name] = wakeword.test_model(out / name, clips)
+    name, r = wakeword.choose(results)
+    fp = {c.get("file"): c.get("fp_per_hour") for c in report.get("candidates", [])}
+    fp["model.onnx"] = report.get("fp_per_hour")
+    state["fetched"] = {"dir": str(out), "file": name, **{k: r[k] for k in ("passed", "recall", "false_rate")},
+                        "fp_per_hour": fp.get(name), "at": _now()}
+    save_state(cfg, "wakeword", state)
+    lines = [f"取ってきました：{out}（候補 {len(results)}個）"]
+    for n, x in results.items():
+        lines.append(f"- {n}：「レイ」に {x['recall']:.0%}・ほかの言葉に {x['false_rate']:.0%}"
+                     + (f"・空耳 {fp[n]} 回/時" if fp.get(n) is not None else "") + ("（選んだ）" if n == name else ""))
+    return "\n".join(lines) + "\n" + wakeword.describe(r, {"fp_per_hour": fp.get(name)})
+
+
 def train_wake_local(cfg: dict) -> int:
     """--wake-train：Kaggle を使わず、Mac にためた分だけで見分け役を学んで試す（探してきた音は使わない）"""
     from . import wakemodel
@@ -321,6 +389,13 @@ def train_wake_local(cfg: dict) -> int:
 def use(cfg: dict, job: str = "intent") -> str:
     job = _job(job)
     f = load_state(cfg, job).get("fetched") or {}
+    if job == "wakeword":
+        from . import wakeword
+        if not f.get("passed"):
+            raise KaggleError("試験に通った「レイ」のモデルがありません（--kaggle fetch wakeword）")
+        dst = wakeword.install(Path(f["dir"]) / f.get("file", "model.onnx"))
+        return (f"{dst} に置きました（試験で「レイ」に {f['recall']:.0%} 反応）。"
+                f"config.toml の [wake] を model = \"{dst.replace(str(Path.home()), '~')}\" にして、Ray を起動し直してください")
     if job == "wake":
         from . import wakemodel
         if not f.get("passed"):
@@ -343,6 +418,15 @@ def use(cfg: dict, job: str = "intent") -> str:
 
 
 def rollback(cfg: dict, job: str = "intent") -> str:
+    if _job(job) == "wakeword":
+        from . import wakeword
+        olds = sorted((wakeword.models_dir() / "old").glob("ray-*.onnx"))
+        if not olds:
+            raise KaggleError("戻せる前の「レイ」のモデルがありません")
+        wakeword.check_onnx(olds[-1])
+        shutil.copy2(olds[-1], wakeword.target_path())
+        olds[-1].unlink()
+        return f"1つ前の「レイ」のモデルに戻しました（{olds[-1].name}）。Ray を起動し直すと効きます"
     if _job(job) == "wake":
         from . import wakemodel
         return wakemodel.rollback(cfg)
@@ -382,7 +466,7 @@ def main(cfg: dict, args: list[str]) -> int:
     actions = {"run": lambda: run_job(cfg, job), "status": lambda: status(cfg, job), "fetch": lambda: fetch(cfg, job),
                "use": lambda: use(cfg, job), "rollback": lambda: rollback(cfg, job), "quota": lambda: quota()}
     if action not in actions:
-        print(f"使い方：--kaggle {'|'.join(actions)} [intent|wake]")
+        print(f"使い方：--kaggle {'|'.join(actions)} [{'|'.join(JOBS)}]")
         return 2
     try:
         print(actions[action]())

@@ -21,7 +21,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .brain import Result, clean_env
+from .brain import SCREEN_KINDS, Result, clean_env
+from . import cheatsheet
 from .codex import LIMIT_RE, changed, keep_changes, throw_away
 
 AIDER_PROMPT = """\
@@ -40,16 +41,10 @@ _SAY_RE = re.compile(r"^\s*(?:\*\*)?レイ(?:\*\*)?\s*[：:]\s*(.+?)\s*$")
 
 
 AIDER_SCREEN = """
-画面の決まり：持ち主の前には画面があります。説明・手順・比較・仕組みを答えるときは、「レイ：」の行のすぐ上の行に、画面の指示を1行だけ書く。
-書き方：「@画面 種類 {JSON}」（JSON は1行。括弧の数を合わせ、最後は } で閉じる）。種類は答えの形に合うものを選ぶ（表ばかりにしない）
-- steps {"title":"短い題","steps":["短い言葉"],"current":0} やり方・順番
-- diagram {"title":"短い題","code":"flowchart LR\\nA[短い言葉] --> B[短い言葉]"} 仕組み・流れ
-- calc {"expr":"式","steps":["途中の式"],"result":"答え"} 計算
-- chart {"title":"短い題","type":"line か bar","unit":"単位","labels":["…"],"series":[{"name":"…","values":[数]}]} 数の推移・比べ
-- table {"title":"短い題","columns":["…"],"rows":[["…"]]} 比べる・数字を並べる
-- note {"path":"Projects/○○.md","quote":"根拠にした文の一部をそのまま"} ファイルを元に答えたとき
-あいさつ、ひとことで済む答え、書き換えの報告には書かない。
-"""
+画面の決まり：持ち主の前には画面があります。あいさつ・ひとことの雑談・書き換えの報告以外は、「レイ：」の行のすぐ上の行に、画面の指示を1行だけ書く。
+書き方：「@画面 種類 {JSON}」（JSON は1行。括弧の数を合わせ、最後は } で閉じる）。種類は答えの形に合うものを選ぶ（表ばかりにしない）。
+持ち主の筋トレ・体重・気分・家計は workout・body・kakei、予定は calendar、やることは todos、ノートは note で見せる（中身は Ray が記録から集める）。
+""" + SCREEN_KINDS  # 種類と JSON は Claude と同じもの（2026-12-15）
 
 _SCENE_RE = re.compile(r"^\s*`*\s*([@＠](?:画面|screen)\s+\S+.*?)\s*`*\s*$", re.I)
 
@@ -133,7 +128,7 @@ class AiderBrain:
             return Result(answer="", is_error=True, by="aider")
         lines = "\n".join(f"持ち主：{q}\nレイ：{a}" for q, a in (history or []))
         screen = AIDER_SCREEN if self.cfg.get("ui", {}).get("enabled", True) else ""
-        message = (AIDER_PROMPT.format(today=today or time.strftime("%Y-%m-%d")) + screen
+        message = (AIDER_PROMPT.format(today=today or time.strftime("%Y-%m-%d")) + cheatsheet.text(self.cfg) + screen
                    + (f"\n（ここまでのやり取り）\n{lines}\n" if lines else "") + f"\n（今の頼み）\n{text}\n")
         if self.pull is None:
             from .actions import pull_first

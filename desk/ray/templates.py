@@ -172,7 +172,9 @@ _WEEK = re.compile(r"(今週|来週|再来週)(?![のは]?[月火水木金土日
 def schedule(text: str, root: Path, now: datetime) -> Template | None:
     t = _n(text)
     if len(t) > _SCHED_MAX or not (_SCHED.search(t) and _ASK.search(t)) or _EDIT.search(t):
-        return None  # 長い相談文の「到着する予定だ」などを、予定の確認と取り違えない
+        return None
+    if re.search(r"天気|雨|気温", t):
+        return None  # 「今日の予定と天気は？」：両方そろえて答えるのは AI に任せる（予定だけ答えると天気が抜ける）  # 長い相談文の「到着する予定だ」などを、予定の確認と取り違えない
     today = now.date()
     days = _dates(t, now)
     want, mode = "その日の予定を、時刻の順に答える", "day"
@@ -198,6 +200,102 @@ def schedule(text: str, root: Path, now: datetime) -> Template | None:
         f"答えること：{want}。予定が無ければ、無いと短く言う",
     ]
     return Template("schedule", "\n".join(lines), {"dates": [d.isoformat() for d in days], "mode": mode})
+
+
+# ---------------------------------------------------------------- 筋トレの記録（その日に何をやったか。読むだけ）
+
+_KIN = re.compile(r"筋トレ|トレーニング|ワークアウト|ジム")
+_KIN_ASK = re.compile(r"ログ|記録|内容|メニュー|何|なに|やった|した|教え|見せ|確認|[？?]|は$|筋トレ$")
+# 相談・まとめ・書き込みは AI に任せる（「11月の筋トレの報告とアドバイスをして」「筋トレを記録して」）
+_KIN_NO = re.compile(r"アドバイス|報告|分析|推移|傾向|詳しく|比べ|おすすめ|考え|作って|組んで|記録して|つけて|追加|入れ|書い|書き|"
+                     r"消|直|変え|グラフ|なぜ|どう(?:思|すれ|やっ)|べき|ため|今週|来週|先週|今月|先月|月の")
+_KIN_MAX = 40
+
+
+def workout(text: str, root: Path, now: datetime) -> Template | None:
+    """「今日の筋トレのログは？」「昨日の筋トレは？」：その日の記録を Ray が読んで答える（2026-12-15）"""
+    t = _n(text)
+    if len(t) > _KIN_MAX or not (_KIN.search(t) and _KIN_ASK.search(t)) or _KIN_NO.search(t):
+        return None
+    days = _dates(t, now)
+    if len(days) > 1:
+        return None  # 何日分も：まとめは AI に任せる
+    day = days[0] if days else now.date()
+    prompt = "\n".join([HEADER, "作業：その日の筋トレの記録を答える（読むだけ。ファイルは変えない）", f"対象の日：{_day(day)}",
+                        "読むファイル：Data/kintore/sets.csv"])
+    return Template("workout", prompt, {"date": day.isoformat()})
+
+
+# ---------------------------------------------------------------- 天気・家計・やること（読むだけ。2026-12-15）
+# ログで AI に何度も回っていた頼み。AI だと天気は最大 55 秒・groq は画面なし、収支は毎回形が違った
+
+_ASKING = re.compile(r"何|なに|教え|見せ|確認|どう|[？?]|は$|知りたい|出して|報告|まとめ|ある")
+# 作り方・直し方・相談の言葉が入ったら AI に任せる（「天気を読み上げられるようにするには」「節約のアドバイス」）
+_HOWTO = re.compile(r"どうすれば|どうやって|方法|ように(?:して|する)|画面|機能|連携|コード|直し|直す|作っ|作る|アドバイス|"
+                    r"節約|分析|なぜ|どうして|質|ため|べき|おすすめ")
+_WEATHER_W = re.compile(r"天気|雨|気温|傘|晴れ|寒い|暑い")
+_WEATHER_SPAN = re.compile(r"週間|週刊|今週|数日|3日|三日|この先|しばらく")
+_MONEY_W = re.compile(r"収支|家計|支出|出費|いくら使")
+_MONEY_EDIT = re.compile(r"記録|つけて|入れ|追加|足し|消し|直し|予算を")
+_MONTH = re.compile(r"(\d{1,2})月|(先月|今月|前の月)")
+_TODO_W = re.compile(r"やること|タスク|todo|TODO|ToDo")
+_TODO_EDIT = re.compile(r"追加|入れ|足し|消し|削除|終わ|済|完了|チェック|進捗|残タスク|実現|移し|変え")
+_DATA_MAX = 30
+
+
+def weather(text: str, root: Path, now: datetime) -> Template | None:
+    """「明日の天気は？」「今日何時に雨がやむ？」：その日の天気を Ray が取って答える"""
+    t = _n(text)
+    if len(t) > _DATA_MAX or not _WEATHER_W.search(t) or _HOWTO.search(t) or _SCHED.search(t) or "来週" in t:
+        return None
+    span = 3 if re.search(r"数日|3日|三日", t) else 7 if _WEATHER_SPAN.search(t) else 1
+    if not (_ASKING.search(t) or re.search(r"やむ|止む|降る|降り|いる\b|要る", t)):
+        return None
+    days = [] if span > 1 else _dates(t, now)
+    if len(days) > 1:
+        return None
+    day = days[0] if days else now.date()
+    if not 0 <= (day - now.date()).days <= 6:
+        return None  # 予報が無い日は AI に任せる
+    stop = bool(re.search(r"やむ|止む|あがる|上がる", t))
+    return Template("weather", "\n".join([HEADER, "作業：天気を答える（Ray が自分で取る）", f"対象の日：{_day(day)}"]),
+                    {"date": day.isoformat(), "stop": stop, "days": span})
+
+
+def money(text: str, root: Path, now: datetime) -> Template | None:
+    """「11月の収支報告をして」「今月の家計はどう？」：その月の家計を Ray が数えて答える"""
+    t = _n(text)
+    if len(t) > _DATA_MAX + 10 or not _MONEY_W.search(t) or _HOWTO.search(t) or _MONEY_EDIT.search(t):
+        return None
+    if not _ASKING.search(t) and not re.search(r"収支表|収支票", t):
+        return None
+    m = _MONTH.search(t)
+    y, mo = now.year, now.month
+    if m and m.group(1):
+        mo = int(m.group(1))
+        if not 1 <= mo <= 12:
+            return None
+        if mo > now.month:
+            y -= 1
+    elif m and m.group(2) in ("先月", "前の月"):
+        y, mo = (y - 1, 12) if mo == 1 else (y, mo - 1)
+    detail = bool(re.search(r"詳し|くわし|細か", t))
+    return Template("money", "\n".join([HEADER, "作業：家計を答える（Ray が自分で数える）", f"対象の月：{y}-{mo:02d}"]),
+                    {"month": f"{y}-{mo:02d}", "detail": detail})
+
+
+def todolist(text: str, root: Path, now: datetime) -> Template | None:
+    """「今日やることは？」「今週のやることリストを教えて」：期限の近いやることを Ray が読んで答える"""
+    t = _n(text)
+    if len(t) > _DATA_MAX or not _TODO_W.search(t) or _HOWTO.search(t) or _TODO_EDIT.search(t):
+        return None
+    if not _ASKING.search(t) and not re.search(r"リスト$", t):
+        return None
+    if _projects(t, root):
+        return None  # プロジェクトの名前つきは AI に任せる（進み具合の話が多い）
+    within = 7 if re.search(r"今週|週|7日|一週間", t) else 0
+    return Template("todolist", "\n".join([HEADER, "作業：やることを答える（読むだけ）", f"期限：{within}日以内"]),
+                    {"within": within})
 
 
 # ---------------------------------------------------------------- 4. 単発のリマインダー
@@ -237,7 +335,8 @@ def screenshot(text: str, root: Path, now: datetime) -> Template | None:
     return Template("screenshot", prompt, {})
 
 
-RULES = (todo, record, timer, screenshot, remind, schedule)  # 先にあるほど優先（「予定をやることに追加」は todo）
+RULES = (todo, record, timer, screenshot, remind, schedule, workout, weather, money, todolist)
+RAY_ONLY = {"workout", "weather", "money", "todolist"}  # AI への依頼の形にはしない（Ray が答えられなかったときは、ふつうの流れで AI へ）  # 先にあるほど優先（「予定をやることに追加」は todo）
 
 
 def match(text: str, cmd_dir: str | Path, now: datetime | None = None) -> Template | None:

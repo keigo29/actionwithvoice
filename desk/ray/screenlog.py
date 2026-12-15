@@ -86,16 +86,23 @@ def num(s: str) -> int:
 # ---------------------------------------------------------------- 画面のことを聞いているか（指示語）
 
 SCREEN_Q_RE = re.compile(
-    r"(?:さっき|さきほど|先ほど|先程|今|いま|前に|少し前|ちょっと前|昨日|きのう|今日|きょう|\d+分前)[^。？?]{0,14}?"
+    r"(?:さっき|さきほど|先ほど|先程|今|いま|前に|少し前|ちょっと前|最近|さいきん|直近|昨日|きのう|今日|きょう|\d+分前)[^。？?]{0,14}?"
     r"(?:見て(?:い)?た|開いて(?:い)?た|読んで(?:い)?た|出て(?:い)?た|表示されて(?:い)?た|映って(?:い)?た|調べて(?:い)?た)"
     r"|あの(?:エラー|画面|ページ|サイト|記事|表|コード|ファイル|メッセージ|ウィンドウ|ログ|警告)"
     r"|画面(?:に|で)(?:出て|映って|表示されて|見て)"
-    r"|画面の(?:ログ|記録)(?:から|を|で|に)")
-# 「今何の画面見てる？」：いま前面にある画面のこと。言葉では探さず、直近の窓をそのまま渡す
+    r"|画面の(?:ログ|記録)(?:から|を|で|に)"
+    # 「最近の画面を見て気になったことは？」（2026-12-15：見分けられず、ログを渡さずに答えて空の返事になった）
+    r"|(?:最近|さいきん|直近|さっき|さっきまで)の画面")
+# 「今何の画面見てる？」「この画面何？」：いま前面にある画面のこと。言葉では探さず、いまの窓を読む（だめなら直近の窓）
+# Ray 自身の画面の操作（画面を閉じて・消して・つけて・戻して・見せて）は入れない
 NOW_Q_RE = re.compile(
     r"(?:今|いま)(?!日)[^。？?]{0,10}?"
     r"(?:見て(?:い)?る|開いて(?:い)?る|読んで(?:い)?る|映って(?:い)?る|出て(?:い)?る|表示されて(?:い)?る|やって(?:い)?る|作業して(?:い)?る)"
-    r"|(?:今|いま)の画面|(?:何|なん|どこ)の画面")
+    r"|(?:(?:今|いま)の?|この)(?:画面|ページ|ウィンドウ|窓|タブ)(?!を?(?:閉じ|消し|つけ|戻し))"
+    r"|(?:何|なん|どこ)の画面"
+    r"|画面(?:を|の中身を|の内容を)?(?:見て|みて)(?!た|る|い)"
+    r"|画面の(?:内容|中身)"
+    r"|画面(?:を|について)(?:要約|説明|まとめ|読んで|教えて)")
 NOW_SEC = 600
 _SINCE_RES = [
     (re.compile(r"(\d+)分前"), lambda m: int(m[1]) * 60 + 300),
@@ -105,7 +112,8 @@ _SINCE_RES = [
 ]
 _STOP_WORDS = {"さっき", "さきほど", "先ほど", "先程", "見てた", "見ていた", "開いてた", "読んでた", "出てた", "表示", "画面",
                "やつ", "あれ", "これ", "それ", "なに", "何", "どう", "教えて", "ログ", "記録", "きのう", "昨日", "今日", "きょう",
-               "ページ", "サイト", "ウィンドウ", "あの", "その", "って", "について", "だった", "でした"}
+               "ページ", "サイト", "ウィンドウ", "あの", "その", "って", "について", "だった", "でした",
+               "最近", "直近", "内容", "中身", "要約", "説明", "気", "今", "いま", "見て"}
 _ERROR_RE = re.compile(r"(?i)error|exception|traceback|failed|fatal|エラー|失敗|警告|warning")
 
 
@@ -311,11 +319,15 @@ def now_note(text: str) -> str:
 def context(snips: list[dict], note: str = "") -> str:
     parts = []
     for s in snips:
-        when = dt.datetime.fromtimestamp(s["ts"]).strftime("%m/%d %H:%M")
+        when = "いま前面にある窓（その場で読んだ部品と文字）" if s.get("now") else dt.datetime.fromtimestamp(s["ts"]).strftime("%m/%d %H:%M")
         head = f"[{when} {s['app']}「{s['title']}」{(' ' + s['url']) if s['url'] else ''}]"
         parts.append(head + "\n" + s["text"])
-    now = (f"（いまの様子）\n{note}\nいまの画面を聞かれたら、まずこの様子を言い、そのあと、ログの新しい窓を「その前に見ていた画面」として答えてください。\n\n"
-           if note else "")
+    if any(s.get("now") for s in snips):  # その場で読めた：それが、いま見ている画面
+        now = ("（いまの様子）\nいちばん上の窓は、いま前面にある画面を、その場で読んだものです。"
+               "いまの画面を聞かれたら、その窓が何のアプリの何の画面で、何が書いてあるかを答えてください。\n\n")
+    else:
+        now = (f"（いまの様子）\n{note}\nいまの画面を聞かれたら、まずこの様子を言い、そのあと、ログの新しい窓を「その前に見ていた画面」として答えてください。\n\n"
+               if note else "")
     return now + "（画面のログ）\n" + "\n\n".join(parts) + "\n\n" + SCREEN_RULES
 
 
@@ -516,7 +528,30 @@ class ScreenLog:
     def find(self, text: str, now: dt.datetime | None = None) -> list[dict]:
         self.ingest()  # 届いたばかりの分も探す
         words, since, end = query_of(text, now)
-        return search(self.store, words, since, end, int(self.c.get("max_chars", 2500)))
+        found = search(self.store, words, since, end, int(self.c.get("max_chars", 2500)))
+        if NOW_Q_RE.search(text) and not SCREEN_Q_RE.search(text):
+            fresh = self.look_now()
+            if fresh:  # いま読んだ窓を先頭に。ログの同じ窓は重ねない
+                found = [fresh] + [s for s in found if (s["app"], s["title"]) != (fresh["app"], fresh["title"])][:3]
+        return found
+
+    def look_now(self) -> dict | None:
+        """「今の画面」：記録の間隔（5〜30秒）を待たずに、前面の窓をその場で読む（RayScreen の hands_look。伏せ字ずみ）。
+        記録を止めているとき・読めないとき（古い RayScreen・許可がない・除外の窓）は None（ログの直近の窓を使う）"""
+        if self.paused:
+            return None
+        from . import hands  # hands は screenlog を読み込むので、ここで読む
+        try:
+            snap = hands.look(self.cfg, timeout=float(self.c.get("look_timeout", 2.5)))
+        except Exception as e:  # noqa: BLE001
+            print(f"いまの画面を読めませんでした：{e}")
+            return None
+        if snap.get("error"):
+            print(f"いまの画面を読めませんでした：{hands.error_ja(snap)}")
+            return None
+        body = hands.as_text(snap)
+        return {"ts": self.clock(), "app": snap.get("app", ""), "title": snap.get("title", ""), "url": "",
+                "text": body[:int(self.c.get("look_chars", 1500))], "now": True}
 
     def delete_recent(self, minutes: int | None) -> int:
         if minutes is None:

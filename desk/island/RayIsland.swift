@@ -13,6 +13,7 @@
 
 import AppKit
 import SwiftUI
+import Combine
 
 // ---------------------------------------------------------------- Ray とのやり取り
 
@@ -21,6 +22,7 @@ struct Ring: Identifiable {
     let name: String
     let icon: String   // SF Symbols
     let pct: Double?
+    var why: String = ""  // 残りが分からないときの理由（「エラー 401」など）
 }
 
 @MainActor
@@ -28,17 +30,22 @@ final class Model: ObservableObject {
     @Published var connected = false
     @Published var rayState = "idle"
     @Published var answer = ""
+    @Published var speaking = ""      // いま読み上げている1文
+    @Published var question = ""      // いまの頼み（声でも書いても）
+    @Published var step = ""         // 考えている間の、いちばん新しい進み具合（「いまの画面を読みました：Code」など）
     @Published var rings: [Ring] = []
     @Published var screenState: String? = nil   // rec / paused / excluded / idle / dead / no_permission（共同操作モードを使っていなければ nil）
     @Published var screenNote = ""
-    @Published var sent = ""
+    @Published var waiting = false    // 書いて頼んだあと、答えが出るまで（前の答えを出さない）
     @Published var chat = false { didSet { if chat != oldValue { onMode(chat) } } }  // チャットボタンで、入力の形に変える
     var onMode: (Bool) -> Void = { _ in }
+    var sawBusy = false
     let base: URL
 
     init(port: Int) { base = URL(string: "http://127.0.0.1:\(port)")! }
 
     var active: Bool { ["listening", "thinking", "speaking"].contains(rayState) }
+    var screenUsable: Bool { screenState != nil && screenState != "dead" && screenState != "no_permission" }
 
     func listen() async {
         while true {
@@ -58,7 +65,14 @@ final class Model: ObservableObject {
 
     func take(_ d: [String: Any]) {
         rayState = d["state"] as? String ?? "idle"
-        if let a = d["answer"] as? String, !a.isEmpty { answer = a }
+        speaking = rayState == "speaking" ? (d["text"] as? String ?? "") : ""
+        if let q = d["question"] as? String, !q.isEmpty { question = q }
+        let steps = d["steps"] as? [[String: Any]] ?? []
+        step = steps.last?["text"] as? String ?? ""
+        if active { sawBusy = true }
+        // 書いて頼んだあとは、いったん動き出して、また待機（か確認待ち）に戻るまで、前の答えを出さない
+        if waiting && sawBusy && !active { waiting = false }
+        if !waiting, let a = d["answer"] as? String, !a.isEmpty { answer = a }
         if let u = d["usage"] as? [String: Any] { rings = Model.rings(u) }
         if let s = d["screen"] as? [String: Any], let st = s["state"] as? String {
             screenState = st
@@ -69,18 +83,19 @@ final class Model: ObservableObject {
     /// 机の画面の右の帯と同じ：AI ごとに、いちばん少ない枠の残り（％）
     static func rings(_ u: [String: Any]) -> [Ring] {
         func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+        func why(_ x: [String: Any]) -> String { x["ok"] as? Bool == true ? "" : (x["why"] as? String ?? "分かりません") }
         var out: [Ring] = []
         let c = u["claude"] as? [String: Any] ?? [:]
         let cw = ["five_hour", "seven_day"].compactMap { num((c[$0] as? [String: Any])?["left"]) }
-        out.append(Ring(id: "claude", name: "Claude", icon: "sparkle", pct: (c["ok"] as? Bool == true && !cw.isEmpty) ? cw.min() : nil))
+        out.append(Ring(id: "claude", name: "Claude", icon: "sparkle", pct: (c["ok"] as? Bool == true && !cw.isEmpty) ? cw.min() : nil, why: why(c)))
         if let x = u["codex"] as? [String: Any] {
             let w = (x["windows"] as? [[String: Any]] ?? []).compactMap { num($0["left"]) }
-            out.append(Ring(id: "codex", name: "Codex", icon: "terminal", pct: (x["ok"] as? Bool == true && !w.isEmpty) ? w.min() : nil))
+            out.append(Ring(id: "codex", name: "Codex", icon: "terminal", pct: (x["ok"] as? Bool == true && !w.isEmpty) ? w.min() : nil, why: why(x)))
         }
         if let g = u["gemini"] as? [String: Any] {
             let ok = g["ok"] as? Bool == true
             let lim = num(g["limit"]) ?? 0
-            out.append(Ring(id: "gemini", name: "Gemini", icon: "diamond", pct: ok && lim > 0 ? 100 * (num(g["left"]) ?? 0) / lim : nil))
+            out.append(Ring(id: "gemini", name: "Gemini", icon: "diamond", pct: ok && lim > 0 ? 100 * (num(g["left"]) ?? 0) / lim : nil, why: why(g)))
         }
         if let fr = u["free"] as? [[String: Any]], !fr.isEmpty {
             let l = fr.filter { $0["ok"] as? Bool == true && (num($0["limit"]) ?? 0) > 0 }
@@ -89,7 +104,7 @@ final class Model: ObservableObject {
         }
         if let t = u["tavily"] as? [String: Any] {
             let lim = num(t["limit"]) ?? 0
-            out.append(Ring(id: "search", name: "検索", icon: "magnifyingglass", pct: t["ok"] as? Bool == true && lim > 0 ? 100 * (num(t["left"]) ?? 0) / lim : nil))
+            out.append(Ring(id: "search", name: "検索", icon: "magnifyingglass", pct: t["ok"] as? Bool == true && lim > 0 ? 100 * (num(t["left"]) ?? 0) / lim : nil, why: why(t)))
         }
         return out
     }
@@ -108,8 +123,14 @@ final class Model: ObservableObject {
     func ask(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        sent = t
-        Task { await post("api/ask", ["text": t]) }
+        question = t
+        answer = ""
+        step = ""
+        waiting = true
+        sawBusy = false
+        Task {
+            if await post("api/ask", ["text": t]) == nil { waiting = false; answer = "Ray に届きませんでした。Ray が動いているか確かめてください。" }
+        }
     }
 
     func setScreen(_ on: Bool) { Task { await post("api/screen", ["on": on]) } }
@@ -126,6 +147,43 @@ extension Color {
     static let sub = Color(red: 0xa2 / 255, green: 0x9b / 255, blue: 0x93 / 255)
     static let acc = Color(red: 1, green: 0x6a / 255, blue: 0x1a / 255)
     static let low = Color(red: 1, green: 0x44 / 255, blue: 0x38 / 255)
+    // 状態の色（Design/アプリ/Ray.md：待機 青・聞き取り 緑・考え中 黄・話し中 ピンク・確認待ち 赤）
+    static let sIdle = Color(red: 0x5b / 255, green: 0x9b / 255, blue: 1)
+    static let sListen = Color(red: 0x3d / 255, green: 0xd6 / 255, blue: 0x8c / 255)
+    static let sThink = Color(red: 1, green: 0xc8 / 255, blue: 0x3d / 255)
+    static let sSpeak = Color(red: 1, green: 0x6f / 255, blue: 0xb5 / 255)
+    static let sConfirm = Color(red: 1, green: 0x44 / 255, blue: 0x38 / 255)
+}
+
+/// Ray の状態：色だけで伝えない（色・アイコン・字）
+struct RayState {
+    let label: String
+    let short: String
+    let icon: String
+    let color: Color
+    init(_ s: String, connected: Bool) {
+        switch connected ? s : "off" {
+        case "listening": (label, short, icon, color) = ("聞いています", "聞く", "mic.fill", .sListen)
+        case "thinking": (label, short, icon, color) = ("考えています", "考え中", "ellipsis", .sThink)
+        case "speaking": (label, short, icon, color) = ("話しています", "話し中", "speaker.wave.2.fill", .sSpeak)
+        case "confirm": (label, short, icon, color) = ("確認待ち", "確認", "questionmark.circle.fill", .sConfirm)
+        case "off": (label, short, icon, color) = ("Ray につながっていません", "未接続", "bolt.horizontal.circle", .low)
+        default: (label, short, icon, color) = ("待機中", "待機", "circle.fill", .sIdle)
+        }
+    }
+}
+
+/// 画面の記録（共同操作モード）の状態を、やさしい言葉で
+func screenWords(_ st: String?) -> (short: String, on: Bool) {
+    switch st {
+    case "rec": return ("記録中", true)
+    case "excluded": return ("記録外", true)
+    case "idle": return ("休み", true)
+    case "paused": return ("止めた", false)
+    case "no_permission": return ("許可なし", false)
+    case nil: return ("使っていない", false)
+    default: return ("停止", false)
+    }
 }
 
 struct RingView: View {
@@ -133,105 +191,193 @@ struct RingView: View {
     var body: some View {
         let p = r.pct.map { max(0, min(100, $0.rounded())) }
         let tint: Color = (p ?? 100) <= 20 && p != nil ? .low : .acc
-        VStack(spacing: 4) {
+        VStack(spacing: 2) {
             ZStack {
-                Circle().stroke(Color.track, lineWidth: 4)
+                Circle().stroke(Color.track, lineWidth: 3)
                 if let p, p > 0 {
-                    Circle().trim(from: 0, to: p / 100).stroke(tint, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
+                    Circle().trim(from: 0, to: p / 100).stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
                 }
-                Image(systemName: r.icon).font(.system(size: 13, weight: .medium)).foregroundStyle(p == nil ? Color.sub : Color.fg)
+                if p == nil && !r.why.isEmpty {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(Color.low)
+                } else {
+                    Image(systemName: r.icon).font(.system(size: 11, weight: .medium)).foregroundStyle(p == nil ? Color.sub : Color.fg)
+                }
             }
-            .frame(width: 38, height: 38)
-            Text(p.map { "\(Int($0))%" } ?? "—").font(.system(size: 11).monospacedDigit()).foregroundStyle(p == nil ? Color.sub : (tint == .low ? Color.low : Color.fg))
+            .frame(width: 30, height: 30)
+            Text(r.name).font(.system(size: 10)).foregroundStyle(Color.sub).lineLimit(1)
+            Text(p.map { "\(Int($0))%" } ?? (r.why.isEmpty ? "—" : "エラー")).font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(p == nil ? (r.why.isEmpty ? Color.sub : Color.low) : (tint == .low ? Color.low : Color.fg))
         }
+        .help(p == nil ? "\(r.name)：\(r.why.isEmpty ? "残りが分かりません" : r.why)" : "\(r.name)：残り \(Int(p!))%")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(r.name) 残り \(p.map { "\(Int($0))%" } ?? "不明")")
+        .accessibilityLabel("\(r.name) 残り \(p.map { "\(Int($0))%" } ?? (r.why.isEmpty ? "不明" : r.why))")
     }
 }
 
-/// ふだんの形：黒い縦の帯に、AI ごとの丸いメーター。下に「画面の共同作業」と「チャット」のボタン
+/// 押せる丸いボタンと、その下の短い字（アイコンだけで分からせない）
+struct DockButton: View {
+    let icon: String
+    let label: String
+    var fill: Color = .track
+    var ink: Color = .fg
+    var labelColor: Color = .sub
+    let help: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                ZStack { Circle().fill(fill); Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(ink) }
+                    .frame(width: 40, height: 40)
+                Text(label).font(.system(size: 11)).foregroundStyle(labelColor).lineLimit(1).fixedSize()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(help).accessibilityLabel(help)
+    }
+}
+
+/// いまの状態の札（帯のいちばん上）
+struct StateBadge: View {
+    @ObservedObject var m: Model
+    var body: some View {
+        let st = RayState(m.rayState, connected: m.connected)
+        VStack(spacing: 4) {
+            Image(systemName: st.icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(st.color)
+                .symbolEffect(.pulse, isActive: m.active)
+            Text(st.short).font(.system(size: 11, weight: .semibold)).foregroundStyle(st.color)
+        }
+        .help(st.label).accessibilityElement(children: .ignore).accessibilityLabel(st.label)
+    }
+}
+
+/// ふだんの形：上に状態と、よく使うボタン（頼む・画面・止める・はい／いいえ）。下に AI ごとの残り
 struct DockView: View {
     @ObservedObject var m: Model
 
-    var screenOn: Bool { m.screenState != nil && m.screenState != "paused" && m.screenState != "dead" }
-    var screenAttr: String {
-        guard let st = m.screenState else { return "OFF" }
-        return ["rec": "REC", "paused": "PAUSED", "excluded": "EXCL", "idle": "IDLE", "no_permission": "NO ACCESS"][st] ?? "OFF"
-    }
-
     var body: some View {
-        VStack(spacing: 14) {
-            if !m.connected {
-                Image(systemName: "bolt.horizontal.circle").font(.system(size: 22)).foregroundStyle(Color.low)
-                    .accessibilityLabel("Ray につながっていません")
-                Text("OFF").font(.system(size: 11).monospaced()).foregroundStyle(Color.sub)
+        let sw = screenWords(m.screenState)
+        VStack(spacing: 12) {
+            StateBadge(m: m)
+            if m.rayState == "confirm" {
+                DockButton(icon: "checkmark", label: "はい", fill: .sListen, ink: .ink, labelColor: .fg, help: "はい（実行する）") { m.ask("はい") }
+                DockButton(icon: "xmark", label: "いいえ", help: "いいえ（やめる）") { m.ask("いいえ") }
+            } else if m.active {
+                DockButton(icon: "stop.fill", label: "止める", fill: .fg, ink: .ink, labelColor: .fg, help: "話を止める") { m.stop() }
             }
-            ForEach(m.rings) { RingView(r: $0) }
-            Rectangle().fill(Color.track).frame(width: 44, height: 1)
+            Rectangle().fill(Color.track).frame(width: 48, height: 1)
+            DockButton(icon: "bubble.left.fill", label: "頼む", help: "Ray に書いて頼む・いまの画面について聞く") { m.chat = true }
+                .disabled(!m.connected)
             // 画面の共同作業（共同操作モード）の入り切り。使っていなければ押せない
-            VStack(spacing: 4) {
-                Button { m.setScreen(!screenOn) } label: {
-                    ZStack {
-                        Circle().fill(screenOn ? Color.acc : Color.track)
-                        Image(systemName: "display").font(.system(size: 15, weight: .medium)).foregroundStyle(screenOn ? Color.ink : Color.fg)
-                    }.frame(width: 38, height: 38)
-                }
-                .buttonStyle(.plain).disabled(m.screenState == nil || !m.connected)
-                .help(m.screenState == nil ? "共同操作モードは使っていません" : (screenOn ? "画面の共同作業を止める" : "画面の共同作業を始める"))
-                .accessibilityLabel("画面の共同作業").accessibilityValue(screenOn ? "オン" : "オフ")
-                Text(screenAttr).font(.system(size: 10).monospaced()).foregroundStyle(screenOn ? Color.fg : Color.sub)
+            DockButton(icon: "display", label: sw.short, fill: sw.on ? .acc : .track, ink: sw.on ? .ink : .fg,
+                       labelColor: sw.on ? .fg : .sub,
+                       help: m.screenState == nil ? "共同操作モードは使っていません" : "\(m.screenNote)。押すと\(sw.on ? "止めます" : "始めます")") {
+                m.setScreen(!sw.on)
             }
-            // チャット：押すと、入力の形に変わる
-            Button { m.chat = true } label: {
-                ZStack {
-                    Circle().fill(Color.track)
-                    Image(systemName: "bubble.left.fill").font(.system(size: 15)).foregroundStyle(Color.fg)
-                }.frame(width: 38, height: 38)
-            }
-            .buttonStyle(.plain).disabled(!m.connected).help("Ray に書いて頼む").accessibilityLabel("チャット")
+            .disabled(m.screenState == nil || !m.connected)
+            .accessibilityValue(sw.on ? "オン" : "オフ")
+            Rectangle().fill(Color.track).frame(width: 48, height: 1)
+            ForEach(m.rings) { RingView(r: $0) }
         }
-        .padding(.vertical, 18)
-        .frame(width: 76)
-        .background(UnevenRoundedRectangle(topLeadingRadius: 30, bottomLeadingRadius: 30).fill(Color.ink))
+        .padding(.vertical, 16)
+        .frame(width: 80)
+        .background(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 24).fill(Color.ink))
         .environment(\.colorScheme, .dark)
     }
 }
 
-/// チャットの形：書いて頼む（声で頼んだのと同じ）。答えは声と、下に出る
+/// いまの画面について、よく聞くこと（押すとそのまま頼む。共同操作モードのときだけ）
+let SCREEN_ASKS: [(icon: String, label: String, ask: String)] = [
+    ("eye", "この画面は何？", "この画面何？"),
+    ("text.alignleft", "要約して", "この画面を要約して"),
+    ("wrench.and.screwdriver", "エラーの直し方", "この画面のエラーの直し方は？"),
+    ("clock.arrow.circlepath", "さっき見てたもの", "さっき見てた画面を教えて"),
+]
+
+/// チャットの形：書いて頼む（声で頼んだのと同じ）。頼み・進み具合・答えを、上から順に出す
 struct ChatView: View {
     @ObservedObject var m: Model
     @FocusState var focused: Bool
     @State var text = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Button { m.chat = false } label: { Image(systemName: "chevron.right") }
-                    .buttonStyle(.plain).foregroundStyle(Color.sub).help("もどる").accessibilityLabel("もどる")
-                Text("RAY // CHAT").font(.system(size: 11, weight: .semibold).monospaced()).foregroundStyle(Color.fg)
+        let st = RayState(m.rayState, connected: m.connected)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Button { m.chat = false } label: { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).frame(width: 24, height: 24) }
+                    .buttonStyle(.plain).foregroundStyle(Color.sub).help("もどる（Esc）").accessibilityLabel("もどる")
+                Text("Ray に頼む").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.fg)
                 Spacer()
+                Label(st.label, systemImage: st.icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(st.color).labelStyle(.titleAndIcon)
                 if m.active {
-                    Button { m.stop() } label: { Image(systemName: "stop.fill") }
-                        .buttonStyle(.plain).foregroundStyle(Color.fg).help("話を止める").accessibilityLabel("話を止める")
+                    Button { m.stop() } label: { Image(systemName: "stop.fill").font(.system(size: 11)).frame(width: 24, height: 24).background(Circle().fill(Color.fg)) }
+                        .buttonStyle(.plain).foregroundStyle(Color.ink).help("話を止める").accessibilityLabel("話を止める")
                 }
             }
             HStack(spacing: 8) {
-                TextField("Ray に頼む", text: $text)
-                    .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(Color.fg)
-                    .padding(.horizontal, 10).padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.track))
+                TextField("書いて頼む（Enter で送る）", text: $text)
+                    .textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(Color.fg)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.track))
                     .focused($focused)
                     .onSubmit { send() }
-                Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 22)) }
+                Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 24)) }
                     .buttonStyle(.plain).foregroundStyle(text.isEmpty ? Color.sub : Color.acc).disabled(text.isEmpty)
-                    .accessibilityLabel("送る")
+                    .help("送る").accessibilityLabel("送る")
             }
-            if !m.answer.isEmpty {
-                Text(m.answer).font(.system(size: 12)).foregroundStyle(Color.sub).lineLimit(4).fixedSize(horizontal: false, vertical: true)
+            if m.screenUsable {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(m.screenState == "rec" ? "いまの画面について聞く" : "画面について聞く（\(screenWords(m.screenState).short)）")
+                        .font(.system(size: 11)).foregroundStyle(Color.sub)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                        ForEach(SCREEN_ASKS, id: \.ask) { q in
+                            Button { m.ask(q.ask) } label: {
+                                Label(q.label, systemImage: q.icon).font(.system(size: 12)).lineLimit(1)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 8).padding(.vertical, 6)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.track))
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).foregroundStyle(Color.fg).disabled(m.active).help(q.ask)
+                        }
+                    }
+                }
+            }
+            if !m.question.isEmpty || !m.answer.isEmpty || m.active {
+                Rectangle().fill(Color.track).frame(height: 1)
+                VStack(alignment: .leading, spacing: 8) {
+                        if !m.question.isEmpty {
+                            Label(m.question, systemImage: "person.fill").font(.system(size: 12)).foregroundStyle(Color.sub)
+                                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if m.waiting || m.rayState == "thinking" {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text(m.step.isEmpty ? "考えています…" : m.step).font(.system(size: 12)).foregroundStyle(Color.sThink).lineLimit(2)
+                            }
+                        }
+                        let shown = m.active || m.waiting ? m.speaking : m.answer
+                        if !shown.isEmpty {
+                            Text(shown).font(.system(size: 14)).foregroundStyle(Color.fg).lineLimit(12)
+                                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                                .help(shown)  // 長い答えは、全部を机の画面と声で
+                        }
+                        if m.rayState == "confirm" && !m.waiting {
+                            HStack(spacing: 8) {
+                                Button { m.ask("はい") } label: { Label("はい", systemImage: "checkmark").frame(maxWidth: .infinity).padding(.vertical, 6)
+                                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.sListen)) }
+                                    .buttonStyle(.plain).foregroundStyle(Color.ink)
+                                Button { m.ask("いいえ") } label: { Label("いいえ", systemImage: "xmark").frame(maxWidth: .infinity).padding(.vertical, 6)
+                                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.track)) }
+                                    .buttonStyle(.plain).foregroundStyle(Color.fg)
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                        }
+                    }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(16)
-        .frame(width: 300, alignment: .leading)
+        .frame(width: 340, alignment: .leading)
         .background(UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 24).fill(Color.ink))
         .environment(\.colorScheme, .dark)
         .onAppear { focused = true }
@@ -250,10 +396,12 @@ struct IslandView: View {
     }
 }
 
-struct PillView: View {  // Ray が動いている間だけ出る、細い印
+struct PillView: View {  // Ray が動いている・確認を待っている間だけ出る、細い印。色は状態の色
+    @ObservedObject var m: Model
     var body: some View {
-        UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 4).fill(Color.acc).frame(width: 5, height: 64)
-            .shadow(color: Color.acc.opacity(0.6), radius: 6)
+        let c = RayState(m.rayState, connected: m.connected).color
+        UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 4).fill(c).frame(width: 5, height: 64)
+            .shadow(color: c.opacity(0.6), radius: 6)
     }
 }
 
@@ -288,6 +436,8 @@ final class Controller {
     var edgeSince: Date? = nil
     var awaySince: Date? = nil
     var shown = false
+    var shownOn: NSScreen?   // 出している画面。大きさを合わせるときは、この画面の右の端にそろえる
+    var watch: AnyCancellable?
     let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
     init(m: Model) {
@@ -298,9 +448,11 @@ final class Controller {
             if self.m.chat { self.m.chat = false } else { self.hide() }
         }
         m.onMode = { [weak self] chat in self?.modeChanged(chat) }
-        pill.contentView = NSHostingView(rootView: PillView())
+        pill.contentView = NSHostingView(rootView: PillView(m: m))
         pill.ignoresMouseEvents = true  // 印はクリックを素通り
         pill.hasShadow = false
+        // 中身（答え・進み具合）が変わったら、右の端と上下のまん中をそろえたまま大きさを合わせる
+        watch = m.objectWillChange.sink { [weak self] _ in DispatchQueue.main.async { MainActor.assumeIsolated { self?.fit() } } }
         Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
     }
 
@@ -335,13 +487,11 @@ final class Controller {
 
     func show(on s: NSScreen) {
         shown = true
+        shownOn = s
         awaySince = nil
         edgeSince = nil
-        let size = island.contentView!.fittingSize
-        let vf = s.visibleFrame
-        let y = min(max(NSEvent.mouseLocation.y - size.height / 2, vf.minY + 8), vf.maxY - size.height - 8)
-        let to = NSRect(x: s.frame.maxX - size.width, y: y, width: size.width, height: size.height)
-        island.setFrame(reduceMotion ? to : to.offsetBy(dx: size.width, dy: 0), display: false)
+        let to = place(island.contentView!.fittingSize, midY: NSEvent.mouseLocation.y, on: s)
+        island.setFrame(reduceMotion ? to : to.offsetBy(dx: to.width, dy: 0), display: false)
         island.alphaValue = reduceMotion ? 1 : 0
         island.orderFrontRegardless()
         if !reduceMotion {
@@ -353,17 +503,33 @@ final class Controller {
         }
     }
 
-    /// 形が変わった：右の端と、上下のまん中をそろえたまま大きさを合わせる。チャットのときは入力できるようにする
+    /// 画面の中に収まる場所：右の端は画面の右の端（いまの窓の位置ではなく。出てくる途中は窓が画面の外にあるため）、
+    /// 上下は midY をまん中に、はみ出すなら画面の中へ寄せる
+    func place(_ size: NSSize, midY: CGFloat, on s: NSScreen) -> NSRect {
+        let vf = s.visibleFrame
+        let h = min(size.height, vf.height - 16)
+        let y = min(max(midY - h / 2, vf.minY + 8), vf.maxY - h - 8)
+        return NSRect(x: s.frame.maxX - size.width, y: y, width: size.width, height: h)
+    }
+
+    /// 中身の大きさに合わせる（右の端と、上下のまん中をそろえたまま）
+    func fit() {
+        guard shown, let s = shownOn else { return }
+        let size = island.contentView!.fittingSize
+        let to = place(size, midY: island.frame.midY, on: s)
+        if island.frame == to { return }
+        if !reduceMotion && island.alphaValue < 1 {  // 出てくる途中：止めて、収まる場所に置く
+            island.alphaValue = 1
+        }
+        island.setFrame(to, display: true)
+    }
+
+    /// 形が変わった：大きさを合わせる。チャットのときは入力できるようにする
     func modeChanged(_ chat: Bool) {
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.shown else { return }
-                let old = self.island.frame
-                let size = self.island.contentView!.fittingSize
-                let s = self.island.screen ?? NSScreen.main
-                let vf = s?.visibleFrame ?? old
-                let y = min(max(old.midY - size.height / 2, vf.minY + 8), vf.maxY - size.height - 8)
-                self.island.setFrame(NSRect(x: old.maxX - size.width, y: y, width: size.width, height: size.height), display: true)
+                self.fit()
                 if chat { self.island.makeKey() } else { self.island.makeFirstResponder(nil); self.awaySince = nil }
             }
         }
@@ -383,9 +549,9 @@ final class Controller {
         }, completionHandler: { [weak self] in MainActor.assumeIsolated { if self?.shown == false { self?.island.orderOut(nil) } } })
     }
 
-    /// Ray が動いている間だけ、いま使っている画面（フォーカスのある画面）の右の端に細い印
+    /// Ray が動いている・確認を待っている間だけ、いま使っている画面（フォーカスのある画面）の右の端に細い印
     func updatePill() {
-        guard m.active, !shown, let s = NSScreen.main else { pill.orderOut(nil); return }
+        guard m.active || m.rayState == "confirm", !shown, let s = NSScreen.main else { pill.orderOut(nil); return }
         let f = NSRect(x: s.frame.maxX - 7, y: s.frame.midY - 36, width: 7, height: 72)
         if pill.frame != f { pill.setFrame(f, display: true) }
         if !pill.isVisible { pill.orderFrontRegardless() }
@@ -402,11 +568,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let i = args.firstIndex(of: "--snapshot"), let out = args[safe: i + 1] {  // 試し用：見本の中身で窓を PNG に書き出す
             MainActor.assumeIsolated {
                 let m = Model(port: 1)
-                m.connected = true; m.rayState = "thinking"; m.answer = "締切は12月20日です。参加費は3500円でした。"
+                m.connected = true; m.rayState = "speaking"; m.question = "この画面のエラーの直し方は？"
+                m.speaking = "import の名前がちがいます。ray.hands ではなく、ray から hands を読み込んでください。"
                 m.screenState = "rec"; m.screenNote = "画面を文字で記録しています"
                 m.rings = [Ring(id: "claude", name: "Claude", icon: "sparkle", pct: 73), Ring(id: "codex", name: "Codex", icon: "terminal", pct: 18),
                            Ring(id: "gemini", name: "Gemini", icon: "diamond", pct: 52), Ring(id: "free", name: "無料枠", icon: "square.stack.3d.up", pct: 90),
-                           Ring(id: "search", name: "検索", icon: "magnifyingglass", pct: nil)]
+                           Ring(id: "search", name: "検索", icon: "magnifyingglass", pct: nil, why: "エラー 401")]
                 let r = ImageRenderer(content: HStack(alignment: .center, spacing: 30) { DockView(m: m); ChatView(m: m) }.padding(20).background(Color(white: 0.92)))
                 r.scale = 2
                 if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),

@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import intent, news, pcops, progress, quickweb, recall, screenlog, visuals
+from . import intent, news, pcops, progress, quickweb, recall, screenlog, visuals, waiting
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .aider import AiderBrain
@@ -46,15 +46,11 @@ from .route import JST, WEEKDAYS  # noqa: F401
 
 HANDOFF = "@クロード"
 SEARCH_HANDOFF = "@検索"  # 無料枠が「ウェブで今の情報を調べないと答えられない」と返す合図（検索の経路へ回す）
-CONNECTING = "クロードに接続します。"  # Claude を起動するあいだに言うひとこと
-CONNECTING_CODEX = "コーデックスに接続します。"
-# Codex が長くかかるときの、時間稼ぎの一言（かかった秒数, 言うこと）
 # 許可がいる操作（送る・再起動・消すなど）は、Codex の囲いの中ではできない。Codex では受けず Claude へ回す。
 # Claude は許可のない操作を断られると、Ray が「確認です。」を足して確認待ちにする（brain.describe_denied）。どの頭脳でも同じ確認になる（2026-12-08）
 NEEDS_PERMISSION_RE = re.compile(r"プッシュ(?:して|を)|push\s*して|再起動|起動し直|kickstart|launchctl|コミットして|削除して|消して|rm\s|sudo")
 # Codex 自身が「許可がなくてできなかった」と答えたとき（これも答えにせず Claude へ）
 CODEX_BLOCKED_RE = re.compile(r"許可(?:が|を)?(?:ない|なく|され|必要|求め)|権限(?:が)?(?:ない|なく|足り)|拒否され|書き込めませ|実行できませんでした|ネットワーク(?:に|が)?(?:つなが|接続でき)")
-CODEX_WAIT_WORDS =[(20, "まだ調べています。"), (50, "もう少しかかります。そのままお待ちください。")]
 CLAUDE_LIMIT = "クロードが使える量の上限に達しました。お金や予定の話は、上限が戻ってから聞いてください。"
 
 SPEAK_RULES = "話し方：言葉づかいは「です・ます」の丁寧語。タメ口や「〜わ」「〜のよ」「〜だね」のようなくだけた語尾は使わない。日本語だけ。全部で3文まで。1文は40字くらいまで。記号は「、」「。」「？」だけ。アルファベット、箇条書き、Markdown は使わない。"
@@ -931,7 +927,12 @@ class HybridBrain:
             answer = "画面のログには、それらしいものが見つかりませんでした。いつごろ、何のアプリで見ていたかを足して聞いてください。"
             t.on_text(answer)
             return self._done(t.text, answer, "local")
-        progress.step(f"画面のログから{len(t.screen)}か所を見つけました")
+        fresh = next((s for s in t.screen if s.get("now")), None)
+        if fresh:
+            progress.step(f"いまの画面を読みました：{fresh['app'] or '前面の窓'}")
+        old = len(t.screen) - (1 if fresh else 0)
+        if old:
+            progress.step(f"画面のログから{old}か所を見つけました")
         t.reply = True  # Codex がだめなら Claude（軽い段・OpenCode・Aider には回さない）
         if self._codex_cmd_ready():
             t.tried_cmd, t.cut_by = True, "codex"
@@ -1103,11 +1104,14 @@ class HybridBrain:
         """機微でない Cmd についての質問（読むだけ）は、まず OpenCode＋Gemini 無料枠（自分で Cmd を探して読む）
         話から決まる「先に見るファイル」が読ませないもの（お金のタグなど）なら、OpenCode は飛ばす（読めずに回すだけ）"""
         cmd_dir = self.cfg["cmd_dir"]
-        if (t.confirmed or t.reply or t.mine or not self._opencode_ready() or not asks_cmd(t.text, cmd_dir)
+        # 学習に使わず保存もしないモデル（2026-12-15）：自分・お金・体の話も受け、やり取りも全部渡す。画面のログの話は受けない
+        trusted = self.opencode.trusted()
+        if (t.confirmed or t.reply or t.screen_asked or (t.mine and not trusted) or not self._opencode_ready()
+                or not asks_cmd(t.text, cmd_dir, sensitive_ok=trusted)
                 or self.opencode.denied(ref_paths(tidy(t.text), cmd_dir, self.rewriter.now()))):
             return None
         t.cut_by = "opencode"
-        return self._ask_opencode(t.text, t.on_text, t.outside_ok)
+        return self._ask_opencode(t.text, t.on_text, t.everything if trusted else t.outside_ok)
 
     def _stage_aider(self, t: "Turn") -> Result | None:
         """機微でない Cmd の作業は、まず Aider＋Groq（先に見るファイルが決まるときだけ。送る量を小さくするため）
@@ -1161,7 +1165,7 @@ class HybridBrain:
             prompt = f"（ここまでのやり取り）\n{lines}\n（今の質問）\n{text}"
         # Claude の起動には数秒かかるので、先にひとこと言って待たせる
         if not self.cut.is_set():
-            on_text(CONNECTING)
+            on_text(waiting.connecting(text, "claude"))  # 「明日の予定ですね。確認します。」など（AI の名前は、長く待たせたときだけ言う 2026-12-15）
         # Claude 行きと決まったあと：長い発話・長い履歴なら、ローカルで短い依頼に変換する（失敗したら原文のまま）
         # 問いかけへの短い返事（「はい」「許可する」）は変換しない。待ちが増え、「許可するって」が別の頼みに書き換わるため
         rw = None
@@ -1233,11 +1237,12 @@ class HybridBrain:
         if self.cut.is_set():
             return None
         n = self.cfg.get("opencode", {}).get("history", 4)
+        on_text(waiting.connecting(text, "opencode"))
         res = self.opencode.ask(text, on_text, history=history[-n:] if n else [],
                                 today=self.rewriter.now().strftime("%Y-%m-%d"))
         if getattr(self.opencode, "limited", False):
             self.opencode_limited_at = self.clock()
-            print("OpenCode（Gemini）が上限を返しました（しばらく OpenCode は起こしません）")
+            print("OpenCode が上限を返しました（しばらく OpenCode は起こしません）")
         if res.is_error or not res.answer:
             return None
         self.opencode_limited_at = None
@@ -1262,6 +1267,7 @@ class HybridBrain:
         if self.cut.is_set():
             return None
         n = self.cfg.get("aider", {}).get("history", 4)
+        on_text(waiting.connecting(text, "aider"))
         res = self.aider.ask(text, on_text, files=refs, history=history[-n:] if n else [],
                              today=self.rewriter.now().strftime("%Y-%m-%d"))
         if getattr(self.aider, "limited", False):
@@ -1315,25 +1321,16 @@ class HybridBrain:
             return None
         if where == "self":
             history = [(q, a) for q, a, by in self.history if self._share_ok(q, a, by)]
-        on_text(CONNECTING_CODEX)
+        on_text(waiting.connecting(text, "codex"))
         n = self.cfg.get("codex", {}).get("history", 4)
         kw = {"files": files} if files is not None else {}
         if ops:
             kw["ops"] = ops
         self.codex_ops = set(ops or ())  # 「はい」などの続きも、同じ道具で受ける
-        # 時間稼ぎ：Codex は終わるまで途中が見えない。長くかかるときだけ、声と画面で待ってもらう（2026-12-07）
-        fillers = [threading.Timer(sec, lambda m=msg: None if self.cut.is_set() else on_text(m))
-                   for sec, msg in CODEX_WAIT_WORDS]
-        for t in fillers:
-            t.daemon = True
-            t.start()
-        try:
-            # 「書き換えが必要な頼みでした」は次へ回す合図。読み上げない（2026-12-09：声に出ていた）
-            say = lambda t: None if "書き換えが必要な頼みでした" in t else on_text(t)  # noqa: E731
-            res = self.codex.ask(text, say, history=history[-n:] if n else [], where=where, data=data, **kw)
-        finally:
-            for t in fillers:
-                t.cancel()
+        # 長くかかるときの「まだ調べています」は、app の待ちの係が言う（waiting.py。どの AI でも同じ）
+        # 「書き換えが必要な頼みでした」は次へ回す合図。読み上げない（2026-12-09：声に出ていた）
+        say = lambda t: None if "書き換えが必要な頼みでした" in t else on_text(t)  # noqa: E731
+        res = self.codex.ask(text, say, history=history[-n:] if n else [], where=where, data=data, **kw)
         if getattr(self.codex, "limited", False):
             self.codex_limited_at = self.clock()
             print("Codex が上限を返しました（しばらく Codex は起こさず、Claude に回します）")

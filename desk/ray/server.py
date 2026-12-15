@@ -365,6 +365,7 @@ def run(cfg: dict) -> None:
     sounds = sfx.Sfx(cfg)  # ここでは鳴らさない。iPhone に渡す音のファイルを作るだけ
     assistant = Assistant(cfg, brain, RemoteSpeaker(hub, voice), hub)
     assistant.actions.kaggle.resume()  # Kaggle で学習中なら、終わるまで見守る
+    assistant.actions.chores.me = "server"  # 「再起動して」：自分は返事を届けてから launchd に起動し直してもらう
     remote = RemoteRay(assistant)
     from .chats import open_chats, ray_home
     remote.chats = open_chats(cfg)  # RayChat のチャット（Cmd の Data/ray/chats。机の Ray と同じ場所）

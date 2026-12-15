@@ -368,7 +368,7 @@ CMD_TOPIC_RE = re.compile(r"cmd|コマンド|プロジェクト|ノート|計画
 # 書き換え・作業の頼み（OpenCode は読むだけなので受けない。Aider・Codex へ）
 EDIT_RE = re.compile(
     r"追加|書いて|書き込|記載|記録|つけて|消して|削除|直して|直す|編集|変え|変更|保存|コミット|プッシュ|push|修正|書き換"
-    r"|作って|移して|まとめて書|足して|入れて|設定して|実装|ようにして|ようにしたい|るように(?!な)"
+    r"|作って|作りたい|作成|移して|まとめて書|足して|入れて|設定して|実装|ようにして|ようにしたい|るように(?!な)"
     # 2026-12-06：「筋トレアプリのメニューに反映して」が読むだけの質問になり、Codex が「更新できない」と断った
     r"|反映|更新して|アップデートして|適用|上書き|入れ替え|差し替え|置き換え|切り替えて|セットして|登録", re.I)
 
@@ -496,9 +496,9 @@ def gathered(cfg: dict, text: str) -> dict[str, str]:
 WRITE_ASK_RE = re.compile(r"メモして|メモに|入れといて|しておいて|やっといて|登録|チェックして|済みにして|完了|終わった|やった")
 
 
-def asks_cmd(text: str, cmd_dir: str | Path) -> bool:
-    """機微でない、Cmd に書いてあることを聞く質問か（書き換え・コード・朝のまとめ・天気・機微な話は除く）"""
-    if EDIT_RE.search(text) or is_sensitive(text) or MORNING_RE.search(text) or is_code(text) or is_weather(text):
+def asks_cmd(text: str, cmd_dir: str | Path, sensitive_ok: bool = False) -> bool:
+    """Cmd に書いてあることを聞く質問か（書き換え・コード・朝のまとめ・天気は除く。機微な話も、sensitive_ok でなければ除く）"""
+    if EDIT_RE.search(text) or (is_sensitive(text) and not sensitive_ok) or MORNING_RE.search(text) or is_code(text) or is_weather(text):
         return False
     return bool(CMD_TOPIC_RE.search(text) or owns(text, cmd_dir))
 

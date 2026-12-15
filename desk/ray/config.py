@@ -34,6 +34,7 @@ DEFAULTS: dict = {
     # projects：VS Code の頼みのときに読み書きしてよいフォルダ。profile：Ray 専用の Chrome の置き場
     "vscode": {"enabled": True, "projects": "~/Projects"},
     "browser": {"enabled": True, "package": "@playwright/mcp@0.0.86", "port": 9333, "profile": "~/.ray/chrome",
+                "output_dir": "~/.ray/playwright",  # Playwright の写真・記録の置き場（Cmd の外）
                 "codex": True},  # codex：ブラウザの頼みは、まず Codex に道具を載せて試す（false で Claude だけ）
     "stt": {
         # auto / mlx / whisper_cpp
@@ -74,10 +75,13 @@ DEFAULTS: dict = {
     # 渡すのは、話から決めた「先に見るファイル」だけ（Groq の無料枠は1分8,000トークンと少ないため）。鍵は環境変数 GROQ_API_KEY
     # お金・予定・体調・仕事の話と、デイリー・Data/・Finance/ は渡さない。rest_min：上限を返したら、この分は起こさない
     # timeout：Aider は API のエラーのとき自分で1分ほどやり直すので、声の返事を待たせすぎないよう60秒で止める
-    # 調べ役（opencode.py）：機微でない Cmd についての質問を、OpenCode＋Gemini 無料枠が読んで答える（書き換えない）
-    # Groq は1分8,000トークンで足りないので Gemini。読めるファイルは opencode.py で絞る（デイリー・Data・Finance・お金などのタグ）
-    "opencode": {"enabled": False, "bin": "opencode", "model": "google/gemini-flash-lite-latest", "timeout": 60,
-                 "daily_limit": 60, "rest_min": 30, "history": 4},
+    # 調べ役（opencode.py）：Cmd についての質問を、OpenCode が読んで答える（書き換えない）
+    # 2026-12-15：線引きを「無料か」から「学習に使う・保存するか」に変えた。no_train にあるモデル（学習に使わず保存もしない）は
+    # お金・体・デイリーも読める。ないモデル（Gemini 無料枠など）は、デイリー・Data・Finance・お金などのタグを読ませない
+    # no_train は OpenCode の公式の説明で確かめたものだけ。無料の条件はよく変わるので、足すときは日付を書く
+    "opencode": {"enabled": False, "bin": "opencode", "model": "opencode/deepseek-v4.1-flash-free", "timeout": 60,
+                 "daily_limit": 60, "rest_min": 30, "history": 4,
+                 "no_train": ["opencode/deepseek-v4.1-flash-free"]},  # 2026-12-15 確認（ゼロ保持・学習なし）
     "aider": {"enabled": False, "bin": "aider", "model": "groq/openai/gpt-oss-120b", "key_env": "GROQ_API_KEY",
               "reasoning_effort": "low",
               "edit_format": "diff", "timeout": 60, "history": 4, "rest_min": 60, "extra_args": []},
