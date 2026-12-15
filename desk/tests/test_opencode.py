@@ -1,4 +1,4 @@
-"""調べ役（OpenCode＋Gemini 無料枠）と、Aider の画面"""
+"""調べ役（OpenCode）と、Aider の画面"""
 
 import json
 import tempfile
@@ -12,7 +12,8 @@ from tests.test_local import FakeClaude, gemini
 def cfg(root: str):
     c = config.load("/nonexistent.toml")
     c["cmd_dir"] = root
-    c["opencode"].update(enabled=True, bin="opencode")
+    # 学習に使うモデル（Gemini 無料枠）での線引きを見る。学習しないモデルは test_no_train_* で見る
+    c["opencode"].update(enabled=True, bin="opencode", model="google/gemini-flash-lite-latest")
     c["gemini"]["api_key"] = "gk"
     return c
 
@@ -54,6 +55,7 @@ class OpenCodeTest(unittest.TestCase):
         (self.root / "Projects" / "引越し貯金.md").write_text("---\ntags: [プライベート, お金]\n---\n貯金", encoding="utf-8")
         (self.root / "Projects" / "副業.md").write_text("---\ntags: [仕事]\n---\n", encoding="utf-8")
         (self.root / "Projects" / "どこなに.md").write_text("---\ntags: [個人開発]\n---\n", encoding="utf-8")
+        (self.root / "2026" / "12" / "15").mkdir(parents=True)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -74,9 +76,29 @@ class OpenCodeTest(unittest.TestCase):
         for d in ("[0-9][0-9][0-9][0-9]/**", "Data/**", "Finance/**", "Projects/引越し貯金.md", "Projects/副業.md"):
             self.assertEqual(read[d], "deny", d)
         self.assertNotIn("Projects/どこなに.md", read)
+        # [0-9] を読まない OpenCode でも止まるよう、年のフォルダは名前でも止める
+        self.assertEqual((read["2026/**"], read["*/2026/**"]), ("deny", "deny"))
         # grep は読めないファイルの中身も返すので止める。書き換え・コマンドも止める
-        for tool in ("grep", "edit", "bash", "webfetch", "task"):
+        for tool in ("grep", "edit", "bash", "webfetch", "task", "execute", "search"):
             self.assertEqual(p[tool], "deny", tool)
+        # 決めた道具（読む・ファイル名を探す・一覧）のほかは、新しい道具も含めて止める
+        self.assertEqual(p["*"], "deny")
+        self.assertEqual((p["glob"], p["list"]), ("allow", "allow"))
+
+    def test_no_train_model_reads_everything_but_tools_stay_shut(self):
+        p = opencode.permissions(self.root, trusted=True)
+        self.assertEqual(p["read"], {"*": "allow"})
+        for tool in ("*", "edit", "bash", "webfetch", "task", "execute", "search", "external_directory"):
+            self.assertEqual(p[tool], "deny", tool)
+        self.assertEqual(config.load("/nonexistent.toml")["opencode"]["model"], "opencode/deepseek-v4.1-flash-free")
+        c = cfg(str(self.root))
+        c["opencode"]["model"] = "opencode/deepseek-v4.1-flash-free"  # 既定（no_train にある）
+        b = opencode.OpenCodeBrain(c, env={}, which=lambda b: "/bin/x")
+        self.assertTrue(b.trusted())
+        self.assertFalse(b.denied(["Projects/引越し貯金.md"]))
+        c["opencode"]["model"] = "google/gemini-flash-lite-latest"
+        self.assertFalse(b.trusted())
+        self.assertTrue(b.denied(["Projects/引越し貯金.md"]))
 
     def test_answers_with_screen_and_passes_key_only_to_this_run(self):
         proc = FakeProc(events('@画面 note {"path":"Projects/どこなに.md","quote":"x"}\n位置を記録するアプリです。',
@@ -138,13 +160,29 @@ class AsksCmdTest(unittest.TestCase):
             self.assertTrue(local.EDIT_RE.search(q), q)
             self.assertFalse(local.asks_cmd(q, "/nonexistent"), q)
 
+    class Fake:
+        limited = False
+
+        def __init__(self, trusted=False):
+            self.asked, self.histories, self._trusted = [], [], trusted
+
+        def ready(self):
+            return True
+
+        def trusted(self):
+            return self._trusted
+
+        def denied(self, refs):
+            return False
+
+        def ask(self, text, on_text, history=None, today=""):
+            self.asked.append(text)
+            self.histories.append(history)
+            on_text("仕組みです。")
+            return local.Result(answer="仕組みです。", by="opencode")
+
     def test_routes_cmd_question_to_opencode_before_codex(self):
-        class Fake:
-            limited = False
-
-            def __init__(self):
-                self.asked = []
-
+        class Fake(self.Fake):
             def ready(self):
                 return True
 
@@ -166,6 +204,15 @@ class AsksCmdTest(unittest.TestCase):
         # 機微な話は OpenCode に渡さない
         h.ask("今週の予定は？", lambda t: None)
         self.assertEqual(oc.asked, ["頭痛予報アプリってどういう仕組みだっけ？"])
+
+    def test_no_train_model_also_takes_private_questions(self):
+        # 2026-12-15：学習に使わず保存もしないモデルなら、お金・自分の話も OpenCode が読んで答える
+        c = config.load("/nonexistent.toml")
+        c["cmd_dir"] = "/tmp"
+        oc = self.Fake(trusted=True)
+        h = local.HybridBrain(c, FakeClaude(), gemini=gemini(key=""), opencode=oc)
+        res = h.ask("引越しの貯金って計画だといくら貯める予定だっけ？", lambda t: None)
+        self.assertEqual(res.by, "opencode")
 
 
 class AiderScreenTest(unittest.TestCase):

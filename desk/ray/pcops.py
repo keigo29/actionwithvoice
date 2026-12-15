@@ -61,12 +61,18 @@ def codex_wanted(cfg: dict, ops: set[str]) -> bool:
     return "browser" in ops and cfg.get("browser", {}).get("codex", True)
 
 
+def output_args(cfg: dict) -> list[str]:
+    """Playwright の写真・記録の置き場。決めないと作業フォルダ（Cmd）に .playwright-mcp/ を作り、
+    Ray がそれをコミットしていた（2026-12-15）"""
+    return ["--output-dir", str(Path(cfg["browser"].get("output_dir") or "~/.ray/playwright").expanduser())]
+
+
 def codex_args(cfg: dict, ops: set[str]) -> tuple[str, list[str]]:
     """codex exec に足すもの：（指示の文, -c の引数）。ブラウザだけ（VS Code は Claude のまま）"""
     if "browser" not in ops:
         return "", []
     b = cfg["browser"]
-    args = ["-y", b["package"], "--cdp-endpoint", f"http://127.0.0.1:{b['port']}"]
+    args = ["-y", b["package"], "--cdp-endpoint", f"http://127.0.0.1:{b['port']}"] + output_args(cfg)
     tools = [t.removeprefix("mcp__playwright__") for t in BROWSER_TOOLS]
     flags = []
     for kv in ('mcp_servers.playwright.command="npx"',
@@ -89,7 +95,8 @@ def command_args(cfg: dict, ops: set[str]) -> tuple[str, list[str], list[str], l
     prompt, allow, deny, extra = "", [], [], []
     if "browser" in ops:
         b = cfg["browser"]
-        server = {"command": "npx", "args": ["-y", b["package"], "--cdp-endpoint", f"http://127.0.0.1:{b['port']}"]}
+        server = {"command": "npx",
+                  "args": ["-y", b["package"], "--cdp-endpoint", f"http://127.0.0.1:{b['port']}"] + output_args(cfg)}
         prompt += BROWSER_PROMPT
         allow += BROWSER_TOOLS
         deny += BROWSER_DENY

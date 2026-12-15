@@ -1090,11 +1090,14 @@ class HybridBrain:
         """機微でない Cmd についての質問（読むだけ）は、まず OpenCode＋Gemini 無料枠（自分で Cmd を探して読む）
         話から決まる「先に見るファイル」が読ませないもの（お金のタグなど）なら、OpenCode は飛ばす（読めずに回すだけ）"""
         cmd_dir = self.cfg["cmd_dir"]
-        if (t.confirmed or t.reply or t.mine or not self._opencode_ready() or not asks_cmd(t.text, cmd_dir)
+        # 学習に使わず保存もしないモデル（2026-12-15）：自分・お金・体の話も受け、やり取りも全部渡す。画面のログの話は受けない
+        trusted = self.opencode.trusted()
+        if (t.confirmed or t.reply or t.screen_asked or (t.mine and not trusted) or not self._opencode_ready()
+                or not asks_cmd(t.text, cmd_dir, sensitive_ok=trusted)
                 or self.opencode.denied(ref_paths(tidy(t.text), cmd_dir, self.rewriter.now()))):
             return None
         t.cut_by = "opencode"
-        return self._ask_opencode(t.text, t.on_text, t.outside_ok)
+        return self._ask_opencode(t.text, t.on_text, t.everything if trusted else t.outside_ok)
 
     def _stage_aider(self, t: "Turn") -> Result | None:
         """機微でない Cmd の作業は、まず Aider＋Groq（先に見るファイルが決まるときだけ。送る量を小さくするため）
@@ -1224,7 +1227,7 @@ class HybridBrain:
                                 today=self.rewriter.now().strftime("%Y-%m-%d"))
         if getattr(self.opencode, "limited", False):
             self.opencode_limited_at = self.clock()
-            print("OpenCode（Gemini）が上限を返しました（しばらく OpenCode は起こしません）")
+            print("OpenCode が上限を返しました（しばらく OpenCode は起こしません）")
         if res.is_error or not res.answer:
             return None
         self.opencode_limited_at = None

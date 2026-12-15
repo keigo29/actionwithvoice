@@ -1,4 +1,7 @@
-"""調べ役：OpenCode ＋ Gemini の無料枠で、Cmd の機微でないことを読んで答える（書き換えはしない）
+"""調べ役：OpenCode で、Cmd に書いてあることを読んで答える（書き換えはしない）
+
+2026-12-15：学習に使わず保存もしないモデル（config の opencode.no_train。DeepSeek V4.1 Flash Free）は機微なものも読める。
+それ以外（Gemini 無料枠など）は下の決まりどおり、機微なものを読ませない
 
 決まり（2026-12-05）
 - OpenCode は自分で Cmd の中を探して読む（Aider のように、先に見るファイルを Ray が決めなくてよい）
@@ -65,11 +68,24 @@ def sensitive_notes(root: Path) -> list[str]:
     return sorted(set(out))
 
 
-def permissions(root: Path) -> dict:
-    deny = DENY_DIRS + sensitive_notes(root)
+def permissions(root: Path, trusted: bool = False) -> dict:
+    """trusted：学習に使わず保存もしないモデル。ファイルは全部読めるが、道具の線引きは同じ"""
+    if trusted:
+        return {**_tools({"*": "allow"}), "grep": "allow"}  # 全部読めるので、中身の検索も止めなくてよい
+    # OpenCode v2.4.5 は [0-9] の書き方を読まず、デイリーが読めていた（2026-12-15）。年のフォルダは名前で並べる
+    years = sorted(f"{p.name}/**" for p in root.glob("*") if p.is_dir() and re.fullmatch(r"\d{4}", p.name))
+    deny = DENY_DIRS + years + sensitive_notes(root)
     read = {"*": "allow", **{d: "deny" for d in deny}, **{f"*/{d}": "deny" for d in deny}}
-    return {"read": read, "edit": "deny", "bash": "deny", "webfetch": "deny", "websearch": "deny",
-            "grep": "deny", "codesearch": "deny", "task": "deny", "external_directory": "deny"}
+    return _tools(read)
+
+
+def _tools(read: dict) -> dict:
+    # 使ってよい道具だけ許し、ほかは全部止める（2026-12-15：OpenCode に execute（JS を動かす）・search が増えていて、
+    # 名前を並べて止める形では通っていた。新しい道具が増えても止まるように "*" で止める）
+    return {"*": "deny", "read": read, "glob": "allow", "list": "allow",
+            "edit": "deny", "bash": "deny", "webfetch": "deny", "websearch": "deny",
+            "grep": "deny", "codesearch": "deny", "task": "deny", "execute": "deny", "search": "deny",
+            "external_directory": "deny"}
 
 
 def build_command(cfg: dict, message: str) -> list[str]:
@@ -119,9 +135,14 @@ class OpenCodeBrain:
         self.day, self.count = "", 0
         self.read: list[str] = []  # 最後に読んだファイル（ログ用）
 
+    def trusted(self) -> bool:
+        """学習に使わず保存もしないモデルか（config の opencode.no_train にあるもの）"""
+        c = self.cfg.get("opencode", {})
+        return bool(c.get("model")) and c["model"] in (c.get("no_train") or [])
+
     def denied(self, refs: list[str]) -> bool:
         """先に見るファイルのどれかが、読ませないものか"""
-        if not refs:
+        if not refs or self.trusted():
             return False
         root = Path(self.cfg["cmd_dir"]).expanduser()
         notes = set(sensitive_notes(root))
@@ -164,7 +185,7 @@ class OpenCodeBrain:
         before = changed(root, run=self.run)
         started = time.monotonic()
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
-            json.dump({"$schema": "https://opencode.ai/config.json", "permission": permissions(root),
+            json.dump({"$schema": "https://opencode.ai/config.json", "permission": permissions(root, self.trusted()),
                        "autoupdate": False, "share": "disabled"}, f, ensure_ascii=False)
             env["OPENCODE_CONFIG"] = f.name
         try:
