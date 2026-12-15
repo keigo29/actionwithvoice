@@ -18,7 +18,8 @@ import urllib.request
 from dataclasses import dataclass
 
 # ウェブでする頼みかもしれない言い方（これが無ければ AI に聞かない。ふだんの返事を遅くしないため）
-WEB_VERB_RE = re.compile(r"開いて|開け(?:て)?$|出して|見せて|流して|再生して|かけて|表示して")
+# 聞き取りで「再生した」「流した」になることがある（2026-12-15）ので、「〜した」も拾う
+WEB_VERB_RE = re.compile(r"(?:開い|出し|見せ|流し|再生し|かけ|表示し)[てた]|開け$")
 
 PLAN_PROMPT = """持ち主が声で Ray（Mac の音声アシスタント）に頼んだ文を読み、ウェブブラウザでする頼みかを決める。JSON だけを返す。
 {"web": true か false, "url": "開くアドレス", "act": true か false}

@@ -56,6 +56,7 @@ class PlanTest(unittest.TestCase):
     def test_only_verbs_ask(self):
         self.assertTrue(quickweb.may_be_web("〇〇のサイトを開いて"))
         self.assertTrue(quickweb.may_be_web("〇〇で△△を流して"))
+        self.assertTrue(quickweb.may_be_web("〇〇で△△を再生した"))  # 聞き取りの言い間違い
         self.assertFalse(quickweb.may_be_web("今日の予定は？"))
 
     def test_ask_free_tier(self):
