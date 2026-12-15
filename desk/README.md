@@ -269,6 +269,7 @@ Ray（机・iPhone 用のサーバー）は、5分ごとに Cloudflare（この�
 - VS Code：`open -a "Visual Studio Code"` で開きます。このときだけ `~/Projects`（`[vscode] projects`）を読み書きできます。`.env` は読ませません
 - ブラウザ：Ray 専用の Chrome（`~/.ray/chrome`）を開き、Playwright MCP でつなぎます。Node.js 20 以上が必要です。ログインは自分でします
 - ふだんの Chrome（ログインしたまま）を使うとき：Chrome に拡張機能「Playwright MCP Bridge」を入れ、`config.toml` の `[browser]` に `mode = "extension"` と、拡張機能に出る合鍵を `extension_token = "…"` に書く（合鍵がなければ、つなぐたびに Chrome で許可を押す）。Ray が開いたタブは「Ray」のまとまりに入る。ログイン中のどのサイトにも触れられるので、メール（Gmail・Outlook）は開けなくしてあり、銀行・証券などは `blocked_origins = ["https://…"]` に足す（この一覧は守りの壁ではなく、うっかりを防ぐためのもの）
+- 見分け方（`ray/quickweb.py`）：サイトの名前は決め打ちしない。「開いて・出して・見せて・流して・再生して・かけて」を含む頼みだけ、無料枠（Groq など）に「ウェブの頼みか・開くアドレス・開いたあとに操作が要るか」を JSON で聞く。開けば済むなら、ふだんの Chrome でそのアドレスを開くだけ（AI の往復なし）。クリック・再生・入力が要るなら、下の順でブラウザを操作できる AI に回す。お金・予定など持ち主の話かもしれない頼みは、無料枠に渡さない。やめるときは `[browser] quick = false`
 - ブラウザの頼み（「〇〇のページを出して」など）は、Claude の使用量を節約するため、まず Codex（Cmd）が同じ道具で操作し、だめなら Claude が受けます。Codex には `codex exec -c mcp_servers.playwright…` でその回だけ道具を載せ、使える操作は Claude と同じものに絞ります。Codex は送信などの前に「〜してよいですか？」と聞き、「はい」は続きとして Codex に届きます。Claude だけにするときは `[browser] codex = false`
 - 送信・購入・削除・投稿の前は「確認です」（Codex は「〜してよいですか？」）と聞きます。これは Claude・Codex への指示で、道具の設定で止めているわけではありません。銀行や買い物のサイトにはログインしないでください
 - パスワードやカード番号は入力させません。ページ内でのコードの実行と、ファイルの送信は禁止しています

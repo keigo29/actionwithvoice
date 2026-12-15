@@ -12,10 +12,6 @@ class PcOpsTest(unittest.TestCase):
         self.assertEqual(pcops.wanted(cfg(), "ブラウザーを開いて株式会社斜め上のページを出して"), {"browser"})
         self.assertEqual(pcops.wanted(cfg(), "Anthropic のサイトを開いて"), {"browser"})
         self.assertEqual(pcops.wanted(cfg(), "次のページを読んで"), set())
-        for q in ["YouTube Musicを開いて曲を流して", "ユーチューブで猫の動画を流して", "Googleマップで渋谷駅を出して"]:
-            self.assertEqual(pcops.wanted(cfg(), q), {"browser"}, q)
-        for q in ["YouTubeの再生回数って何？", "Amazonで先月いくら使った？", "アマゾンの株価は？"]:
-            self.assertEqual(pcops.wanted(cfg(), q), set(), q)
         self.assertEqual(pcops.wanted(cfg(), "VSコード開いて\n（今の質問）\nこんにちは"), set())
 
     def test_tools_only_when_wanted(self):

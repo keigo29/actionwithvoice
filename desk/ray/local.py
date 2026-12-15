@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import intent, news, pcops, progress, recall, screenlog, visuals
+from . import intent, news, pcops, progress, quickweb, recall, screenlog, visuals
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .aider import AiderBrain
@@ -941,12 +941,25 @@ class HybridBrain:
         return None
 
     def _stage_browser(self, t: "Turn") -> Result | None:
-        """ブラウザの頼み（「〇〇のページを出して」「フォームに入力して」）：まず Codex（Cmd）に道具を載せて試す。
-        だめなら Claude（道具を持つ。t.reply は立っている）。Claude の使用量を節約するため（2026-12-15 決定）"""
-        if t.confirmed or t.tried_cmd or not self._codex_cmd_ready():
+        """ブラウザの頼み：まず Codex（Cmd）に道具を載せて試す。だめなら Claude（Claude の使用量を節約するため。2026-12-15 決定）
+        その前に、サイトの名前を決め打ちせずに見分ける（quickweb.py）。「開いて・流して」などを含む頼みは、
+        学習に使わない無料枠に「ウェブの頼みか・開くアドレス・操作が要るか」を聞き、開けば済むならふだんの Chrome で開くだけにする"""
+        if t.confirmed:
             return None
         ops = pcops.wanted(self.cfg, t.text) & {"browser"}
-        if not pcops.codex_wanted(self.cfg, ops):
+        text = t.text
+        if quickweb.enabled(self.cfg) and not (t.private or t.mine) and (ops or quickweb.may_be_web(text)):
+            p = quickweb.ask_plan(self.free, text)
+            if p and p.web:
+                if not p.act and p.url and quickweb.open_url(self.cfg, p.url):
+                    answer = f"{quickweb.site_of(p.url)}を開きました。"
+                    t.on_text(answer)
+                    return self._done(text, answer, "local")
+                if self.cfg.get("browser", {}).get("enabled", True):
+                    ops = {"browser"}
+                if p.url:
+                    text = f"{text}\n（入り口のページの候補：{p.url}）"
+        if t.tried_cmd or not self._codex_cmd_ready() or not pcops.codex_wanted(self.cfg, ops):
             return None
         try:
             pcops.start_browser(self.cfg)
@@ -954,7 +967,7 @@ class HybridBrain:
             print(f"Ray 専用の Chrome を開けませんでした：{e}")
             return None
         t.tried_cmd, t.cut_by = True, "codex"
-        return self._ask_codex(t.text, t.on_text, t.everything, why="browser", where="cmd", ops=ops)
+        return self._ask_codex(text, t.on_text, t.everything, why="browser", where="cmd", ops=ops)
 
     def _stage_pick(self, t: "Turn") -> Result | None:
         """チャットで選んだ頭（ChatGPT・無料枠・Gemini）。持ち主のデータの話は選んでも外に渡さない（_picked）"""
