@@ -496,9 +496,9 @@ def gathered(cfg: dict, text: str) -> dict[str, str]:
 WRITE_ASK_RE = re.compile(r"メモして|メモに|入れといて|しておいて|やっといて|登録|チェックして|済みにして|完了|終わった|やった")
 
 
-def asks_cmd(text: str, cmd_dir: str | Path) -> bool:
-    """機微でない、Cmd に書いてあることを聞く質問か（書き換え・コード・朝のまとめ・天気・機微な話は除く）"""
-    if EDIT_RE.search(text) or is_sensitive(text) or MORNING_RE.search(text) or is_code(text) or is_weather(text):
+def asks_cmd(text: str, cmd_dir: str | Path, sensitive_ok: bool = False) -> bool:
+    """Cmd に書いてあることを聞く質問か（書き換え・コード・朝のまとめ・天気は除く。機微な話も、sensitive_ok でなければ除く）"""
+    if EDIT_RE.search(text) or (is_sensitive(text) and not sensitive_ok) or MORNING_RE.search(text) or is_code(text) or is_weather(text):
         return False
     return bool(CMD_TOPIC_RE.search(text) or owns(text, cmd_dir))
 
