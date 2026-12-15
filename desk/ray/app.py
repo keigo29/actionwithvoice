@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 
 from . import alarm as alarm_mod
-from . import actions, canned, progress, cmdlog, guard, live, n8n, routine, scenes, screenlog, shots, speech, stt, visuals
+from . import actions, canned, intent, progress, cmdlog, guard, live, n8n, routine, scenes, screenlog, shots, speech, stt, visuals
 from .audio import MIN_SEC, duration, save_wav
 from .brain import RESET_RE, Result, classify_reply, describe_denied, is_confirm
 
@@ -168,6 +168,7 @@ class Assistant:
         self.notice_thread: threading.Thread | None = None
         self.follow = None  # ボタンなしで聞く関数（should_stop を受けて、録った音を返す）。None なら使わない
         self.actions = actions.Actions(cfg)  # 決まった頼みごとを、Claude を呼ばずに片づける
+        self.actions.kaggle.notify = lambda text: self.notify(text, "Kaggle", source="ray")
         self.n8n = n8n.N8n(cfg)  # 機器（SwitchBot）と Muse は、n8n に頼む
         self.routine = None                  # Ray から声をかける係（routine.Routine）。「今日は静かに」に使う
         self.restart = None                  # Ray を起動し直す関数。None なら使わない（サーバーの Ray など）
@@ -270,9 +271,9 @@ class Assistant:
         self.worker.start()
 
     # --- 外からの知らせ（n8n など） ---
-    def notify(self, text: str, title: str = "") -> int:
+    def notify(self, text: str, title: str = "", source: str = "n8n") -> int:
         """知らせを順番待ちに入れる。待っている数を返す"""
-        self.notices.put((text, title, self.clock()))
+        self.notices.put((text, title, self.clock(), source))
         if not (self.notice_thread and self.notice_thread.is_alive()):
             self.notice_thread = threading.Thread(target=self._notice_loop, daemon=True)
             self.notice_thread.start()
@@ -287,7 +288,7 @@ class Assistant:
         limit = self.cfg.get("notify", {}).get("wait_sec", 600)
         while True:
             try:
-                text, title, at = self.notices.get(timeout=5)
+                text, title, at, source = self.notices.get(timeout=5)
             except queue.Empty:
                 return
             while not self.idle() and self.clock() - at < limit:
@@ -296,7 +297,7 @@ class Assistant:
                 print(f"（知らせを捨てました。会話が{limit}秒より長く続いたため：{title or text[:20]}）")
                 continue
             try:
-                self.announce(text, title)
+                self.announce(text, title, source)
             except Exception as e:  # 知らせ1件の失敗で、受け口ごと止めない
                 print(f"知らせのエラー：{e}")
 
@@ -656,7 +657,8 @@ class Assistant:
                  extra={"raw": raw if raw.strip() != res.answer else "", "trimmed": budget.overflow,
                         "brain": getattr(res, "by", ""), "rewrite": getattr(res, "rewrite", None),
                         "search": getattr(res, "search", None), "usage": getattr(res, "usage", None),
-                        "action": done.log if done else None})
+                        "action": done.log if done else None, **intent.shadow(self.cfg, question),
+                        **({"intent_pick": pick} if (pick := not done and getattr(self.brain, "last_intent", None)) else {})})
         # チャットの画面（RayChat）用：書き方を残した答えの全文と、答えた頭。声で聞いた分も出す
         # 読み上げ用に直す前（改行・箇条書き・英字を残す）。画面の指示の行だけ消す
         # 改行は残す（strip_directives は読み上げ用に1つの文へつなぐので使わない）

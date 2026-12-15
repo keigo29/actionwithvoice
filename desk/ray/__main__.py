@@ -347,6 +347,7 @@ def run(cfg: dict, use_ui: bool) -> None:
     brain = make_brain(cfg)
     assistant = Assistant(cfg, brain, speaker, hub, sfx=sfx)
     assistant.restart = restart
+    assistant.actions.kaggle.resume()  # Kaggle で学習中なら、終わるまで見守る
     restarted = os.environ.pop(RESTARTED, None)
     if cfg.get("follow_sec", 10) > 0:
         from .audio import listen_once
@@ -581,6 +582,36 @@ def hand_to_iterm(argv: list[str], env=os.environ, run=subprocess.run, app: Path
     return True
 
 
+def wake_cli(cfg: dict, a) -> int:
+    """--wake-report・--wake-apply・--wake-reset（空耳から学び直す：段階1）"""
+    from . import wakelog
+    original = float(cfg["wake"]["threshold"])  # config.toml の値
+    if a.wake_reset:
+        wakelog.reset(cfg, original)
+        print(f"しきい値を config.toml の値（{original:g}）に戻しました。Ray を起動し直すと効きます")
+        return 0
+    wakelog.use_saved(cfg)
+    if a.wake_report:
+        print(wakelog.report(cfg, a.days or 30))
+        return 0
+    if a.wake_apply == "suggested":
+        t = wakelog.suggest(wakelog.load(cfg), float(cfg["wake"]["threshold"]))["threshold"]
+        if not t:
+            print("勧めるしきい値がありません（--wake-report で理由を見てください）")
+            return 1
+    else:
+        try:
+            t = float(a.wake_apply)
+            if not 0 < t < 1:
+                raise ValueError
+        except ValueError:
+            print("しきい値は 0 と 1 の間の数で書いてください（例：--wake-apply 0.65）")
+            return 1
+    wakelog.apply(cfg, t)
+    print(f"しきい値を {t:g} にしました。Ray を起動し直すと効きます（戻すときは --wake-reset）")
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="ray", description="デスク常駐型の音声アシスタント")
     p.add_argument("--config", help="設定ファイル（既定：desk/config.toml）")
@@ -589,7 +620,23 @@ def main(argv=None) -> int:
     p.add_argument("--no-ui", action="store_true", help="状態の画面を出さない")
     p.add_argument("--quiet", action="store_true", help="--text のとき読み上げない")
     p.add_argument("--prompt-report", action="store_true", help="送ったプロンプトの効率を、記録からまとめる")
-    p.add_argument("--days", type=int, default=7, help="--prompt-report で見る日数（既定7）")
+    p.add_argument("--days", type=int, default=None, help="--prompt-report（既定7）・--intent-check（既定14）で見る日数")
+    p.add_argument("--intent-data", action="store_true", help="振り分けの分類モデル：記録から学習のデータを作る（~/.ray/intent/）")
+    p.add_argument("--intent-train", action="store_true", help="振り分けの分類モデル：data.csv で学習する（scikit-learn が要る）")
+    p.add_argument("--intent-check", action="store_true", help="振り分けの分類モデル：ルールとモデルの食い違いを見る")
+    p.add_argument("--kaggle", nargs="+", metavar="ACTION",
+                   help="Kaggle で学習する：run|status|fetch|use|rollback [intent|wake]・quota（ray/kagglerun.py）")
+    p.add_argument("--wake-report", action="store_true", help="空耳から学び直す：ためた空耳と本物の呼びかけ・しきい値の提案（~/.ray/wake/）")
+    p.add_argument("--wake-apply", nargs="?", const="suggested", metavar="THRESHOLD",
+                   help="空耳から学び直す：しきい値を変える（数を省くと --wake-report の提案の値）")
+    p.add_argument("--wake-reset", action="store_true", help="空耳から学び直す：しきい値を config.toml の値に戻す")
+    p.add_argument("--wake-train", action="store_true", help="空耳から学び直す：Kaggle を使わずに、Mac にためた分だけで見分け役を学んで試す")
+    p.add_argument("--wake-use", action="store_true", help="空耳から学び直す：試験に通った見分け役を使い始める")
+    p.add_argument("--wake-rollback", action="store_true", help="空耳から学び直す：1つ前の見分け役に戻す（無ければ外す）")
+    p.add_argument("--hands-look", action="store_true", help="Ray の手（読むだけ）：前面の窓の部品の一覧を見る（RayScreen が動いているとき）")
+    p.add_argument("--save", metavar="NAME", help="--hands-look：試験の場面として ~/.ray/hands/bench/NAME.json に保存する")
+    p.add_argument("--request", metavar="TEXT", help="--hands-look --save：場面の頼み（あとでファイルに書いてもよい）")
+    p.add_argument("--hands-bench", action="store_true", help="Ray の手：保存した場面で AI を比べる（正解・時間・量）")
     p.add_argument("--sync-workstation", metavar="DIR", help="Workstation のチェックアウトから、図を描く部分を写し直す")
     p.add_argument("--server", action="store_true", help="サーバーの Ray として動く（マイク・スピーカーを使わず、iPhone の画面から使う）")
     a = p.parse_args(argv)
@@ -609,7 +656,35 @@ def main(argv=None) -> int:
         return 0 if check(cfg) else 1
     if a.prompt_report:
         from . import promptcheck
-        print(promptcheck.run(cfg, a.days))
+        print(promptcheck.run(cfg, a.days or 7))
+        return 0
+    if a.wake_train or a.wake_use or a.wake_rollback:
+        from . import kagglerun
+        if a.wake_train:
+            return kagglerun.train_wake_local(cfg)
+        return kagglerun.main(cfg, ["use" if a.wake_use else "rollback", "wake"])
+    if a.wake_report or a.wake_apply or a.wake_reset:
+        return wake_cli(cfg, a)
+    if a.hands_look or a.hands_bench:
+        from . import hands
+        return hands.cli(cfg, a)
+    if a.kaggle:
+        from . import kagglerun
+        return kagglerun.main(cfg, a.kaggle)
+    if a.intent_data or a.intent_train or a.intent_check:
+        from . import intent
+        if a.intent_data:
+            path, outside, n, m = intent.make_dataset(cfg)
+            print(f"{n}件を書きました：{path}（label を見直す。見直した行は check を「済」で始める）")
+            print(f"外に出してよい{m}件だけ：{outside}（Kaggle に上げてよいのはこちらだけ）")
+        if a.intent_train:
+            try:
+                print(intent.train(cfg)[1])
+            except RuntimeError as e:
+                print(e)
+                return 1
+        if a.intent_check:
+            print(intent.check_report(cfg, a.days or 14))
         return 0
     if a.text:
         class Silent:

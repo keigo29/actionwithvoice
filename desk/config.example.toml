@@ -117,6 +117,12 @@ word_sec = 1.2               # 呼び名を言い終わるまでの目安（秒�
 confirm = true               # 反応したら手元の Whisper で聞き直し、呼び名でなければ黙って戻る（内蔵の英語の呼び名ではしない）
 names = ["レイ", "Ray"]       # 聞き直しで「呼ばれた」とみなす言葉
 confirm_after = 0.3          # 反応したあと、何秒分の音を足して聞き直すか
+collect = true               # 空耳から学び直す（段階1）：反応したときの点数・聞き直しの結果を ~/.ray/wake/ にためる（Mac の外に出さない）
+keep_audio = false           # true で、生の音も keep_days 日だけ残す（仕分けを耳で確かめたいとき）
+keep_days = 7
+daily_max = 30               # 1日に、空耳・本物の呼びかけをそれぞれ何件までためるか
+min_recall = 0.95            # 段階2：見分け役の試験で、本物の呼びかけをこの割合以上通したら合格
+min_cut = 0.3                # 段階2：見分け役の試験で、空耳をこの割合以上止めたら合格
 
 [ui]
 enabled = true
@@ -210,6 +216,41 @@ until = "23:59"
 enabled = true               # Cmd の Data/ray/ に Q&A を置く（デイリーには入らない）
 push = true                  # 置いたら push する
 push_delay = 60              # push はまとめて、最後に書いてから この秒数あとに1回（会話の途中なら終わるまで待つ）。0 ですぐ
+
+[intent]
+enabled = false              # 振り分けの分類モデル（段階1：見るだけ）。true でモデルの当てを記録に足す。振り分けは変えない
+model = ""                   # 重みの JSON。空なら ~/.ray/intent/model.json（python -m ray --intent-train で作る）
+use = false                  # 段階2：true で、ルールで決まらない質問だけモデルの当てで振り分ける（お金・体調・予定・Cmd の話は外に出さない側へ、調べものは検索へ）
+min_p = 0.85                 # これより確からしくない当ては使わない（今までどおりの振り分け）
+search = true                # false で、調べものの当ては使わない（外に出さない側への寄せだけにする）
+override = false             # 段階3：true で、ルールが天気・調べもの・雑談と決めても、モデルがお金・体調・予定・Cmd の話と強く当てたら外に出さない
+override_min_p = 0.9         # 段階3で使う当ての確からしさ（段階2より高く）
+
+[kaggle]
+username = ""                # Kaggle のユーザー名（python -m ray --kaggle で使う。鍵は kaggle auth login で、Ray は読まない）
+min_accuracy = 0.8           # Kaggle で学習したモデルを入れ替えてよい正解率（Kaggle に出していない記録で試す）
+voice = true                 # 声で動かす（「振り分けのモデルを学習し直して」「学習どうなった？」「新しいモデルにして」）
+suggest = true               # 記録がたまったら、朝のまとめで「学習し直しますか？」と聞く（「はい」で始める）
+every_days = 7               # 前の学習から、この日数たってから聞く
+min_new = 30                 # 外に出してよい記録が、前の学習よりこの件数増えたら聞く
+auto_use = false             # true なら、試験に通ったモデルを言われる前に入れ替えて知らせる
+compe = true                 # 朝のまとめで、Kaggle の新しいコンペを知らせる（1日1回・同じものは1回だけ。Kaggle に送るのは探す言葉だけ）
+compe_words = ["speech", "audio", "voice"]  # 探す言葉（英語。5つまで）
+
+[outfit]
+enabled = true               # 「今日何着よう？」「明日のコーデ考えて」に、クローゼットのいいね／いまいちと天気から選んで答える（Mac の中だけ。Claude は呼ばない）
+outer_below = 18             # 最高気温がこれより低ければアウターを入れる
+brief = false                # true で、朝のまとめにも今日の服を入れる
+
+# Ray の手（段階A：読むだけ）。RayScreen.app が前面の窓の部品（ボタン・入力欄）の一覧を読む（画像は送らない）
+#   python -m ray --hands-look              # 今の窓の一覧を見る（[screen] enabled = true の Ray が動いているとき）
+#   python -m ray --hands-look --save 名前   # 試験の場面として保存（~/.ray/hands/bench/）
+#   python -m ray --hands-bench             # 保存した場面で AI を比べる
+[hands]
+max_elements = 150
+ocr = true            # 部品が少ない窓（絵・PDF）では、Mac の中で読んだ文字と位置を足す
+# 学習に使わない先だけ：tier:名前[:モデル] は [free] tiers の no_training = true の段
+candidates = ["tier:cloudflare:@cf/openai/gpt-oss-120b", "codex", "claude"]
 
 [sfx]
 enabled = true               # 起動・画面を開く／閉じる・聞き取り開始・聞き取れたときの効果音

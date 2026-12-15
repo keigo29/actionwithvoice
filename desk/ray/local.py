@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import news, pcops, progress, recall, screenlog, visuals
+from . import intent, news, pcops, progress, recall, screenlog, visuals
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .aider import AiderBrain
@@ -626,6 +626,7 @@ class Turn:
     reply: bool = False     # Claude に回すと決まった（話の続き・添付画像など）
     tried_cmd: bool = False  # Codex（Cmd）をもう試した
     search_log: dict | None = None  # 調べものなら、使った検索の経路（ログ用）
+    pick_intent: dict = field(default_factory=dict)  # 段階2：ルールで決まらず、モデルの当てで振り分けた（intent.pickup）
     cut_by: str = "local"   # 止められたときに、だれの番だったか
 
 
@@ -669,6 +670,7 @@ class HybridBrain:
         self.cut = threading.Event()
         self.pick = ""       # チャットで選んだ頭（auto・groq などの無料枠の名前・gemini・claude）。Assistant.chatting が入れる
         self.pick_note = ""  # 選んだ頭で答えなかった理由（チャットの吹き出しの下に出す）
+        self.last_intent: dict = {}  # 直前の頼みで、モデルの当てで振り分けたか（記録に intent_pick として残す）
 
     def conv_state(self) -> dict:
         """会話の続き（RayChat のチャットごとに入れかえる）"""
@@ -698,6 +700,7 @@ class HybridBrain:
         name = PICK_NAMES.get(pick) or (pick.capitalize() if pick.islower() else pick)
         safe_talk = pick in self.free.no_training() and owner_talk_only(text, self.cfg["cmd_dir"])
         if (needs_claude(text) or (maybe_owner(text, self.cfg["cmd_dir"]) and not safe_talk) or needs_search(text)
+                or self.last_intent.get("do") in ("mine", "private")  # 段階2：モデルがお金・予定などの話と当てた
                 or text.startswith("添付画像") or recall.wants(text) or continues_claude(self.history, text)):
             self.pick_note = f"持ち主の記録や調べものが要る話なので、{name}ではなく、いつもの振り分けで答えました"
             return None
@@ -851,7 +854,9 @@ class HybridBrain:
             self.conv = uuid.uuid4().hex
             self.claude_session, self.history, self.unseen = None, [], []
         self.pick_note = ""
+        self.last_intent = {}
         t = self._turn(text, on_text, confirmed)
+        self.last_intent = t.pick_intent
         for name in self.STAGES:
             res = getattr(self, name)(t)
             if res is not None:
@@ -885,6 +890,15 @@ class HybridBrain:
                        or is_followup(self.history, text, "claude")
                        or CLAUDE_CUE_RE.search(text) or RAY_SELF_RE.search(text) or t.pick == "claude"
                        or pcops.wanted(self.cfg, text))
+        # 段階2（intent.pickup）：ルールで決まらない質問だけ、モデルの当てで「外に出さない」側に寄せる・検索を先に試す
+        # 持ち主の話かどうか（maybe_owner・personal）はルールのまま。モデルは外に出す側へは変えない
+        if not t.reply and not t.screen_asked:
+            t.pick_intent = intent.pickup(self.cfg, text)
+            do = t.pick_intent.get("do")
+            if do in ("mine", "private"):
+                t.private = True
+            if do == "mine":
+                t.mine = True
         return t
 
     def _share_ok(self, q: str, a: str, by: str) -> bool:
@@ -893,7 +907,7 @@ class HybridBrain:
         Claude と Cmd の Codex の答えは Cmd を読んでいるので、答えにも持ち主のデータらしいものがないときだけ渡す。
         頭が切り替わっても話が続くように（2026-12-14。share_answers = false で、前のように渡さない）"""
         cmd_dir = self.cfg["cmd_dir"]
-        if maybe_owner(q, cmd_dir):
+        if maybe_owner(q, cmd_dir) or intent.kept_inside(self.cfg, q):  # 段階2でモデルがお金・予定などと当てた問いも
             return False
         if by in ("claude", "codex_cmd"):
             return bool(self.cfg.get("share_answers", True)) and not (maybe_owner(a, cmd_dir) or SENSITIVE_RE.search(a))
@@ -1027,7 +1041,7 @@ class HybridBrain:
                 if not self.cut.is_set() and outside:
                     return self._outside(t.outside_ok, text, with_panel(on_text, panel), data=data)
             return None
-        if needs_search(text):
+        if needs_search(text) or t.pick_intent.get("do") == "search":
             res, t.search_log = self._search(text, t.outside_ok, on_text)
             return res
         if is_chat(text) and self._local_ready():

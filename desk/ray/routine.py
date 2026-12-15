@@ -135,15 +135,32 @@ def todos_part(root: Path, within: int = 3) -> str:
 
 
 def brief(cfg: dict, actions, now: dt.datetime) -> tuple[str, str | None]:
-    """朝のまとめ（返事と同じ形の文）と、続けて聞くこと（sleep / None）"""
+    """朝のまとめ（返事と同じ形の文）と、続けて聞くこと（sleep / kaggle / None）"""
     root, today = Path(cfg["cmd_dir"]), now.date()
     parts = [weather_part(cfg, today), actions._schedule({"dates": [today.isoformat()], "mode": "day"}).text.strip(),
              todos_part(root)]
+    kaggle = getattr(actions, "kaggle", None)
+    news = kaggle.news() if kaggle is not None else ""
+    if news:
+        parts.insert(1, news)
+    if cfg.get("outfit", {}).get("brief", False):
+        from . import outfit
+        wear = outfit.spoken(cfg, today)
+        if wear and "いいねがいります" not in wear:
+            parts.insert(1, wear)
+    compe = kaggle.compe_news(today.isoformat()) if kaggle is not None else ""
+    if compe:
+        parts.append(compe)
     ask = None
     daily = daily_text(root, today)
     if cfg.get("routine", {}).get("sleep_question", True) and daily is not None and not re.search(r"^\s*-\s+睡眠", daily, re.M):
         parts[-1] += SLEEP_Q
         ask = "sleep"
+    if kaggle is not None and ask is None:  # 睡眠を聞く日は、問いかけを2つにしない
+        q = kaggle.suggestion(today.isoformat())
+        if q:
+            parts.append(q)
+            ask = "kaggle"  # ボタンなしで少し聞く。「はい」はふつうの頼みとして Ray（kagglevoice）が受ける
     return "\n".join(parts), ask
 
 

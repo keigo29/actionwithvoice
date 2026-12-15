@@ -7,9 +7,14 @@
 // - Ray が control.json を2分書き直さなければ（Ray が止まった）、自分で終わる
 // - 文字は inbox.jsonl に1行ずつ足す。Ray が読んで、伏せ字にしてから SQLite に入れる。状態は status.json
 //
-// 画面収録の許可は、このアプリ（~/.ray/RayScreen.app）だけに出す。ビルドは screenlog/build.sh
+// - Ray の手（段階A・読むだけ）：hands_req.json が来たら、前面の窓の部品（ボタン・入力欄など）の一覧を
+//   アクセシビリティ（AX）で読み、hands_look.json に書く。除外の決まりは画面の記録と同じ。パスワード欄の中身は読まない。
+//   押す・打つはしない。部品が少ないとき（絵・PDF・キャンバス）だけ、頼まれれば Vision の文字と位置を足す
+//
+// 画面収録とアクセシビリティの許可は、このアプリ（~/.ray/RayScreen.app）だけに出す。ビルドは screenlog/build.sh
 
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import IOKit.ps
@@ -40,13 +45,19 @@ func readControl() -> Control? {
     return try? JSONDecoder().decode(Control.self, from: d)
 }
 
-func writeStatus(_ state: String, app: String = "", reason: String = "", interval: Double = 0) {
-    let s: [String: Any] = ["ts": now(), "state": state, "app": app, "reason": reason, "interval": interval, "pid": getpid()]
-    guard let d = try? JSONSerialization.data(withJSONObject: s) else { return }
-    let url = dir.appendingPathComponent("status.json")
-    let tmp = dir.appendingPathComponent("status.json.tmp")
-    try? d.write(to: tmp, options: .atomic)
+var axOK = false  // アクセシビリティの許可（Ray の手が読めるか）
+
+func writeJSON(_ obj: [String: Any], _ name: String) {
+    guard let d = try? JSONSerialization.data(withJSONObject: obj) else { return }
+    let url = dir.appendingPathComponent(name)
+    let tmp = dir.appendingPathComponent(name + ".tmp")
+    FileManager.default.createFile(atPath: tmp.path, contents: d, attributes: [.posixPermissions: 0o600])
     _ = try? FileManager.default.replaceItemAt(url, withItemAt: tmp)
+}
+
+func writeStatus(_ state: String, app: String = "", reason: String = "", interval: Double = 0) {
+    writeJSON(["ts": now(), "state": state, "app": app, "reason": reason, "interval": interval, "pid": getpid(), "ax": axOK],
+              "status.json")
 }
 
 func appendInbox(_ rec: [String: Any]) {
@@ -88,6 +99,7 @@ struct Front {
     let pid: pid_t
     let windowID: CGWindowID
     let title: String
+    var bounds: CGRect = .zero  // 画面の座標（左上が原点。AX と同じ）
 }
 
 func frontWindow() -> Front? {
@@ -97,9 +109,11 @@ func frontWindow() -> Front? {
     for w in list {  // 手前から順に並んでいる
         guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
               let id = w[kCGWindowNumber as String] as? CGWindowID else { continue }
-        if let b = w[kCGWindowBounds as String] as? [String: Double], (b["Width"] ?? 0) < 200 || (b["Height"] ?? 0) < 120 { continue }
+        let b = w[kCGWindowBounds as String] as? [String: Double] ?? [:]
+        if (b["Width"] ?? 0) < 200 || (b["Height"] ?? 0) < 120 { continue }
         return Front(app: app.localizedName ?? "", bundle: app.bundleIdentifier ?? "", pid: pid, windowID: id,
-                     title: w[kCGWindowName as String] as? String ?? "")
+                     title: w[kCGWindowName as String] as? String ?? "",
+                     bounds: CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0))
     }
     return nil
 }
@@ -193,6 +207,160 @@ func ocr(_ img: CGImage) -> String {
     return obs.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
 }
 
+/// 文字と位置（窓の中の座標）。部品が読めない画面（絵・PDF・キャンバス）の代わり
+func ocrBlocks(_ img: CGImage, _ win: CGRect, limit: Int) -> [[String: Any]] {
+    let req = VNRecognizeTextRequest()
+    req.recognitionLevel = .accurate
+    req.recognitionLanguages = ["ja-JP", "en-US"]
+    try? VNImageRequestHandler(cgImage: img).perform([req])
+    var out: [[String: Any]] = []
+    for o in (req.results ?? []).prefix(limit) {
+        guard let t = o.topCandidates(1).first?.string else { continue }
+        let b = o.boundingBox  // 0〜1、左下が原点
+        out.append(["text": t,
+                    "x": Int(win.minX + b.minX * win.width), "y": Int(win.minY + (1 - b.maxY) * win.height),
+                    "w": Int(b.width * win.width), "h": Int(b.height * win.height)])
+    }
+    return out
+}
+
+// ---------------------------------------------------------------- Ray の手（段階A：読むだけ）
+
+func axTrusted(prompt: Bool) -> Bool {
+    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+    return AXIsProcessTrustedWithOptions([key: prompt] as CFDictionary)
+}
+
+func axAttr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+    var v: CFTypeRef?
+    return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+}
+
+func axText(_ e: AXUIElement, _ name: String) -> String {
+    guard let v = axAttr(e, name) else { return "" }
+    if let s = v as? String { return s }
+    if CFGetTypeID(v) == CFBooleanGetTypeID() { return (v as! Bool) ? "1" : "0" }
+    if let n = v as? NSNumber { return n.stringValue }
+    return ""
+}
+
+func axFrame(_ e: AXUIElement) -> CGRect? {
+    guard let p = axAttr(e, kAXPositionAttribute as String), let s = axAttr(e, kAXSizeAttribute as String),
+          CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+    var pt = CGPoint.zero, sz = CGSize.zero
+    guard AXValueGetValue(p as! AXValue, .cgPoint, &pt), AXValueGetValue(s as! AXValue, .cgSize, &sz) else { return nil }
+    return CGRect(origin: pt, size: sz)
+}
+
+func axElement(_ v: CFTypeRef?) -> AXUIElement? {
+    guard let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+    return (v as! AXUIElement)
+}
+
+/// 一覧に出す部品（押せる・打てる・選べる）。文字だけの部品は、文字があるときだけ
+let actionRoles: Set<String> = ["AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXTextField",
+                                "AXTextArea", "AXComboBox", "AXSlider", "AXLink", "AXMenuItem", "AXDisclosureTriangle",
+                                "AXIncrementor", "AXTab", "AXRow", "AXCell", "AXSegmentedControl", "AXColorWell", "AXDateField"]
+
+func cut(_ s: String, _ n: Int) -> String {
+    let t = s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+    return t.count > n ? String(t.prefix(n)) + "…" : t
+}
+
+struct Walk {
+    var items: [[String: Any]] = []
+    var visited = 0
+    let limit: Int
+    let win: CGRect
+}
+
+func walk(_ e: AXUIElement, _ depth: Int, _ w: inout Walk) {
+    if w.items.count >= w.limit || w.visited >= 4000 || depth > 30 { return }
+    w.visited += 1
+    let frame = axFrame(e)
+    if let f = frame, f.width > 0, f.height > 0, !f.intersects(w.win) { return }  // 窓の外（スクロールで隠れた所）
+    let role = axText(e, kAXRoleAttribute as String)
+    let sub = axText(e, kAXSubroleAttribute as String)
+    let secure = role == "AXSecureTextField" || sub == "AXSecureTextField"
+    let title = axText(e, kAXTitleAttribute as String)
+    let desc = axText(e, kAXDescriptionAttribute as String)
+    let value = secure ? "" : axText(e, kAXValueAttribute as String)  // パスワード欄の中身は読まない
+    let isText = role == "AXStaticText" && !value.trimmingCharacters(in: .whitespaces).isEmpty
+    if let f = frame, f.width >= 2, f.height >= 2, secure || actionRoles.contains(role) || isText {
+        var it: [String: Any] = ["n": w.items.count + 1, "role": String(role.dropFirst(2)),
+                                 "x": Int(f.minX), "y": Int(f.minY), "w": Int(f.width), "h": Int(f.height)]
+        if !sub.isEmpty { it["sub"] = String(sub.dropFirst(2)) }
+        if !title.isEmpty { it["title"] = cut(title, 60) }
+        if !desc.isEmpty { it["desc"] = cut(desc, 60) }
+        if !value.isEmpty { it["value"] = cut(value, 40) }
+        if secure { it["secure"] = true }
+        let ph = axText(e, "AXPlaceholderValue")
+        if !ph.isEmpty { it["placeholder"] = cut(ph, 40) }
+        if axText(e, kAXEnabledAttribute as String) == "0" { it["enabled"] = false }
+        if axText(e, kAXFocusedAttribute as String) == "1" { it["focused"] = true }
+        w.items.append(it)
+    }
+    if secure { return }
+    guard let kids = axAttr(e, kAXChildrenAttribute as String) as? [AXUIElement] else { return }
+    for k in kids { walk(k, depth + 1, &w) }
+}
+
+struct HandsReq: Decodable {
+    var id: String = ""
+    var ts: Double = 0
+    var ocr: Bool = false        // 部品が少ないとき、文字と位置も足す
+    var limit: Int = 150
+}
+
+var axAsked = false
+
+/// hands_req.json が来ていたら、読んで答える（1回に1つ）
+func serveHands() async {
+    let reqURL = dir.appendingPathComponent("hands_req.json")
+    guard let d = try? Data(contentsOf: reqURL) else { return }
+    try? FileManager.default.removeItem(at: reqURL)
+    guard let r = try? JSONDecoder().decode(HandsReq.self, from: d), !r.id.isEmpty else { return }
+    var out: [String: Any] = ["id": r.id, "ts": now()]
+    func reply(_ error: String) { out["error"] = error; writeJSON(out, "hands_look.json") }
+    if now() - r.ts > 10 { return }  // 古い頼み：誰も待っていない
+    guard let c = readControl(), now() - c.ts < 120 else { return reply("stopped") }
+    if c.paused { return reply("paused") }  // 記録を止めているときは、手も見ない
+    if screenLocked() { return reply("locked") }
+    axOK = axTrusted(prompt: false)
+    if !axOK {
+        if !axAsked { axAsked = true; _ = axTrusted(prompt: true) }  // システム設定の「アクセシビリティ」に出す
+        return reply("no_ax_permission")
+    }
+    guard let f = frontWindow() else { return reply("no_window") }
+    out["app"] = f.app; out["bundle"] = f.bundle; out["title"] = f.title
+    out["window"] = ["x": Int(f.bounds.minX), "y": Int(f.bounds.minY), "w": Int(f.bounds.width), "h": Int(f.bounds.height)]
+    if let (why, _) = excludedReason(f, c) {
+        out.removeValue(forKey: "title")
+        out["excluded"] = why
+        return reply("excluded")
+    }
+    let appEl = AXUIElementCreateApplication(f.pid)
+    AXUIElementSetMessagingTimeout(appEl, 1.0)  // 固まったアプリで待ち続けない
+    guard let winEl = axElement(axAttr(appEl, kAXFocusedWindowAttribute as String)) else { return reply("no_ax_window") }
+    var w = Walk(limit: max(10, min(r.limit, 300)), win: f.bounds.isEmpty ? CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6) : f.bounds)
+    walk(winEl, 0, &w)
+    out["elements"] = w.items
+    out["truncated"] = w.items.count >= w.limit
+    if r.ocr && w.items.count < 8, let full = await capture(f, maxSide: 0) {
+        out["ocr"] = ocrBlocks(full, f.bounds, limit: 120)
+    }
+    writeJSON(out, "hands_look.json")
+}
+
+/// 眠る。そのあいだも 0.25 秒ごとに Ray の手の頼みを見る
+func nap(_ sec: Double) async {
+    let end = now() + sec
+    repeat {
+        await serveHands()
+        try? await Task.sleep(for: .milliseconds(250))
+    } while now() < end
+}
+
 // ---------------------------------------------------------------- 本体
 
 @main
@@ -214,34 +382,35 @@ struct RayScreen {
             exit(2)
         }
 
+        axOK = axTrusted(prompt: false)
         var interval = 5.0
         var lastSig: [CGWindowID: [UInt8]] = [:]
         var changedRun = 0
         while true {
             guard let c = readControl(), now() - c.ts < 120, !c.quit else { writeStatus("stopped"); exit(0) }
             interval = min(max(interval, c.min_sec), c.max_sec)
-            if c.paused { writeStatus("paused"); try? await Task.sleep(for: .seconds(1)); continue }
-            if screenLocked() { writeStatus("idle", reason: "locked"); try? await Task.sleep(for: .seconds(5)); continue }
+            if c.paused { writeStatus("paused"); await nap(1); continue }
+            if screenLocked() { writeStatus("idle", reason: "locked"); await nap(5); continue }
             if ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue {
-                writeStatus("idle", reason: "hot"); try? await Task.sleep(for: .seconds(30)); continue
+                writeStatus("idle", reason: "hot"); await nap(30); continue
             }
-            if batteryLow(c.battery_min) { writeStatus("idle", reason: "battery"); try? await Task.sleep(for: .seconds(30)); continue }
-            guard let f = frontWindow() else { writeStatus("rec", interval: interval); try? await Task.sleep(for: .seconds(interval)); continue }
+            if batteryLow(c.battery_min) { writeStatus("idle", reason: "battery"); await nap(30); continue }
+            guard let f = frontWindow() else { writeStatus("rec", interval: interval); await nap(interval); continue }
             if let (why, _) = excludedReason(f, c) {
                 writeStatus("excluded", reason: why)
-                try? await Task.sleep(for: .seconds(2))
+                await nap(2)
                 continue
             }
             guard let small = await capture(f, maxSide: 96) else {
                 writeStatus("rec", app: f.app, reason: "capture", interval: interval)
-                try? await Task.sleep(for: .seconds(interval)); continue
+                await nap(interval); continue
             }
             let sig = signature(small)
             if let prev = lastSig[f.windowID], !differs(prev, sig) {
                 changedRun = 0
                 interval = min(c.max_sec, interval * 1.5)  // 変わらない：間隔を広げる
                 writeStatus("rec", app: f.app, interval: interval)
-                try? await Task.sleep(for: .seconds(interval)); continue
+                await nap(interval); continue
             }
             lastSig[f.windowID] = sig
             if lastSig.count > 64 { lastSig.removeAll() }
@@ -256,7 +425,7 @@ struct RayScreen {
                 }
             }
             writeStatus("rec", app: f.app, interval: interval)
-            try? await Task.sleep(for: .seconds(interval))
+            await nap(interval)
         }
     }
 }

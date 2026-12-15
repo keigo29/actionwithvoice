@@ -266,6 +266,11 @@ DEFAULTS: dict = {
         "confirm": True,
         "names": ["レイ", "Ray"],
         "confirm_after": 0.3,
+        # 空耳から学び直す（段階1。ray/wakelog.py）：反応したときの点数・聞き直しの結果・特徴の数字を ~/.ray/wake/ にためる（Mac の外に出さない）
+        # keep_audio：生の音も keep_days 日だけ残す（仕分けを耳で確かめたいとき）。daily_max：1日に種類ごとためる上限
+        "collect": True, "keep_audio": False, "keep_days": 7, "daily_max": 30,
+        # 段階2（ray/wakemodel.py）：見分け役の試験の合格ライン。本物の呼びかけを min_recall 以上通し、空耳を min_cut 以上止める
+        "min_recall": 0.95, "min_cut": 0.3,
     },
     # usage：Claude（Pro の枠）と Gemini（無料枠）の残りを画面の隅に出す
     # theme：画面の見た目。neon（暗い背景・オレンジの光）／blueprint（明るい設計図風）
@@ -291,6 +296,30 @@ DEFAULTS: dict = {
                 "remind": {"enabled": True, "lead_min": 10},
                 "evening": {"enabled": True, "at": "22:00", "until": "23:59"}},
     "log": {"enabled": True, "push": True, "dir": "Data/ray", "push_delay": 60},
+    # 振り分けの分類モデル（段階1：見るだけ。2026-12-14）。true にすると、モデルの当て（intent・intent_p）を記録に足す。振り分けは変えない
+    # model：重みの JSON（python -m ray --intent-train で作る）。空なら ~/.ray/intent/model.json
+    # 段階2（2026-12-14）：use = true で、ルールで決まらない質問だけモデルの当てを使う（外に出さない側へ寄せる・検索を先に）
+    # min_p：これより確からしくない当ては使わない。search = false で、検索の当ては使わない
+    # 段階3：override = true で、ルールが外に出す側（天気・調べもの・雑談）と決めても、モデルがお金・体調・予定・Cmd の話と
+    # override_min_p 以上で当てたら外に出さない（外へ出す向きの上書きはしない）
+    "intent": {"enabled": False, "model": "", "use": False, "min_p": 0.85, "search": True,
+               "override": False, "override_min_p": 0.9},
+    # Ray から Kaggle を動かす（段階1：python -m ray --kaggle ...）。username：Kaggle のユーザー名（Dataset と Notebook の名前に使う）
+    # min_accuracy：取ってきたモデルを入れ替えてよい正解率（Kaggle に出していない記録で試す）。鍵は kaggle auth login（Ray は読まない）
+    # voice：声で動かす（「振り分けのモデルを学習し直して」など。ray/kagglevoice.py）。username が無ければ使わない
+    # suggest：記録がたまったら、朝のまとめで学習し直すか聞く（前の学習から every_days 日・外に出してよい記録が min_new 件増えたら）
+    # auto_use：試験に通ったモデルを、言われる前に入れ替える（既定は言われるまで待つ）
+    # 今日の服の提案（ray/outfit.py。2026-12-14）：「今日何着よう？」に、クローゼットの 👍/👎 と天気から選んで答える（Mac の中だけ）
+    # outer_below：最高気温がこれより低ければアウターを入れる。brief：朝のまとめにも入れる
+    "outfit": {"enabled": True, "outer_below": 18, "brief": False},
+    # Ray の手（段階A：読むだけ。ray/hands.py）：RayScreen が前面の窓の部品の一覧を読む。送り先の試験は --hands-bench
+    "hands": {"dir": "~/.ray/hands", "max_elements": 150, "ocr": True, "timeout": 60, "max_tokens": 2000,
+              # 試す AI。tier:名前[:モデル] は [free] tiers の no_training = true の段だけ。Gemini などは断る
+              "candidates": ["tier:cloudflare:@cf/openai/gpt-oss-120b", "codex", "claude"]},
+    # compe：朝のまとめで、compe_words で探した新しいコンペを知らせる（1日1回・同じものは1回だけ。送るのは探す言葉だけ）
+    "kaggle": {"username": "", "min_accuracy": 0.8, "voice": True,
+               "suggest": True, "every_days": 7, "min_new": 30, "auto_use": False,
+               "compe": True, "compe_words": ["speech", "audio", "voice"]},
     # n8n などから Ray に話させる受け口（POST http://127.0.0.1:{ui.port}/notify）。token が空なら受け付けない
     # wait_sec：会話の途中なら終わるまで待つ。これより長く待ったら捨てる
     # listen：Mac の外（Tailscale の IP など）からも受けるとき、その IP。受けるのは /notify だけ
