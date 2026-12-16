@@ -35,11 +35,12 @@ PEAK_FRAMES = 6     # 反応したあと、この数のコマ（約0.5秒）も�
 CHECK_WAIT = 5.0    # 聞き取りが終わっても聞き直しの答えが無いとき、待つ上限（秒）。過ぎたら呼ばれたとみなす
 
 # 呼び名の前に付けてよい言葉（「ヘイ、レイ」「ねえレイ」）
-CALL_PREFIXES = ("ヘイ", "へい", "hey", "ねえ", "ねぇ", "オーケー", "おーけー", "ok", "okay")
+CALL_PREFIXES = ("ヘイ", "へい", "hey", "ねえ", "ねぇ", "オーケー", "おーけー", "オッケー", "おっけー", "ok", "okay")
 # Whisper が「レイ」1語を漢字やひらがなで書いたもの。文の頭に単独であるときだけ呼び名とみなす（「例えば」「きれい」は違う）
 ALONE_NAMES = ("れい", "零", "礼", "霊", "例", "麗", "玲", "令")
 _KANA_OR_LATIN = re.compile(r"[ァ-ヺーa-z]")
 _PUNCT = "、。，．,.!?！？・…「」『』 　"
+WAKE_AFTER = ("起き", "おき")  # 「れい起きて」：呼び名のあとに続いてよい言葉（2026-12-16）
 
 
 def is_builtin(model: str) -> bool:
@@ -88,11 +89,15 @@ def heard_name(text: str, names: list[str]) -> bool:
                 continue
             return True
     bare = t.lstrip(_PUNCT)
-    for name in ALONE_NAMES:
-        if bare.startswith(name):
-            rest = bare[len(name):]
-            if not rest or rest[0] in _PUNCT:
-                return True
+    for prefix in ("",) + CALL_PREFIXES:  # 「オーケーれい」も
+        if not bare.startswith(prefix):
+            continue
+        body = bare[len(prefix):].lstrip(_PUNCT)
+        for name in ALONE_NAMES:
+            if body.startswith(name):
+                rest = body[len(name):].lstrip(_PUNCT) if prefix else body[len(name):]
+                if not rest or rest[0] in _PUNCT or rest.startswith(WAKE_AFTER):
+                    return True
     return False
 
 

@@ -153,6 +153,7 @@ class Speaker:
         if self.vv:
             self.vv = {**self.vv, "speed": round(self.vv.get("speed", 1.0) * boost, 2)}
         self.vv_warned = False
+        self.vv_relaunch = 0.0  # VOICEVOX を最後に立ち上げ直そうとした時刻（time.monotonic）
         self.echo = cfg["tts"].get("echo") or {}  # [tts.echo] enabled = true でエコーをかける
         self.lipsync = bool(self.vv) or (
             bool(on_voice) and cfg["tts"].get("lipsync", True) and bool(which("afplay")) and bool(which("say")))
@@ -238,6 +239,11 @@ class Speaker:
                 if not self.vv_warned:
                     print(f"VOICEVOX で声を作れませんでした（Mac の声で読みます）：{e}")
                     self.vv_warned = True
+                # 途中で VOICEVOX が終わっていた（2026-12-16：起動のときにしか立ち上げず、Mac の声のままになった）。
+                # 立ち上げ直す。1分に1回まで（立ち上がるまでの文は Mac の声）
+                if time.monotonic() - self.vv_relaunch > 60:
+                    self.vv_relaunch = time.monotonic()
+                    threading.Thread(target=self._start_voicevox, daemon=True).start()
         with self.lock:
             self.synth = self.popen(["say", "-v", self.voice, "-r", self.rate, "--file-format=WAVE",
                                      "--data-format=LEI16@22050", "-o", path, text])

@@ -527,14 +527,18 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 pick = str(d.get("pick") or "")
                 thread = str(d.get("thread") or "")  # RayChat のチャットの番号（空なら声の Ray と同じ会話）
                 redo = d.get("redo") is True  # そのチャットの最後の頼みと答えを消して、頼み直す
+                screen = d.get("screen") is True  # 画面の横の窓（RayIsland）のチャットから：いまの画面を添える
             except (UnicodeDecodeError, ValueError, AttributeError):
-                text, chat, quiet, pick, thread, redo = "", False, False, "", "", False
+                text, chat, quiet, pick, thread, redo, screen = "", False, False, "", "", False, False
             if not text:
                 self._json(400, {"error": "text が空です"})
                 return
             if not re.fullmatch(r"[a-z0-9_-]{0,32}", pick) or (thread and not CHAT_ID_RE.fullmatch(thread)):
                 self._json(400, {"error": "選んだ頭かチャットの番号を確認してください"})
                 return
+            if screen and to is local:
+                from . import screenlog  # 机の Ray だけ（iPhone 用の Ray では画面のログを使わない）
+                screenlog.hint(coarse_location(text)[:2000])
             if chat and thread and redo:
                 to["ask"](coarse_location(text)[:2000], quiet=quiet, chat=True, pick=pick, thread=thread, redo=True)
             elif chat and thread:

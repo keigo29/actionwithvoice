@@ -115,7 +115,7 @@ class FlowTest(unittest.TestCase):
         with mock.patch("ray.wakeword.test_model", return_value=bad):
             msg = kagglerun.fetch(self.cfg, "wakeword", run=k)
         self.assertIn("不合格", msg)
-        self.assertIn("冷蔵庫（0.70）", msg)
+        self.assertIn(f"{wakeword.NEG_JA[0]}（0.70）", msg)
         self.assertIn("0.4 回/時", msg)
         with self.assertRaises(kagglerun.KaggleError):
             kagglerun.use(self.cfg, "wakeword")
@@ -125,7 +125,7 @@ class FlowTest(unittest.TestCase):
         with mock.patch("ray.wakeword.test_model", side_effect=lambda path, clips: by_file[Path(path).name]):
             msg = kagglerun.fetch(self.cfg, "wakeword", run=k)
         self.assertIn("合格です", msg)
-        self.assertIn("cand-fp10.onnx：「レイ」に 95%・ほかの言葉に 0%・空耳 8.5 回/時（選んだ）", msg)
+        self.assertIn("cand-fp10.onnx：呼び名に 95%・ほかの言葉に 0%・空耳 8.5 回/時（選んだ）", msg)
         dst = self.models / "ray.onnx"
         dst.parent.mkdir(parents=True)
         dst.write_bytes(b"model-v1")

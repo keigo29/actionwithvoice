@@ -48,12 +48,14 @@ class HeardNameTest(unittest.TestCase):
 
     def test_calls(self):
         for t in ["レイ", "レイ。", "ヘイ、レイ", "ヘイレイ", "ねえレイ", "Hey, Ray.", "ray", "レイ、明日の天気は",
-                  "Rayに聞きたい", "礼", "零。", "れい"]:
+                  "Rayに聞きたい", "礼", "零。", "れい",
+                  # 長い呼び名（2026-12-16）：オーケーレイ・レイ起きて
+                  "オーケーレイ", "オッケーレイ、天気", "OK Ray", "オーケーれい", "レイ起きて", "れい起きて", "零、起きて"]:
             self.assertTrue(wake.heard_name(t, self.names), t)
 
     def test_not_calls(self):
         for t in ["", "冷蔵庫", "きれい", "きれいだね", "プレイ", "レイアウト", "array", "rays", "例えば", "お礼を言う",
-                  "整理しよう", "ご視聴ありがとうございました"]:
+                  "整理しよう", "ご視聴ありがとうございました", "オーケー例えば", "れいぞうこ", "礼儀正しい", "オーケー"]:
             self.assertFalse(wake.heard_name(t, self.names), t)
 
 

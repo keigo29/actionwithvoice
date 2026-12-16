@@ -120,7 +120,8 @@ final class Model: ObservableObject {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
-    func ask(_ text: String) {
+    /// screen：画面の横の窓のチャットから書いた頼み。Ray は、いまの画面をその場で読んで添える（画面と関係なければ触れない）
+    func ask(_ text: String, screen: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         question = t
@@ -129,7 +130,7 @@ final class Model: ObservableObject {
         waiting = true
         sawBusy = false
         Task {
-            if await post("api/ask", ["text": t]) == nil { waiting = false; answer = "Ray に届きませんでした。Ray が動いているか確かめてください。" }
+            if await post("api/ask", ["text": t, "screen": screen && screenUsable]) == nil { waiting = false; answer = "Ray に届きませんでした。Ray が動いているか確かめてください。" }
         }
     }
 
@@ -314,7 +315,7 @@ struct ChatView: View {
                 }
             }
             HStack(spacing: 8) {
-                TextField("書いて頼む（Enter で送る）", text: $text)
+                TextField(m.screenUsable ? "いまの画面について、何でも聞く" : "書いて頼む（Enter で送る）", text: $text)
                     .textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(Color.fg)
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 12).fill(Color.track))
@@ -330,7 +331,7 @@ struct ChatView: View {
                         .font(.system(size: 11)).foregroundStyle(Color.sub)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                         ForEach(SCREEN_ASKS, id: \.ask) { q in
-                            Button { m.ask(q.ask) } label: {
+                            Button { m.ask(q.ask, screen: true) } label: {
                                 Label(q.label, systemImage: q.icon).font(.system(size: 12)).lineLimit(1)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 8).padding(.vertical, 6)
@@ -384,7 +385,7 @@ struct ChatView: View {
     }
 
     func send() {
-        m.ask(text)
+        m.ask(text, screen: true)
         text = ""
     }
 }

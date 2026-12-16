@@ -1,4 +1,4 @@
-# 呼び名「レイ」のモデルを学ぶ：Kaggle で動く部分（python -m ray --kaggle run wakeword で Ray が送る）
+# 呼び名「オーケーレイ」「レイ、起きて」のモデルを学ぶ：Kaggle で動く部分（python -m ray --kaggle run wakeword で Ray が送る）
 # 読むのは Ray が上げた非公開の Dataset だけ：Mac の読み上げの声（say）で作った音（mac_clips.npz）と、特徴を作るモデル2つ。
 # 持ち主の声・記録は上げていない。ここで足すもの（どれも公開）：
 # - Piper の読み上げ（huggingface.co/rhasspy/piper-voices）：英語 libritts_r（904人）で「Ray」、日本語 hi_fi_captain（2人）で「レイ」
@@ -28,13 +28,17 @@ FRAME_SEC = 0.08                    # 特徴の1コマの長さ（validation_set
 ACAV_CHUNKS = 2 if SMALL else 8     # ACAV のあちこちから取ってくる塊の数
 ACAV_CHUNK_ROWS = 5000 if SMALL else 150_000   # 1つの塊の行数（1行 = 16×96 の float16 = 3072 バイト）
 
-POS_EN = ["Ray", "Ray.", "Ray?", "Ray!", "Hey Ray", "Hey, Ray."]
-POS_JA = ["レイ", "れい", "レイ。", "レイ？", "レイ！", "ねえ、レイ", "ヘイ、レイ", "ねぇレイ", "レイ、", "おい、レイ"]
-NEG_EN = """play pray grey gray tray rain raise race rate rail radio relay replay array okay hello hey today maybe
+POS_EN = ["OK Ray", "Okay Ray", "Okay, Ray.", "OK, Ray!", "Okay Ray?"]
+POS_JA = ["オーケー、レイ", "オーケーレイ", "オッケーレイ", "オッケー、レイ。", "オーケー、レイ？",
+          "レイ、起きて", "レイ起きて", "れい、おきて。", "レイ、起きて！", "レイ、起きてー"]
+NEG_EN = """ray okay wake up play pray grey gray tray rain raise race rate rail radio relay replay array okay hello hey today maybe
 they way say stay day alexa computer weather music player prayer greatest railway raven rays rayon
 """.split() + ["hey jarvis", "what time is it", "turn on the lights", "play some music", "I'm going to bed",
                "the rain in spain", "a ray of light", "everyday", "okay google", "hey siri"]
-NEG_JA = """冷蔵庫 きれい きれいだね 例えば プレイ レイアウト 零点 礼儀 令和 幽霊 冷静に 冷たい 冷房
+# 呼び名の一部だけ（レイ・オーケー・起きて）も、呼び名ではない側に入れる
+NEG_JA = """レイ れい レイ。 ねえレイ ヘイレイ おいレイ オーケー オッケー 起きて おきて 早く起きて ねえ起きて もう起きた
+オーケーです オッケーです 了解 冷蔵庫開けて レイアウト変えて 礼を言う 例を挙げて ケイ起きて メイ起きて オーケーベイ
+冷蔵庫 きれい きれいだね 例えば プレイ レイアウト 零点 礼儀 令和 幽霊 冷静に 冷たい 冷房
 エイ ケイ セイ メイ ベイ ヘイ デイ ネイ テイ ゲイ レー レン レモン 練習 連絡 レース レシピ レベル
 はい いいえ ええと うん そうだね なるほど ありがとう おはよう おやすみ こんにちは お疲れ様です
 今日の天気は 明日の予定を教えて 音楽をかけて タイマーを三分 電気を消して 何時ですか
@@ -47,7 +51,7 @@ NEG_JA = """冷蔵庫 きれい きれいだね 例えば プレイ レイアウ
 ラーメン 来週 ライト ルール ロード リスト レジ 列車 歴史 恋愛 連休 れんこん
 声 映画 英語 営業 永遠 計画 経験 成績 制度 名刺 明治 平成 定時 丁寧 ゼロ ねえ おい ちょっと
 """.split() + ["今日はいい天気ですね", "冷蔵庫の中を見て", "それはきれいだ", "例えばこういうこと",
-               "ゲームをプレイする", "ありがとうございました", "明日は雨が降るかな", "ちょっと静かにして"]
+               "ゲームをプレイする", "オーケー、わかった", "朝だよ起きて", "レイちゃん", "そのレイアウトでオーケー", "ありがとうございました", "明日は雨が降るかな", "ちょっと静かにして"]
 
 N_EN_POS = 600 if SMALL else 6000
 N_JA_POS = 200 if SMALL else 4000

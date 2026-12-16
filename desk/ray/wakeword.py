@@ -1,4 +1,4 @@
-"""呼び名「レイ」のモデルを作る（Kaggle で学習する。2026-12-15）
+"""呼び名「オーケーレイ」「レイ、起きて」のモデルを作る（Kaggle で学習する。2026-12-15。長い呼び名にしたのは 2026-12-16）
 
   python -m ray --kaggle run wakeword     Mac の声で作った音を非公開の Dataset に上げて、Kaggle で学習を始める
   python -m ray --kaggle status wakeword  様子を見る
@@ -7,9 +7,9 @@
 
 決まり
 - 上げるのは、Mac の読み上げの声（say）で作った音だけ。持ち主の声・記録・特徴は上げない
-- Kaggle では、Piper の読み上げ（英語 904人・日本語 2人）で「Ray」「レイ」を足し、openWakeWord が公開している
+- Kaggle では、Piper の読み上げ（英語 904人・日本語 2人）で「OK Ray」「オーケーレイ」「レイ、起きて」を足し、openWakeWord が公開している
   「呼び名ではない音」の特徴と見比べて学ぶ（kaggle/wakeword/train_body.py）
-- 試験に使う Mac の声（TEST_VOICES）は上げない。取ってきたモデルは、その声で「レイ」に反応するか・似た言葉に反応しないかを見る
+- 試験に使う Mac の声（TEST_VOICES）は上げない。取ってきたモデルは、その声で呼び名に反応するか・似た言葉に反応しないかを見る
 - 取ってきたものは信用しない：大きさ・入出力の形を確かめてから使う
 """
 
@@ -31,10 +31,13 @@ EN_VOICES = ["Albert", "Daniel", "Fred", "Junior", "Karen", "Kathy", "Ralph", "S
 TEST_VOICES = {"Reed", "Sandy", "Karen"}  # Kaggle に上げず、取ってきたモデルの試験だけに使う
 RATES = [130, 160, 190, 220, 250]
 
-POS_JA = ["レイ", "れい", "レイ。", "レイ！", "レイ？", "ねえ、レイ", "ヘイ、レイ"]
-POS_EN = ["Ray", "Ray.", "Hey Ray"]
-# 呼び名ではない言葉。「レイ」に音が近いもの（冷蔵庫・きれい・プレイ）と、ふだん Ray に言うこと
-NEG_JA = """冷蔵庫 きれい きれいだね 例えば プレイ レイアウト 零点 礼儀 令和 幽霊 冷静に 冷たい 冷房
+# 「レイ」だけだと1音節で短く、「メイ」「プレイ」「永遠」にも反応した（2026-12-16 の試験）。2つの言い方のどちらでも起きる
+POS_JA = ["オーケー、レイ", "オーケーレイ", "オッケーレイ", "オッケー、レイ。", "レイ、起きて", "レイ起きて", "れい、おきて。"]
+POS_EN = ["OK Ray", "Okay, Ray.", "Okay Ray!"]
+# 呼び名ではない言葉。呼び名の一部だけ（レイ・オーケー・起きて）、音が近いもの（冷蔵庫・きれい・プレイ）、ふだん Ray に言うこと
+NEG_JA = """レイ れい ねえレイ ヘイレイ オーケー オッケー 起きて おきて 早く起きて ねえ起きて もう起きた オーケーです
+オッケーです 了解 冷蔵庫開けて レイアウト変えて 礼を言う 例を挙げて ケイ起きて メイ起きて オーケーベイ
+冷蔵庫 きれい きれいだね 例えば プレイ レイアウト 零点 礼儀 令和 幽霊 冷静に 冷たい 冷房
 エイ ケイ セイ メイ ベイ ヘイ デイ ネイ テイ ゲイ レー レン レモン 練習 連絡 レース レシピ レベル
 はい いいえ ええと うん そうだね なるほど ありがとう おはよう おやすみ こんにちは お疲れ様です
 今日の天気は 明日の予定を教えて 音楽をかけて タイマーを三分 電気を消して 何時ですか
@@ -46,11 +49,11 @@ NEG_JA = """冷蔵庫 きれい きれいだね 例えば プレイ レイアウ
 それでいいよ 例のやつ見せて 冷めちゃった 部屋がきれいになった 野球のプレイ
 ラーメン 来週 ライト ルール ロード リスト レジ 列車 歴史 恋愛 連休 れんこん
 声 映画 英語 営業 永遠 計画 経験 成績 制度 名刺 明治 平成 定時 丁寧""".split()
-NEG_EN = """play pray grey gray tray rain raise race rate rail radio relay replay array okay
+NEG_EN = """ray okay wake up play pray grey gray tray rain raise race rate rail radio relay replay array okay
 hello hey today maybe they way say stay day alexa computer weather music""".split() + ["hey jarvis"]
 
 MAX_ONNX_BYTES = 2 * 1024 * 1024
-MIN_RECALL = 0.8     # 試験の合格ライン：試験の声の「レイ」に、この割合以上反応する
+MIN_RECALL = 0.8     # 試験の合格ライン：試験の声の呼び名に、この割合以上反応する
 MAX_FALSE = 0.1      # 試験の声の似た言葉・ふだんの言葉に反応する割合が、これ以下
 THRESHOLD = 0.5      # 試験で「反応した」とみなす点（[wake] threshold の既定と同じ）
 KEEP_OLD = 3
@@ -182,7 +185,7 @@ def score_clip(model, audio, pad_sec: float = 1.0) -> float:
 
 
 def test_model(path: Path, clips: dict | None = None, threshold: float = THRESHOLD) -> dict:
-    """試験の声（Kaggle に上げていない）で：「レイ」に反応した割合・それ以外に反応した割合"""
+    """試験の声（Kaggle に上げていない）で：呼び名に反応した割合・それ以外に反応した割合"""
     from openwakeword.model import Model
     clips = clips if clips is not None else make_clips(test=True)
     model = Model(wakeword_models=[str(path)], inference_framework="onnx")
@@ -217,7 +220,7 @@ def neg_text(name: str) -> str:
 
 
 def describe(r: dict, report: dict | None = None) -> str:
-    lines = [f"試験（学習に使っていない Mac の声）：「レイ」に {r['recall']:.0%} 反応（{r['pos']}件。合格は{MIN_RECALL:.0%}以上）・"
+    lines = [f"試験（学習に使っていない Mac の声）：呼び名に {r['recall']:.0%} 反応（{r['pos']}件。合格は{MIN_RECALL:.0%}以上）・"
              f"ほかの言葉に {r['false_rate']:.0%} 反応（{r['neg']}件。合格は{MAX_FALSE:.0%}以下）"]
     hot = [f"{neg_text(k)}（{v:.2f}）" for k, v in r["worst_neg"] if v >= r["threshold"]]
     if hot:

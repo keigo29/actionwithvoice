@@ -100,6 +100,9 @@ NOW_Q_RE = re.compile(
     r"(?:見て(?:い)?る|開いて(?:い)?る|読んで(?:い)?る|映って(?:い)?る|出て(?:い)?る|表示されて(?:い)?る|やって(?:い)?る|作業して(?:い)?る)"
     r"|(?:(?:今|いま)の?|この)(?:画面|ページ|ウィンドウ|窓|タブ)(?!を?(?:閉じ|消し|つけ|戻し))"
     r"|(?:何|なん|どこ)の画面"
+    # 「ブラウザに何が映ってる？」（2026-12-16：「今」が無く見分けられず、Codex が自分のブラウザを見て「空白です」と答えた）
+    r"|(?:ブラウザ|クローム|Chrome|chrome|Safari|タブ|ウィンドウ|窓|VS ?Code|エディタ|ターミナル)\s?(?:に|で|には|では)[^。？?]{0,10}?"
+    r"(?:映って|表示されて|出て|開いて|見えて)(?:い)?る"
     r"|画面(?:を|の中身を|の内容を)?(?:見て|みて)(?!た|る|い)"
     r"|画面の(?:内容|中身)"
     r"|画面(?:を|について)(?:要約|説明|まとめ|読んで|教えて)")
@@ -117,15 +120,34 @@ _STOP_WORDS = {"さっき", "さきほど", "先ほど", "先程", "見てた", 
 _ERROR_RE = re.compile(r"(?i)error|exception|traceback|failed|fatal|エラー|失敗|警告|warning")
 
 
+# 画面の横の小さな窓（RayIsland）のチャットから書いた頼み：いまの画面を添える（2026-12-16 持ち主の頼み）。
+# 届いた頼みの文を30秒だけ覚えておき、同じ文の頼みのときだけ「画面について」として扱う
+_HINT = {"text": "", "until": 0.0}
+HINT_SEC = 30
+
+
+def hint(text: str) -> None:
+    _HINT.update(text=text.strip(), until=time.monotonic() + HINT_SEC)
+
+
+def hinted(text: str) -> bool:
+    return bool(_HINT["text"]) and _HINT["text"] == text.strip() and time.monotonic() < _HINT["until"]
+
+
 def wants(text: str) -> bool:
-    return bool(SCREEN_Q_RE.search(text) or NOW_Q_RE.search(text))
+    return bool(SCREEN_Q_RE.search(text) or NOW_Q_RE.search(text) or hinted(text))
+
+
+def is_now(text: str) -> bool:
+    """いまの画面のこと（その場で読む）：「今の画面」の言い方か、チャットから書いた頼み。「さっき見てた」は昔のこと"""
+    return bool((NOW_Q_RE.search(text) or hinted(text)) and not SCREEN_Q_RE.search(text))
 
 
 def query_of(text: str, now: dt.datetime | None = None) -> tuple[list[str], float, float]:
     """質問から、探す言葉と時間の範囲（UNIX 秒）"""
     now = now or dt.datetime.now()
     end = now.timestamp()
-    if NOW_Q_RE.search(text) and not SCREEN_Q_RE.search(text):
+    if is_now(text):
         return [], end - NOW_SEC, end  # 新しい窓から順に
     since = end - 2 * 3600
     for r, v in _SINCE_RES:
@@ -299,7 +321,7 @@ SCREEN_RULES = ("答え方：画面のログは、持ち主が自分の Mac で�
 
 def now_note(text: str) -> str:
     """「今何の画面見てる？」のとき、記録係のいまの様子を1文にする（前面の画面を記録しているか）。それ以外は空"""
-    if CURRENT is None or not NOW_Q_RE.search(text) or SCREEN_Q_RE.search(text):
+    if CURRENT is None or not is_now(text):
         return ""
     try:
         st = CURRENT.status()
@@ -316,7 +338,11 @@ def now_note(text: str) -> str:
     return "いまは画面を記録していない（休み中）ので、前面の画面は分かりません。"
 
 
-def context(snips: list[dict], note: str = "") -> str:
+HINT_RULE = ("（この頼みは、画面の横の小さな窓のチャットから書いたものです。いまの画面は下に添えてあります。"
+             "画面と関係のある頼みなら画面を使って答え、関係のない頼みなら画面には触れずに、ふつうに答えてください）\n\n")
+
+
+def context(snips: list[dict], note: str = "", from_chat: bool = False) -> str:
     parts = []
     for s in snips:
         when = "いま前面にある窓（その場で読んだ部品と文字）" if s.get("now") else dt.datetime.fromtimestamp(s["ts"]).strftime("%m/%d %H:%M")
@@ -328,7 +354,7 @@ def context(snips: list[dict], note: str = "") -> str:
     else:
         now = (f"（いまの様子）\n{note}\nいまの画面を聞かれたら、まずこの様子を言い、そのあと、ログの新しい窓を「その前に見ていた画面」として答えてください。\n\n"
                if note else "")
-    return now + "（画面のログ）\n" + "\n\n".join(parts) + "\n\n" + SCREEN_RULES
+    return (HINT_RULE if from_chat else "") + now + "（画面のログ）\n" + "\n\n".join(parts) + "\n\n" + SCREEN_RULES
 
 
 # ---------------------------------------------------------------- 動かす係（RayScreen.app と、届いた文字の取り込み）
@@ -529,7 +555,7 @@ class ScreenLog:
         self.ingest()  # 届いたばかりの分も探す
         words, since, end = query_of(text, now)
         found = search(self.store, words, since, end, int(self.c.get("max_chars", 2500)))
-        if NOW_Q_RE.search(text) and not SCREEN_Q_RE.search(text):
+        if is_now(text):
             fresh = self.look_now()
             if fresh:  # いま読んだ窓を先頭に。ログの同じ窓は重ねない
                 found = [fresh] + [s for s in found if (s["app"], s["title"]) != (fresh["app"], fresh["title"])][:3]

@@ -41,10 +41,10 @@ class QueryTest(unittest.TestCase):
         for q in ["さっき見てたやつ何だっけ", "あのエラーの直し方は？", "さっきブラウザで開いてたページの値段", "画面に出てたエラーを教えて",
                   "今何の画面見てる?", "いま開いてるページは何？", "今の画面を説明して",
                   "最近の画面を見て気になったことは?", "この画面何？", "画面見て", "画面の内容を教えて", "この画面のエラーの直し方は？",
-                  "画面を要約して", "今のページをまとめて"]:
+                  "画面を要約して", "今のページをまとめて", "ブラウザに何が映ってる？", "Chrome で開いてるページは？", "ターミナルに出てるエラーは？"]:
             self.assertTrue(screenlog.wants(q), q)
         for q in ["今日の天気は？", "さっきの話の続き", "画面を閉じて", "エラーの意味を教えて", "今日の予定は？", "今何時？",
-                  "この画面を閉じて", "画面を消して", "画面をつけて", "画面を戻して", "画面を見せて", "最近の調子はどう？"]:
+                  "この画面を閉じて", "画面を消して", "画面をつけて", "画面を戻して", "画面を見せて", "最近の調子はどう？", "ブラウザでYouTubeを開いて", "Chromeを開いて"]:
             self.assertFalse(screenlog.wants(q), q)
 
     def test_now_question_takes_latest_windows(self):
@@ -52,6 +52,18 @@ class QueryTest(unittest.TestCase):
         words, since, end = screenlog.query_of("今何の画面見てる?", now)
         self.assertEqual(words, [])
         self.assertEqual(end - since, screenlog.NOW_SEC)
+
+    def test_chat_hint_marks_only_that_text(self):
+        try:
+            self.assertFalse(screenlog.wants("明日の天気は？"))
+            screenlog.hint("このエラーどうすればいい")
+            self.assertTrue(screenlog.wants("このエラーどうすればいい"))
+            self.assertTrue(screenlog.is_now("このエラーどうすればいい"))
+            self.assertFalse(screenlog.wants("明日の天気は？"))  # ほかの頼み（声など）には付けない
+            self.assertIn("小さな窓のチャット", screenlog.context([], "", True))
+            self.assertNotIn("小さな窓のチャット", screenlog.context([]))
+        finally:
+            screenlog._HINT.update(text="", until=0.0)
 
     def test_recent_screen_question_takes_latest_windows(self):
         words, _, _ = screenlog.query_of("最近の画面を見て気になったことは?", dt.datetime(2026, 12, 15, 22, 8))

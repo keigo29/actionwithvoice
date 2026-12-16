@@ -10,7 +10,7 @@ Kaggle で公開の音の特徴から「いまのモデルが反応しかけた�
   python -m ray --kaggle rollback intent  1つ前のモデルに戻す
   python -m ray --kaggle quota            Kaggle の GPU の残り（今週）
 
-wakeword（呼び名「レイ」のモデルを作る。ray/wakeword.py）：上げるのは Mac の読み上げの声（say）で作った音だけ。
+wakeword（呼び名（オーケーレイ・レイ起きて）のモデルを作る。ray/wakeword.py）：上げるのは Mac の読み上げの声（say）で作った音だけ。
 Kaggle で Piper の読み上げの声を足して学び、取ってきたら学習に使っていない Mac の声で試験する。use で ~/models/ray.onnx に置く
 
 決まり（Notes の設計「Ray から Kaggle を動かす」）
@@ -235,7 +235,7 @@ def run_job(cfg: dict, job: str = "intent", run=subprocess.run, sleep=time.sleep
     kaggle(["kernels", "push", "-p", str(kernel), "-t", str(RUN_TIMEOUTS.get(job, RUN_TIMEOUT))], run=run)
     save_state(cfg, job, {"status": "queued", "kernel": f"{user}/{SLUGS[job][1]}", "started": _now(), "rows": n})
     if job == "wakeword":
-        return (f"Kaggle で「レイ」のモデルの学習を始めました（上げたのは Mac の読み上げの声 {n}件だけ。持ち主の声は上げていません）。"
+        return (f"Kaggle で呼び名（オーケーレイ・レイ起きて）のモデルの学習を始めました（上げたのは Mac の読み上げの声 {n}件だけ。持ち主の声は上げていません）。"
                 "1〜2時間かかります。--kaggle status wakeword で様子を見られます")
     if job == "wake":
         return ("Kaggle で、いまの呼び名のモデルが反応しかける音を探し始めました（上げたのはモデルだけ。持ち主の音は上げていません）。"
@@ -327,7 +327,7 @@ def _fetch_wake(cfg: dict, out: Path, state: dict) -> str:
 
 
 def prepare_wakeword_dataset(cfg: dict, user: str) -> tuple[Path, int]:
-    """呼び名「レイ」：Mac の読み上げの声（say）で作った音と、特徴を作るモデル2つを置く。持ち主の声は置かない"""
+    """呼び名：Mac の読み上げの声（say）で作った音と、特徴を作るモデル2つを置く。持ち主の声は置かない"""
     from . import wakeword
     d = work_dir(cfg, "wakeword") / "dataset"
     try:
@@ -363,7 +363,7 @@ def _fetch_wakeword(cfg: dict, out: Path, state: dict) -> str:
     save_state(cfg, "wakeword", state)
     lines = [f"取ってきました：{out}（候補 {len(results)}個）"]
     for n, x in results.items():
-        lines.append(f"- {n}：「レイ」に {x['recall']:.0%}・ほかの言葉に {x['false_rate']:.0%}"
+        lines.append(f"- {n}：呼び名に {x['recall']:.0%}・ほかの言葉に {x['false_rate']:.0%}"
                      + (f"・空耳 {fp[n]} 回/時" if fp.get(n) is not None else "") + ("（選んだ）" if n == name else ""))
     return "\n".join(lines) + "\n" + wakeword.describe(r, {"fp_per_hour": fp.get(name)})
 
@@ -392,9 +392,9 @@ def use(cfg: dict, job: str = "intent") -> str:
     if job == "wakeword":
         from . import wakeword
         if not f.get("passed"):
-            raise KaggleError("試験に通った「レイ」のモデルがありません（--kaggle fetch wakeword）")
+            raise KaggleError("試験に通った呼び名のモデルがありません（--kaggle fetch wakeword）")
         dst = wakeword.install(Path(f["dir"]) / f.get("file", "model.onnx"))
-        return (f"{dst} に置きました（試験で「レイ」に {f['recall']:.0%} 反応）。"
+        return (f"{dst} に置きました（試験で呼び名に {f['recall']:.0%} 反応）。"
                 f"config.toml の [wake] を model = \"{dst.replace(str(Path.home()), '~')}\" にして、Ray を起動し直してください")
     if job == "wake":
         from . import wakemodel
@@ -422,11 +422,11 @@ def rollback(cfg: dict, job: str = "intent") -> str:
         from . import wakeword
         olds = sorted((wakeword.models_dir() / "old").glob("ray-*.onnx"))
         if not olds:
-            raise KaggleError("戻せる前の「レイ」のモデルがありません")
+            raise KaggleError("戻せる前の呼び名のモデルがありません")
         wakeword.check_onnx(olds[-1])
         shutil.copy2(olds[-1], wakeword.target_path())
         olds[-1].unlink()
-        return f"1つ前の「レイ」のモデルに戻しました（{olds[-1].name}）。Ray を起動し直すと効きます"
+        return f"1つ前の呼び名のモデルに戻しました（{olds[-1].name}）。Ray を起動し直すと効きます"
     if _job(job) == "wake":
         from . import wakemodel
         return wakemodel.rollback(cfg)
