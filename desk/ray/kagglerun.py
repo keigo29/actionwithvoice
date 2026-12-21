@@ -235,7 +235,11 @@ def run_job(cfg: dict, job: str = "intent", run=subprocess.run, sleep=time.sleep
     kaggle(["kernels", "push", "-p", str(kernel), "-t", str(RUN_TIMEOUTS.get(job, RUN_TIMEOUT))], run=run)
     save_state(cfg, job, {"status": "queued", "kernel": f"{user}/{SLUGS[job][1]}", "started": _now(), "rows": n})
     if job == "wakeword":
-        return (f"Kaggle で呼び名（オーケーレイ・レイ起きて）のモデルの学習を始めました（上げたのは Mac の読み上げの声 {n}件だけ。持ち主の声は上げていません）。"
+        from . import wakeword
+        mine = len(wakeword.user_clips(test=False))
+        what = (f"Mac の読み上げの声 {n - mine}件と、あなたが録った呼び名の声 {mine}件。試験に使う分は上げていません" if mine
+                else f"Mac の読み上げの声 {n}件だけ。あなたの声は上げていません")
+        return (f"Kaggle で呼び名（オーケーレイ・レイ起きて）のモデルの学習を始めました（上げたのは {what}）。"
                 "1〜2時間かかります。--kaggle status wakeword で様子を見られます")
     if job == "wake":
         return ("Kaggle で、いまの呼び名のモデルが反応しかける音を探し始めました（上げたのはモデルだけ。持ち主の音は上げていません）。"
@@ -346,6 +350,7 @@ def _fetch_wakeword(cfg: dict, out: Path, state: dict) -> str:
         report = {}
     files = ["model.onnx"] + sorted(p.name for p in out.glob("cand-fp*.onnx"))[:wakeword.MAX_CANDIDATES]
     clips = wakeword.make_clips(test=True)
+    clips.update({f"you__{k}": a for k, a in wakeword.user_clips(test=True).items()})  # 上げていない持ち主の声
     results = {}
     for name in files:
         try:
@@ -363,7 +368,9 @@ def _fetch_wakeword(cfg: dict, out: Path, state: dict) -> str:
     save_state(cfg, "wakeword", state)
     lines = [f"取ってきました：{out}（候補 {len(results)}個）"]
     for n, x in results.items():
-        lines.append(f"- {n}：呼び名に {x['recall']:.0%}・ほかの言葉に {x['false_rate']:.0%}"
+        lines.append(f"- {n}：呼び名に {x['recall']:.0%}"
+                     + (f"（あなたの声 {x['your_recall']:.0%}）" if x.get("your_recall") is not None else "")
+                     + f"・ほかの言葉に {x['false_rate']:.0%}"
                      + (f"・空耳 {fp[n]} 回/時" if fp.get(n) is not None else "") + ("（選んだ）" if n == name else ""))
     return "\n".join(lines) + "\n" + wakeword.describe(r, {"fp_per_hour": fp.get(name)})
 

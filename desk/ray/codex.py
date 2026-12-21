@@ -308,7 +308,10 @@ class CodexBrain:
             head += codex_args(self.cfg, ops)[0]
         if data:
             head += f"\n持ち主の記録（レイが Cmd から読んだもの。これを元に答える。数は書いてあるものをそのまま使う）：\n{data}\n"
-        head += cheatsheet.text(self.cfg)  # フォルダ・再起動・テストの流し方（探す往復を省く）
+        if not (question and files):
+            # フォルダ・再起動・テストの流し方（探す往復を省く）。読むだけの質問で、Ray が先にファイルを読んで渡したときは要らない
+            # （探さないので。送る量を減らして出だしを速くする 2026-12-21）
+            head += cheatsheet.text(self.cfg)
         prompt = head + screen + (f"\n（ここまでのやり取り）\n{lines}\n" if lines else "") + f"\n（今の頼み）\n{text}\n"
         before: set[str] = set()
         if where == "cmd" and not question:  # 読むだけの質問では、最新にする（git pull）往復も省く

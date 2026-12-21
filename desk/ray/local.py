@@ -628,6 +628,9 @@ class Turn:
     cut_by: str = "local"   # 止められたときに、だれの番だったか
 
 
+SEARCH_LATER = "調べておきますね。わかったら知らせます。"
+
+
 class HybridBrain:
     """Brain と同じ形（ask / cancel）。会話の番号は自分で持ち、Claude のセッションは中で対応づける"""
 
@@ -660,7 +663,7 @@ class HybridBrain:
         # Claude に回す前の、ローカルでのプロンプト変換（rewrite.py。長い発話・長い履歴のときだけ）
         self.rewriter = rewriter or Rewriter(cfg, urlopen=self.local.urlopen)
         # 検索の受け皿（search.py）：検索 API → Gemini 無料枠で要約 → だめなら Claude
-        self.search = search or SearchBrain(cfg, self.gemini)
+        self.search = search or SearchBrain(cfg, self.gemini, backup=self.free)
         self.conv: str | None = None
         self.claude_session: str | None = None
         self.history: list[tuple[str, str, str]] = []  # (質問, 答え, 答えた頭脳)
@@ -669,6 +672,11 @@ class HybridBrain:
         self.pick = ""       # チャットで選んだ頭（auto・groq などの無料枠の名前・gemini・claude）。Assistant.chatting が入れる
         self.pick_note = ""  # 選んだ頭で答えなかった理由（チャットの吹き出しの下に出す）
         self.last_intent: dict = {}  # 直前の頼みで、モデルの当てで振り分けたか（記録に intent_pick として残す）
+        # 調べものを裏で（2026-12-21）：声の調べものは「調べておきますね」とすぐ返し、終わったら on_report で知らせる
+        # on_report(質問, 画面の指示つきの答え, 読み上げの答え, 答えた頭) は Assistant が入れる。None なら、これまでどおりその場で調べる
+        self.on_report: Callable[[str, str, str, str], None] | None = None
+        self.bg_lock = threading.Lock()  # 裏の調べものは1つずつ（無料枠・検索の枠を同時に使わない）
+        self.bg_brains: Callable[[], tuple] | None = None  # テスト用：裏で使う（検索, Gemini, Claude）を作る
 
     def conv_state(self) -> dict:
         """会話の続き（RayChat のチャットごとに入れかえる）"""
@@ -780,8 +788,9 @@ class HybridBrain:
         return None
 
     def _search(self, text: str, history: list[tuple[str, str]], on_text: Callable[[str], None]) -> tuple[Result | None, dict]:
-        """調べもの：ふだんは検索 API → Gemini 無料枠で要約。要約できなければ Claude
-        深い検索と、検索 API が使えないときは、これまでどおり Gemini の検索。だめなら Claude（WebSearch）"""
+        """調べもの：検索 API → Gemini 無料枠で要約（止まっていれば Cloudflare）。要約できなければ Claude
+        深い検索も検索 API から（Gemini の検索つきは無料枠で断られるようになった。2026-12-21）。
+        検索 API が使えないときだけ Gemini の検索。だめなら Claude（WebSearch）"""
         deep = needs_deep_search(text)
         if (self.cfg.get("news") or {}).get("voice") and news.is_plain_news_ask(text):
             # 「ニュース教えて」：RSS から、重要な一般ニュース → 選んだ用語・別の出どころの知らせの順に話す（検索 API を使わない）
@@ -802,15 +811,14 @@ class HybridBrain:
                 self.unseen.append((text, plain))
                 res = Result(answer="\n".join(raw), session_id=self.conv, by="news", search={"route": "rss"})
                 return res, {"route": "rss"}
-        if not deep:
-            found = self.search.ask(text, history, on_text)
-            search_log = found.log
-            if found.answer:
-                return self._done(text, found.answer, found.by, search=found.log), search_log
-            if found.to_claude:
-                deep = None  # Gemini の検索も飛ばして Claude へ
-        else:
-            search_log = {"route": "", "deep": True}
+        found = self.search.ask(text, history, on_text)
+        search_log = found.log
+        if deep:
+            search_log["deep"] = True
+        if found.answer:
+            return self._done(text, found.answer, found.by, search=found.log), search_log
+        if found.to_claude:
+            deep = None  # Gemini の検索も飛ばして Claude へ
         if not self.cut.is_set() and deep is not None:
             answer = self.gemini.ask(history, text, on_text, search=True)
             if answer:
@@ -819,6 +827,80 @@ class HybridBrain:
         search_log.setdefault("route", "")
         search_log["route"] = search_log["route"] or "claude"
         return None, search_log
+
+    # ------------------------------------------------------------ 調べものを裏で（2026-12-21）
+    # 検索 → 要約は10〜30秒かかり、その間ずっと待たされていた。声で頼まれた調べものは、すぐ「調べておきますね」と返し、
+    # 裏で調べ終わったら知らせる（Assistant が、会話が途切れたときに効果音と声で読み、iPhone にも知らせる）。
+    # 裏では、割り込み（キー・呼び名）で止まらないように、検索・Gemini・Claude を別に作って使う
+
+    def _later_ok(self, text: str) -> bool:
+        if self.on_report is None or chatting() or not self.cfg.get("search", {}).get("background", True):
+            return False  # チャットは進み具合が見えるので、その場で調べる
+        if (self.cfg.get("news") or {}).get("voice") and news.is_plain_news_ask(text):
+            return False  # 「ニュース教えて」は RSS ですぐ読める
+        return True
+
+    def _search_later(self, t: "Turn") -> Result:
+        t.on_text(SEARCH_LATER)
+        self.history.append((t.text, SEARCH_LATER, "search_later"))
+        conv = self.conv
+        threading.Thread(target=self._search_job, args=(t.text, list(t.outside_ok), conv), daemon=True).start()
+        log = {"route": "later"}
+        t.search_log = log
+        return Result(answer=SEARCH_LATER, spoken=[SEARCH_LATER], session_id=self.conv, by="search_later", search=log)
+
+    def _make_bg_brains(self) -> tuple:
+        if self.bg_brains:
+            return self.bg_brains()
+        gemini = GeminiBrain(self.cfg, urlopen=getattr(self.gemini, "urlopen", urllib.request.urlopen),
+                             store=getattr(self.gemini, "store", None))
+        free = type(self.free)(self.cfg, urlopen=getattr(self.free, "urlopen", urllib.request.urlopen),
+                               store=getattr(self.free, "store", None)) if isinstance(self.free, FreeTierBrain) else None
+        search = SearchBrain(self.cfg, gemini, backup=free)
+        for k in ("count_month", "count", "exhausted_month", "previous", "bad_key"):  # 月の回数と直前の検索の言葉を引き継ぐ
+            if hasattr(self.search, k):
+                setattr(search, k, getattr(self.search, k))
+        claude = type(self.claude)(self.cfg) if type(self.claude).__name__ == "Brain" else None
+        return search, gemini, claude
+
+    def _search_job(self, text: str, history: list[tuple[str, str]], conv: str | None) -> None:
+        pieces: list[str] = []
+        answer, by = None, ""
+        progress.mute()  # 裏の進み具合を、いまの会話の画面に混ぜない
+        try:
+            with self.bg_lock:
+                search, gemini, claude = self._make_bg_brains()
+                go_gemini = True  # 深い検索も、まず検索 API から（2026-12-21）
+                found = search.ask(text, history, pieces.append)
+                if found.answer:
+                    answer, by = found.answer, found.by
+                elif found.to_claude:
+                    go_gemini = False
+                for k in ("count_month", "count", "exhausted_month", "previous", "bad_key"):
+                    if hasattr(search, k) and hasattr(self.search, k):
+                        setattr(self.search, k, getattr(search, k))
+                if answer is None and go_gemini:
+                    pieces.clear()
+                    answer = gemini.ask(history, text, pieces.append, search=True)
+                    by = "gemini" if answer else ""
+                if answer is None and claude is not None:
+                    # 最後は Claude（WebSearch）。新しいセッションで、この頼みだけを渡す
+                    pieces.clear()
+                    res = claude.ask(text, pieces.append)
+                    if not res.is_error and res.answer.strip():
+                        answer, by = res.answer, "claude"
+        except Exception as e:  # noqa: BLE001 裏の失敗で Ray を止めない
+            print(f"裏の調べもののエラー：{e}")
+        finally:
+            progress.mute(False)
+        report = "\n".join(p for p in pieces if p.strip()) if answer else ""
+        if answer and conv == self.conv:
+            self.history.append((text, answer, by))  # 「詳しく」などの続きに使えるように
+            if by != "claude":
+                self.unseen.append((text, answer))
+        print(f"（裏の調べものが終わりました：{text[:20]} → {by or '見つからず'}）")
+        if self.on_report:
+            self.on_report(text, report, answer or "", by)
 
     def _local_ready(self) -> bool:
         if not self.use_local:
@@ -1088,6 +1170,8 @@ class HybridBrain:
                     return self._outside(t.outside_ok, text, with_panel(on_text, panel), data=data)
             return None
         if needs_search(text) or t.pick_intent.get("do") == "search":
+            if self._later_ok(text):
+                return self._search_later(t)
             res, t.search_log = self._search(text, t.outside_ok, on_text)
             return res
         if is_chat(text) and self._local_ready():
@@ -1101,6 +1185,8 @@ class HybridBrain:
             return res
         # 無料枠が「@検索」（今の情報を調べないと答えられない）と返した：Codex・Claude の前に検索の経路へ
         # （2026-12-06：「万葉倶楽部 改装とかやってんの？」が「@クロード」で Codex に落ち、待たされた）
+        if self._later_ok(text):
+            return self._search_later(t)
         res, t.search_log = self._search(text, t.outside_ok, on_text)
         return res
 

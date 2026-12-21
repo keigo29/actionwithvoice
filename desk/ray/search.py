@@ -75,9 +75,10 @@ def build_query(text: str, near: str = "", previous: str = "") -> str:
 # ---------------------------------------------------------------- 検索 API（差し替えられる部分）
 
 class SearchError(Exception):
-    def __init__(self, message: str, exhausted: bool = False):
+    def __init__(self, message: str, exhausted: bool = False, bad_key: bool = False):
         super().__init__(message)
         self.exhausted = exhausted  # 無料枠を使い切った（この月はもう使わない）
+        self.bad_key = bad_key      # 鍵が使えない（401・403）。作り直してもらうまで使わない
 
 
 def tavily_search(query: str, c: dict, key: str, urlopen=urllib.request.urlopen) -> list[dict]:
@@ -105,7 +106,10 @@ def tavily_search(query: str, c: dict, key: str, urlopen=urllib.request.urlopen)
             else:
                 raise
     except urllib.error.HTTPError as e:
-        # 429 は混み合い、432・433 は枠の上限（Tavily の決まり）
+        # 429 は混み合い、432・433 は枠の上限、401・403 は鍵が使えない（Tavily の決まり）
+        if e.code in (401, 403):
+            raise SearchError(f"Tavily の鍵が使えません（{e.code}）。https://tavily.com で鍵を作り直して、"
+                              "config.toml の [search] api_key に貼り、Ray を起動し直してください", bad_key=True) from e
         raise SearchError(f"Tavily がエラーを返しました（{e.code}）", exhausted=e.code in (432, 433)) from e
     except (OSError, ValueError) as e:
         raise SearchError(f"Tavily につながりません：{e}") from e
@@ -191,13 +195,15 @@ class Found:
 
 
 class SearchBrain:
-    """検索 API → 要約（Gemini 無料枠）。答えられなければ answer=None（次の段に回す）"""
+    """検索 API → 要約（Gemini 無料枠。止まっていれば backup＝無料枠の多段の Cloudflare など）。答えられなければ answer=None（次の段に回す）"""
 
     def __init__(self, cfg: dict, gemini, urlopen=urllib.request.urlopen, env: dict | None = None,
-                 now: Callable[[], datetime] = lambda: datetime.now(JST)):
+                 now: Callable[[], datetime] = lambda: datetime.now(JST), backup=None):
         self.cfg = cfg
         self.c = cfg["search"]
         self.gemini = gemini
+        self.backup = backup  # FreeTierBrain（2026-12-21）
+        self.bad_key = False
         self.urlopen = urlopen
         self.now = now
         env = os.environ if env is None else env
@@ -215,7 +221,7 @@ class SearchBrain:
         month = self.now().strftime("%Y-%m")
         if month != self.count_month:
             self.count_month, self.count = month, 0
-        return self.exhausted_month != month and self.count < self.c["monthly_limit"]
+        return not self.bad_key and self.exhausted_month != month and self.count < self.c["monthly_limit"]
 
     def near(self) -> str:
         return self.c.get("near") or self.cfg.get("weather", {}).get("place", "")
@@ -228,7 +234,8 @@ class SearchBrain:
         if not self.available():
             log["error"] = "search_unavailable"  # 鍵がない・止めてある・枠を使い切った
             return Found(log=log)
-        if not self.gemini.available():
+        gemini_ok = self.gemini.available()
+        if not gemini_ok and not self._backup_tiers():
             # 要約できる頭脳が無いので、検索 API の枠も使わずに Claude へ
             log.update(route="claude", error="gemini_unavailable")
             return Found(log=log, to_claude=True)
@@ -241,6 +248,7 @@ class SearchBrain:
             print(e)
             if e.exhausted:
                 self.exhausted_month = self.now().strftime("%Y-%m")
+            self.bad_key = self.bad_key or e.bad_key
             log["error"] = str(e)
             return Found(log=log)
         except Exception as e:  # 検索の失敗で会話は止めない
@@ -265,12 +273,29 @@ class SearchBrain:
         # 要約：Gemini 無料枠。だめなら Claude
         if self.cut.is_set():
             return Found(log=log)
-        answer = self.gemini.summarize(system, history, text, on_text)
+        answer = self.gemini.summarize(system, history, text, on_text) if gemini_ok else None
         if answer:
             return self._found(answer, "gemini", log, sources, on_text)
-        handoff = getattr(self.gemini, "last", "") == "handoff"
+        handoff = gemini_ok and getattr(self.gemini, "last", "") == "handoff"
+        tiers = self._backup_tiers()
+        if not handoff and tiers and not self.cut.is_set():
+            # Gemini が止まっている・失敗した：検索結果は公開の情報なので、学習しない無料枠（Cloudflare）にまとめさせる
+            answer = self.backup.summarize(system, history, text, on_text, only=tiers, cut=self.cut)
+            if answer:
+                return self._found(answer, self.backup.last_by or tiers[0], log, sources, on_text)
         log.update(route="claude", error="handoff" if handoff else "summary_failed")
         return Found(log=log, to_claude=True)
+
+    def _backup_tiers(self) -> list[str]:
+        """要約の予備に使える段の名前（config の search.backup_tiers のうち、今使えるもの）"""
+        if self.backup is None:
+            return []
+        want = self.c.get("backup_tiers", ["cloudflare"])
+        try:
+            ready = {t["name"] for t in self.backup.available()}
+        except Exception:  # noqa: BLE001
+            return []
+        return [n for n in want if n in ready]
 
     def _official(self, query: str, results: list[dict], log: dict) -> list[dict]:
         """はじめの結果に公式のページが無い：「公式」をつけて、もう1回だけ探す（1クレジット）。公式を前に並べる"""
@@ -280,6 +305,7 @@ class SearchBrain:
         try:
             more = self.search_fn(f"{query} 公式", self.c, self.key, urlopen=self.urlopen)
         except SearchError as e:
+            self.bad_key = self.bad_key or e.bad_key
             if e.exhausted:
                 self.exhausted_month = self.now().strftime("%Y-%m")
             return results

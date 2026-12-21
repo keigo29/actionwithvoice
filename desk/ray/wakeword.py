@@ -1,12 +1,14 @@
 """呼び名「オーケーレイ」「レイ、起きて」のモデルを作る（Kaggle で学習する。2026-12-15。長い呼び名にしたのは 2026-12-16）
 
-  python -m ray --kaggle run wakeword     Mac の声で作った音を非公開の Dataset に上げて、Kaggle で学習を始める
+  python -m ray --wake-record             持ち主の声で呼び名を録る（~/.ray/wake/voice。1回3.5秒×40回）
+  python -m ray --kaggle run wakeword     Mac の声で作った音と、持ち主の声（5回に4回分）を非公開の Dataset に上げて、Kaggle で学習を始める
   python -m ray --kaggle status wakeword  様子を見る
   python -m ray --kaggle fetch wakeword   できたモデルを取ってきて、学習に使っていない Mac の声で試験する
   python -m ray --kaggle use wakeword     試験に通ったモデルを ~/models/ray.onnx に置く（前のものは残す）
 
 決まり
-- 上げるのは、Mac の読み上げの声（say）で作った音だけ。持ち主の声・記録・特徴は上げない
+- 上げるのは、Mac の読み上げの声（say）で作った音と、--wake-record で録った持ち主の呼び名の声（本人がよいと言った。2026-12-17）だけ。
+  持ち主の声は5回に1回分を上げずに残し、試験に使う。ほかの記録・特徴は上げない
 - Kaggle では、Piper の読み上げ（英語 904人・日本語 2人）で「OK Ray」「オーケーレイ」「レイ、起きて」を足し、openWakeWord が公開している
   「呼び名ではない音」の特徴と見比べて学ぶ（kaggle/wakeword/train_body.py）
 - 試験に使う Mac の声（TEST_VOICES）は上げない。取ってきたモデルは、その声で呼び名に反応するか・似た言葉に反応しないかを見る
@@ -57,6 +59,10 @@ MIN_RECALL = 0.8     # 試験の合格ライン：試験の声の呼び名に、
 MAX_FALSE = 0.1      # 試験の声の似た言葉・ふだんの言葉に反応する割合が、これ以下
 THRESHOLD = 0.5      # 試験で「反応した」とみなす点（[wake] threshold の既定と同じ）
 KEEP_OLD = 3
+VOICE_PHRASES = [("ok", "オーケーレイ"), ("okite", "レイ、起きて")]
+VOICE_STYLES = ["ふつうに", "早口で", "小さめの声で", "ゆっくり", "少し離れて"]
+VOICE_SEC = 3.5      # 1回の録音の長さ
+VOICE_HOLD = 5       # 持ち主の声の、この数に1つは Kaggle に上げずに試験に回す
 MAX_CANDIDATES = 6   # Kaggle から取ってきて試す候補の数の上限
 
 
@@ -121,6 +127,81 @@ def make_clips(test: bool = False, workers: int = 8) -> dict:
     return clips
 
 
+def voice_dir() -> Path:
+    return Path.home() / ".ray" / "wake" / "voice"
+
+
+def trim_speech(a, pad_sec: float = 0.25):
+    """声のあるところだけ（前後に pad_sec 足す）。声が無い・長すぎる・割れているときは None"""
+    import numpy as np
+    a = np.asarray(a, dtype=np.int16)
+    f = 320  # 20ms
+    n = len(a) // f
+    if n == 0:
+        return None
+    lv = np.sqrt(np.mean(a[:n * f].reshape(n, f).astype(np.float64) ** 2, axis=1))
+    floor = max(300.0, float(np.percentile(lv, 20)) * 4)
+    loud = np.flatnonzero(lv > floor)
+    if len(loud) < 5:  # 0.1 秒も声が無い
+        return None
+    s, e = loud[0] * f, (loud[-1] + 1) * f
+    if (e - s) / SR > 2.5 or np.abs(a[s:e]).max() >= 32700:
+        return None
+    pad = int(pad_sec * SR)
+    return a[max(0, s - pad):min(len(a), e + pad)]
+
+
+def save_voice(path: Path, a) -> None:
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(a.tobytes())
+
+
+def record_voice(n: int = 20, rec=None, say=print) -> int:
+    """持ち主の声で呼び名を n 回ずつ録る。言い方を少しずつ変えてもらう。録れた数を返す"""
+    import time
+    if rec is None:
+        import sounddevice as sd
+
+        def rec(sec):
+            a = sd.rec(int(sec * SR), samplerate=SR, channels=1, dtype="int16")
+            sd.wait()
+            return a[:, 0]
+    d = voice_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    kept = 0
+    say("Ray を止めてから録ってください（Ray が返事をすると、その声も入ります）。")
+    for key, text in VOICE_PHRASES:
+        for i in range(n):
+            style = VOICE_STYLES[i * len(VOICE_STYLES) // n]
+            for _ in range(3):  # 録れなかったら2回まで言い直してもらう
+                say(f"（{i + 1}/{n}）{style}「{text}」と言ってください")
+                a = trim_speech(rec(VOICE_SEC))
+                if a is not None:
+                    save_voice(d / f"{key}-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.wav", a)
+                    kept += 1
+                    break
+                say("  うまく録れませんでした（声が小さい・長い・大きすぎる）。もう一度どうぞ")
+            time.sleep(0.3)
+    say(f"{kept}回分を {d} に残しました。python -m ray --kaggle run wakeword で学習に使います")
+    return kept
+
+
+def user_clips(test: bool) -> dict:
+    """持ち主の声 {名前: int16}。test=True は試験に回す分（Kaggle に上げない）、False は学びに上げる分"""
+    out = {}
+    for i, p in enumerate(sorted(voice_dir().glob("*.wav"))):
+        if (i % VOICE_HOLD == 0) != test:
+            continue
+        try:
+            out[p.stem] = read_wav(p.read_bytes())
+        except (OSError, ValueError, wave.Error):
+            continue
+    return out
+
+
 def oww_resource(name: str) -> Path:
     import openwakeword
     p = Path(openwakeword.__file__).parent / "resources" / "models" / name
@@ -135,6 +216,7 @@ def prepare_dataset(d: Path, slug: str, user: str) -> int:
 
     import numpy as np
     clips = make_clips(test=False)
+    clips.update({f"upos__{k}": a for k, a in user_clips(test=False).items()})  # 持ち主の声（Kaggle で何度も混ぜて増やす）
     if d.exists():
         shutil.rmtree(d)
     d.mkdir(parents=True)
@@ -190,12 +272,15 @@ def test_model(path: Path, clips: dict | None = None, threshold: float = THRESHO
     clips = clips if clips is not None else make_clips(test=True)
     model = Model(wakeword_models=[str(path)], inference_framework="onnx")
     pos = [score_clip(model, a) for k, a in clips.items() if k.startswith("pos__")]
+    mine = [score_clip(model, a) for k, a in clips.items() if k.startswith("you__")]
     neg = {k: score_clip(model, a) for k, a in clips.items() if k.startswith("neg__")}
     recall = sum(s >= threshold for s in pos) / max(1, len(pos))
     false = sum(s >= threshold for s in neg.values()) / max(1, len(neg))
     worst = sorted(neg.items(), key=lambda kv: -kv[1])[:5]
     return {"recall": round(recall, 3), "false_rate": round(false, 3), "pos": len(pos), "neg": len(neg),
-            "threshold": threshold, "passed": recall >= MIN_RECALL and false <= MAX_FALSE,
+            "threshold": threshold,
+            "passed": recall >= MIN_RECALL and false <= MAX_FALSE and (not mine or sum(s >= threshold for s in mine) >= MIN_RECALL * len(mine)),
+            "your_recall": round(sum(s >= threshold for s in mine) / len(mine), 3) if mine else None, "yours": len(mine),
             "worst_neg": [[k, round(v, 3)] for k, v in worst]}
 
 
@@ -206,7 +291,10 @@ def choose(results: dict) -> tuple[str, dict]:
         raise ValueError("試せるモデルがありません")
     passed = {k: v for k, v in results.items() if v["passed"]}
     pool = passed or results
-    return max(pool.items(), key=lambda kv: (kv[1]["recall"] - (0 if passed else kv[1]["false_rate"]),
+
+    def hit(v):  # 持ち主の声の試験があれば、Mac の声と半々で見る
+        return v["recall"] if v.get("your_recall") is None else (v["recall"] + v["your_recall"]) / 2
+    return max(pool.items(), key=lambda kv: (hit(kv[1]) - (0 if passed else kv[1]["false_rate"]),
                                               -kv[1]["false_rate"]))
 
 
@@ -222,6 +310,8 @@ def neg_text(name: str) -> str:
 def describe(r: dict, report: dict | None = None) -> str:
     lines = [f"試験（学習に使っていない Mac の声）：呼び名に {r['recall']:.0%} 反応（{r['pos']}件。合格は{MIN_RECALL:.0%}以上）・"
              f"ほかの言葉に {r['false_rate']:.0%} 反応（{r['neg']}件。合格は{MAX_FALSE:.0%}以下）"]
+    if r.get("your_recall") is not None:
+        lines.append(f"あなたの声（学びに上げていない {r['yours']}件）：呼び名に {r['your_recall']:.0%} 反応")
     hot = [f"{neg_text(k)}（{v:.2f}）" for k, v in r["worst_neg"] if v >= r["threshold"]]
     if hot:
         lines.append("反応してしまった言葉：" + "、".join(hot))

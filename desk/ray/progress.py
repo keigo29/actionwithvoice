@@ -19,7 +19,17 @@ def set_sink(fn: Callable[[str], None] | None) -> None:
         _sink = fn
 
 
+_here = threading.local()
+
+
+def mute(on: bool = True) -> None:
+    """この糸（スレッド）の進み具合を出さない。裏の調べものが、いまの会話の画面に混ざらないように（2026-12-21）"""
+    _here.mute = on
+
+
 def step(text: str) -> None:
+    if getattr(_here, "mute", False):
+        return
     fn = _sink
     if fn and text:
         try:

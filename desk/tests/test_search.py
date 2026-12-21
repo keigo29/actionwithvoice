@@ -75,6 +75,46 @@ class Base(unittest.TestCase):
         return local.HybridBrain(c, claude, lb, gem, search=sb), claude
 
 
+class FakeBackup:
+    """無料枠の多段（FreeTierBrain）の代わり：要約の予備"""
+
+    def __init__(self, answer="Cloudflare のまとめです。", ready=("cloudflare",)):
+        self.answer, self.ready, self.calls, self.last_by = answer, ready, [], None
+
+    def available(self):
+        return [{"name": n} for n in self.ready]
+
+    def summarize(self, system, history, text, on_text, only=None, cut=None):
+        self.calls.append((system, only))
+        self.last_by = only[0]
+        on_text(self.answer)
+        return self.answer
+
+
+class BackupTest(Base):
+    def brain(self, net, backup, gemini_key="g"):
+        gem = local.GeminiBrain(self.cfg, urlopen=net, now=lambda: NOW, env={"GEMINI_API_KEY": gemini_key} if gemini_key else {})
+        return search.SearchBrain(self.cfg, gem, urlopen=net, env={"TAVILY_API_KEY": KEY}, now=lambda: NOW, backup=backup)
+
+    def test_cloudflare_summarizes_when_gemini_fails(self):
+        net, b = FakeNet(tavily=[RAMEN, []], gemini=[429]), FakeBackup()
+        found = self.brain(net, b).ask("近くの家系ラーメン", [], lambda t: None)
+        self.assertEqual((found.answer, found.by), ("Cloudflare のまとめです。", "cloudflare"))
+        self.assertIn("吉村家", b.calls[0][0])  # 検索結果を渡している
+        self.assertEqual(b.calls[0][1], ["cloudflare"])
+
+    def test_cloudflare_when_gemini_has_no_key(self):
+        net, b = FakeNet(tavily=[RAMEN, []]), FakeBackup()
+        found = self.brain(net, b, gemini_key="").ask("近くの家系ラーメン", [], lambda t: None)
+        self.assertEqual(found.by, "cloudflare")
+
+    def test_no_backup_goes_to_claude(self):
+        net = FakeNet()
+        found = self.brain(net, FakeBackup(ready=()), gemini_key="").ask("近くの家系ラーメン", [], lambda t: None)
+        self.assertTrue(found.to_claude)
+        self.assertEqual(net.urls("tavily"), [])  # まとめ役がいなければ、検索の枠も使わない
+
+
 class RouteTest(Base):
     def test_tavily_then_gemini_summary_with_real_names(self):
         net = FakeNet(tavily=[RAMEN], gemini=[["近くの家系なら、横浜駅の吉村家と、新杉田駅の杉田家があります。"]])
@@ -159,13 +199,22 @@ class RouteTest(Base):
         self.assertEqual(res.search["error"], "no_results")
         self.assertEqual(res.search["route"], "gemini_search")
 
-    def test_deep_search_keeps_gemini_search(self):
-        net = FakeNet(gemini=[["比べるとこうです。"]])
+    def test_deep_search_uses_search_api_first(self):  # Gemini の検索つきは無料枠で断られるようになった（2026-12-21）
+        net = FakeNet(tavily=[RAMEN, []], gemini=[["比べるとこうです。"]])
         h, _ = self.hybrid(net)
         res = h.ask("吉村家と杉田家を比べて調べて", lambda t: None)
-        self.assertEqual(net.urls("tavily"), [])
-        self.assertEqual(net.urls("generativelanguage")[0][1]["tools"], [{"google_search": {}}])
-        self.assertEqual(res.search, {"route": "gemini_search", "deep": True})
+        self.assertTrue(net.urls("tavily"))
+        self.assertNotIn("tools", net.urls("generativelanguage")[0][1])  # 要約だけ（検索つきは使わない）
+        self.assertTrue(res.search["deep"])
+        self.assertEqual(res.search["route"], "tavily+gemini")
+
+    def test_bad_tavily_key_stops_asking(self):
+        net = FakeNet(tavily=[401], gemini=[["グーグルで調べました。"], ["こんにちは。"]])
+        h, _ = self.hybrid(net)
+        h.ask("近くの家系ラーメン教えて", lambda t: None)
+        self.assertTrue(h.search.bad_key)
+        self.assertFalse(h.search.available())  # 作り直してもらうまで、Tavily には聞かない
+        self.assertEqual(len(net.urls("tavily")), 1)
 
     def test_private_questions_are_never_searched(self):
         net = FakeNet()
@@ -282,6 +331,7 @@ class LogTest(Base):
             def stop(self): pass
             def wait(self, timeout=None): return True
 
+        self.cfg["search"]["background"] = False  # その場で調べる流れの記録を見る（裏で調べるのは test_speedups）
         a = Assistant(self.cfg, h, Speaker(), StateHub(), log=lambda c, q, ans, extra=None: logs.append(extra))
         a.handle_text("近くの家系ラーメン教えて")
         p = cmdlog.write_qa(self.cfg["cmd_dir"], "q", "a", extra=logs[0])

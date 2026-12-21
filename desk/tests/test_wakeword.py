@@ -51,6 +51,52 @@ class ChooseTest(unittest.TestCase):
             wakeword.choose({})
 
 
+class VoiceTest(unittest.TestCase):
+    """持ち主の声：録る・切り出す・5回に1回は上げずに試験へ（2026-12-17）"""
+
+    def speech(self, quiet=1.0, loud=0.7, after=1.0, amp=8000):
+        import numpy as np
+        rng = np.random.default_rng(0)
+        a = rng.normal(0, 50, int((quiet + loud + after) * 16000))
+        s = int(quiet * 16000)
+        a[s:s + int(loud * 16000)] += rng.normal(0, amp, int(loud * 16000))
+        return np.clip(a, -32768, 32767).astype(np.int16)
+
+    def test_trim_speech(self):
+        a = wakeword.trim_speech(self.speech())
+        self.assertAlmostEqual(len(a) / 16000, 0.7 + 0.5, delta=0.1)
+        self.assertIsNone(wakeword.trim_speech(self.speech(amp=0)))       # 声が無い
+        self.assertIsNone(wakeword.trim_speech(self.speech(loud=3.0)))    # 長すぎる
+        self.assertIsNone(wakeword.trim_speech(self.speech(amp=40000)))   # 割れている
+
+    def test_record_split_and_upload(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(wakeword, "voice_dir", return_value=Path(d)), \
+                mock.patch("time.sleep"):
+            takes = iter([self.speech(amp=0)] + [self.speech()] * 20)
+            said = []
+            kept = wakeword.record_voice(5, rec=lambda sec: next(takes), say=said.append)
+            self.assertEqual(kept, 10)
+            self.assertTrue(any("もう一度" in x for x in said))
+            self.assertEqual(len(list(Path(d).glob("ok-*.wav"))), 5)
+            up, test = wakeword.user_clips(test=False), wakeword.user_clips(test=True)
+            self.assertEqual((len(up), len(test)), (8, 2))
+            self.assertFalse(set(up) & set(test))
+            with mock.patch.object(wakeword, "make_clips", return_value={"pos__x": self.speech()}), \
+                    mock.patch.object(wakeword, "oww_resource", side_effect=lambda n: Path(d) / "ok-dummy.onnx"):
+                (Path(d) / "ok-dummy.onnx").write_bytes(b"x")
+                out = Path(d) / "ds"
+                wakeword.prepare_dataset(out, "slug", "me")
+                import numpy as np
+                names = np.load(out / "mac_clips.npz").files
+            self.assertEqual(sorted(n for n in names if n.startswith("upos__")), sorted("upos__" + k for k in up))
+            self.assertFalse(any(k in n for n in names for k in test))  # 試験の分は上げない
+
+    def test_choose_counts_your_voice(self):
+        a = {"recall": 0.95, "false_rate": 0.02, "passed": True, "your_recall": 0.5}
+        b = {"recall": 0.85, "false_rate": 0.02, "passed": True, "your_recall": 1.0}
+        self.assertEqual(wakeword.choose({"a": a, "b": b})[0], "b")
+
+
 class FakeKaggle:
     def __init__(self):
         self.calls, self.exists, self.statuses = [], False, ["running", "complete"]
@@ -95,7 +141,8 @@ class FlowTest(unittest.TestCase):
                            ("ray.wakeword.prepare_dataset", {"side_effect": fake_prepare}),
                            ("ray.wakeword.check_onnx", {}),
                            ("ray.wakeword.make_clips", {"return_value": {}}),
-                           ("ray.wakeword.models_dir", {"return_value": self.models})):
+                           ("ray.wakeword.models_dir", {"return_value": self.models}),
+                           ("ray.wakeword.voice_dir", {"return_value": Path(self.tmp.name) / "voice"})):
             p = mock.patch(target, **kw)
             p.start()
             self.addCleanup(p.stop)
@@ -103,7 +150,7 @@ class FlowTest(unittest.TestCase):
     def test_run_fetch_use_rollback(self):
         k = FakeKaggle()
         msg = kagglerun.run_job(self.cfg, "wakeword", run=k, sleep=lambda s: None)
-        self.assertIn("読み上げの声 42件", msg)
+        self.assertIn("読み上げの声 42件だけ", msg)
         self.assertTrue(k.meta["is_private"] and k.meta["enable_gpu"] and k.meta["enable_internet"])
         self.assertEqual(k.meta["dataset_sources"], ["me/ray-wakeword-data"])
         self.assertEqual(k.timeout, str(kagglerun.RUN_TIMEOUTS["wakeword"]))

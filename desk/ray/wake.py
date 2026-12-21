@@ -41,6 +41,9 @@ ALONE_NAMES = ("れい", "零", "礼", "霊", "例", "麗", "玲", "令")
 _KANA_OR_LATIN = re.compile(r"[ァ-ヺーa-z]")
 _PUNCT = "、。，．,.!?！？・…「」『』 　"
 WAKE_AFTER = ("起き", "おき")  # 「れい起きて」：呼び名のあとに続いてよい言葉（2026-12-16）
+# 「オーケーレイ」を Whisper が聞きちがえた形（「OK らえ」2026-12-17）。オーケーなどのすぐあとに、これだけがあるときに限る
+OK_PREFIXES = ("オーケー", "おーけー", "オッケー", "おっけー", "ok", "okay")
+NEAR_NAMES = re.compile(r"(?:[られラレ][いぇえーイエェ]?|re[iy]?|ra[iye]?|la[iy]|le[iy]?)")
 
 
 def is_builtin(model: str) -> bool:
@@ -98,7 +101,33 @@ def heard_name(text: str, names: list[str]) -> bool:
                 rest = body[len(name):].lstrip(_PUNCT) if prefix else body[len(name):]
                 if not rest or rest[0] in _PUNCT or rest.startswith(WAKE_AFTER):
                     return True
+        if prefix in OK_PREFIXES and NEAR_NAMES.fullmatch(body.rstrip(_PUNCT)):
+            return True
     return False
+
+
+def _plain(text: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFKC", text).lower() if ch not in _PUNCT)
+
+
+def is_phrase(text: str, hint: str) -> bool:
+    """聞いた文字が、ヒントの呼び名（「。」区切り）のどれかそのものか。「レイを挙げて」のように続きがあれば違う"""
+    t = _plain(text)
+    return bool(t) and any(t == _plain(p) for p in hint.split("。") if _plain(p))
+
+
+CALL_ONLY_MAX = 7  # これより長い文は、呼び名だけとはみなさない（「オーケーレイ、天気は」は頼みごと）
+
+
+def only_call(text: str, names: list[str], hint: str = "") -> bool:
+    """聞き取った文が呼び名だけか（言い直した「オーケーレイ」「オフケレイ」「レイ、起きて」）。頼みごとが続いていれば False"""
+    t = _plain(text)
+    if not t or len(t) > CALL_ONLY_MAX:
+        return False
+    if (hint and is_phrase(text, hint)) or heard_name(text, names) and len(t) <= 6:
+        return True
+    # 早口の言い直しは Whisper が崩して書く：オーケー＋短い音、レイ・起きてを含む短い文
+    return t.startswith(OK_PREFIXES) or any(k in t for k in ("れい", "レイ", "起きて", "おきて", "ray"))
 
 
 class Check:
@@ -116,7 +145,8 @@ class Check:
 
 class WakeListener:
     def __init__(self, cfg: dict, on_wake: Callable[[], None], on_audio: Callable[[bytes], None],
-                 is_busy: Callable[[], bool], tap=None, transcribe=None):
+                 is_busy: Callable[[], bool], tap=None, transcribe=None,
+                 on_cue: Callable[[], None] | None = None, on_cancel: Callable[[], None] | None = None):
         w = cfg["wake"]
         if not w["model"]:
             raise RuntimeError("wake.model にウェイクワードのモデルを指定してください（README 参照）")
@@ -134,6 +164,10 @@ class WakeListener:
         self.cfg = w
         self.full_cfg = cfg
         self.on_wake = on_wake
+        # on_cue：反応したらすぐ鳴らす合図。聞き直しは2秒ほどかかり、その間に言い直した呼び名がお願いになっていた（2026-12-21）。
+        # on_cancel：聞き直して呼び名ではなかったとき、合図を取り消す
+        self.on_cue = on_cue
+        self.on_cancel = on_cancel
         self.on_audio = on_audio
         self.is_busy = is_busy
         self.stop_flag = threading.Event()
@@ -218,6 +252,7 @@ class WakeListener:
                             self._keep(hit, "neg", "whisper", check.text)
                             capturing, buf, check, hit = None, [], None, None  # 呼び名ではなかった：黙って戻る
                             self.model.reset()
+                            self._cancel()
                             continue
                         if hit is not None and not check.failed:
                             hit["why"] = "whisper"
@@ -238,6 +273,7 @@ class WakeListener:
                         else:
                             self._keep(hit, "neg", "whisper", check.text)
                             hit = None
+                            self._cancel()
                     if ok and hit is not None and hit["why"]:
                         self._keep(hit, "pos", hit["why"])
                     capturing, buf, check, hit = None, [], None, None
@@ -267,10 +303,16 @@ class WakeListener:
                 capturing = SilenceDetector(FRAME_SEC, silence_sec=w["silence_sec"], max_sec=w["max_sec"])
                 hit, peak_left = found, PEAK_FRAMES
                 buf = []
+                if getattr(self, "on_cue", None) is not None:
+                    self.on_cue()  # 合図はすぐ。聞き直しで違ったら _cancel で取り消す
                 if confirm:
                     check = Check(b"".join(recent), after)  # 呼んだ音は聞き直してから知らせる。その間も録り続ける
                 else:
                     self.on_wake()
+
+    def _cancel(self) -> None:
+        if getattr(self, "on_cancel", None) is not None and getattr(self, "on_cue", None) is not None:
+            self.on_cancel()
 
     def _check_later(self, found: dict) -> None:
         """ひと息が無くて止めた音：呼び名だったら「止めた本物の呼びかけ」、違えば空耳としてためる"""
@@ -289,13 +331,21 @@ class WakeListener:
         try:
             full = getattr(self, "full_cfg", {}) or {}
             # ヒントの言葉（stt.prompt）は渡さない。ヒントに引っぱられて、雑音を「レイ」と書くことがあるため
-            cfg = {**full, "stt": {**full.get("stt", {}), "prompt": ""}}
+            cfg = {**full, "stt": {**full.get("stt", {}), "prompt": "", "drop_unsure": False}}  # 呼び名の確かめは短いので、自信の低さで捨てない
             transcribe = getattr(self, "transcribe", None)
             if transcribe is None:
                 from .stt import transcribe
             with tempfile.TemporaryDirectory() as d:
-                check.text = transcribe(save_wav(Path(d) / "wake.wav", frames), cfg)
-            check.ok = heard_name(check.text, self.cfg.get("names") or ["レイ", "Ray"])
+                wav = save_wav(Path(d) / "wake.wav", frames)
+                check.text = transcribe(wav, cfg)
+                check.ok = heard_name(check.text, self.cfg.get("names") or ["レイ", "Ray"])
+                hint = self.cfg.get("confirm_hint", "")
+                if not check.ok and hint and check.text.strip():
+                    # 早口の「オケレイ」は、ヒント無しだと「お気に入り」「で起きて」になる（2026-12-17）。
+                    # 何か話していたときだけ、呼び名をヒントにもう一度聞く。雑音はヒントがあると呼び名に化けるので、1回目が空なら聞かない
+                    again = transcribe(wav, {**cfg, "stt": {**cfg["stt"], "prompt": hint}})
+                    if is_phrase(again, hint):
+                        check.text, check.ok = f"{check.text} → {again}", True
             if not check.ok:
                 print(f"（ウェイクワード：聞き直すと「{check.text}」だったので、呼ばれたとはみなしません）")
         except Exception as e:  # noqa: BLE001  聞き直せなくても、呼ばれたことにする（呼んでも反応しないよりよい）

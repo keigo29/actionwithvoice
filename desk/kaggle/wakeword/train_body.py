@@ -1,6 +1,7 @@
 # 呼び名「オーケーレイ」「レイ、起きて」のモデルを学ぶ：Kaggle で動く部分（python -m ray --kaggle run wakeword で Ray が送る）
 # 読むのは Ray が上げた非公開の Dataset だけ：Mac の読み上げの声（say）で作った音（mac_clips.npz）と、特徴を作るモデル2つ。
-# 持ち主の声・記録は上げていない。ここで足すもの（どれも公開）：
+# mac_clips.npz の upos__ は持ち主が録った呼び名の声（本人がよいと言った。2026-12-17）。何度も混ぜて増やす。ほかの記録は上げていない。
+# ここで足すもの（どれも公開）：
 # - Piper の読み上げ（huggingface.co/rhasspy/piper-voices）：英語 libritts_r（904人）で「Ray」、日本語 hi_fi_captain（2人）で「レイ」
 # - openWakeWord の「呼び名ではない音」の特徴（huggingface.co/datasets/davidscripka/openwakeword_features）：
 #   ACAV100M（約2000時間。16コマずつの窓）の一部を学びに、validation_set（約10.7時間の続いた流れ）を空耳の試験に使う
@@ -57,6 +58,7 @@ N_EN_POS = 600 if SMALL else 6000
 N_JA_POS = 200 if SMALL else 4000
 N_EN_NEG = 300 if SMALL else 4000
 N_JA_NEG = 300 if SMALL else 4000
+USER_AUG = 5 if SMALL else 150     # 持ち主の声1つを、何通りに混ぜて増やすか
 CLIP = 32000              # 2秒。特徴にすると16コマ（openWakeWord の呼び名のモデルが見る長さ）
 STEPS = 1500 if SMALL else 60000
 MAX_NEG_WEIGHT = 1000     # 学びの終わりに向けて、呼び名ではない音の重みをここまで上げる（openWakeWord の学習と同じ考え方）
@@ -164,10 +166,14 @@ ja_held = lambda spk, i: i % 10 == 0            # noqa: E731  日本語は2人�
 pos = piper_clips("en", POS_EN, N_EN_POS, en_held) + piper_clips("ja", POS_JA, N_JA_POS, ja_held)
 neg = piper_clips("en", NEG_EN, N_EN_NEG, en_held) + piper_clips("ja", NEG_JA, N_JA_NEG, ja_held)
 mac = np.load(find("mac_clips.npz"))
+user = []  # 持ち主の声：本物の早口の「オケレイ」は読み上げと違う（2026-12-17）
 for k in mac.files:
     a = mac[k].astype(np.int16)
-    (pos if k.startswith("pos__") else neg).append((a, False))
-report["clips"] = {"pos": len(pos), "neg": len(neg), "mac": len(mac.files)}
+    if k.startswith("upos__"):
+        user.append((a, False))
+    else:
+        (pos if k.startswith("pos__") else neg).append((a, False))
+report["clips"] = {"pos": len(pos), "neg": len(neg), "mac": len(mac.files), "user": len(user)}
 log("読み上げ", report["clips"], f"{time.time() - t:.0f}s")
 
 
@@ -202,7 +208,9 @@ def augment(a, positive):
         x = resample_poly(x, 100, int(round(100 * f)))
     x = x / (np.max(np.abs(x)) + 1e-9) * 10 ** rng.uniform(-1.6, -0.1) * 32767
     buf = np.zeros(CLIP, dtype=np.float32)
-    if len(x) > CLIP:                                        # 長い言葉は、どこかを切り出す
+    if len(x) > CLIP and positive:                           # 長い呼び名は、終わりを残す
+        buf[:] = x[-CLIP:]
+    elif len(x) > CLIP:                                      # 長い言葉は、どこかを切り出す
         s = int(rng.integers(len(x) - CLIP + 1))
         buf[:] = x[s:s + CLIP]
     else:
@@ -246,6 +254,8 @@ def windows(clips, positive, n_aug):
 
 t = time.time()
 pos_tr, pos_te = windows(pos, True, 3)
+if user:  # 1つの声を USER_AUG 通りに混ぜる（速さ・大きさ・響き・雑音・置く位置）
+    pos_tr = np.concatenate([pos_tr, windows(user, True, USER_AUG)[0]])
 neg_tr, neg_te = windows(neg, False, 2)
 noise_only = feat.embed_clips(np.stack([augment(np.zeros(1600, dtype=np.int16), False) for _ in range(2000 if not SMALL else 100)]),
                               batch_size=256)[:, -16:, :].astype(np.float16)

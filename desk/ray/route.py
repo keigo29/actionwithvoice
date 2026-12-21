@@ -97,7 +97,9 @@ WORK_RE = re.compile(
     # 変える頼み（「変える」「変えたら」「変更して」「直す」）と、Ray 自身の見た目の言葉。
     # 「ロゴを小文字にしよう」が Gemini に流れ「システムの設定上できません」と断られたので足した
     r"|変え[てるたよ]|変更|直[しすそ]|修正|書き換|小文字|大文字|ロゴ|表記|フォント|見た目|デザイン"
-    r"|天気|おはよう|朝のまとめ|画面|見せて|表に|図に|図で"  # 天気・朝のまとめは画面つきで答える
+    # 天気・朝のまとめは画面つきで答える。「おはよう」は、それだけの文（朝のまとめ）のときだけ（BRIEF_RE）。
+    # 「お、起きたじゃん。おはようれ。」のような雑談まで Codex に回り7秒待たせていた（2026-12-21）
+    r"|天気|朝のまとめ|画面|見せて|表に|図に|図で"
     r"|表示|キャプチャ|スクショ|スクリーンショット"  # 「サイトのキャプチャーを表示できる？」は Ray 自身の話（調べものではない）
     # Gemini が「自分では無理」と返して回していた頼み（2026-12-05 にログから。Gemini を待つ数秒を省く）
     # 「今回のアップデート内容」「今日のレポート」「押せるように」「アプリアイコン設定して」「背景色」「効果音なくなってる」
@@ -335,8 +337,13 @@ AMOUNT_RE = re.compile(r"[0-9０-９一二三四五六七八九十百千万]+円
 ASKS_AMOUNT_RE = re.compile(r"円|いくら|値段|価格|料金|費用|相場|金額|ドル|為替|年収")
 
 
+# 「おはよう」だけの文：朝のまとめ（画面つき）。雑談の中の「おはよう」は含めない
+BRIEF_RE = re.compile(r"^(?:おはよう(?:ございます)?)[。.!！]?$")
+
+
 def needs_claude(text: str) -> bool:
-    return bool(PRIVATE_RE.search(text) or WORK_RE.search(text) or OWNER_REPORT_RE.search(text))
+    return bool(PRIVATE_RE.search(text) or WORK_RE.search(text) or OWNER_REPORT_RE.search(text)
+                or BRIEF_RE.match(text.strip()))
 
 
 def invented_amount(question: str, answer: str) -> bool:

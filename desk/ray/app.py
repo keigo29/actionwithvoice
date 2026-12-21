@@ -188,6 +188,8 @@ class Assistant:
         self.quiet_lock = threading.Lock()
         self.loud = None
         cmdlog.SYNC.busy = lambda: self.busy.is_set() or self.hub.state.get("state") not in ("idle", "confirm")
+        if hasattr(brain, "on_report"):
+            brain.on_report = self.report  # 裏の調べものが終わったら知らせる（2026-12-21）
 
     @contextlib.contextmanager
     def quietly(self):
@@ -253,15 +255,26 @@ class Assistant:
             self.last = last
 
     # --- 割り込み（キーを押した・呼ばれた） ---
-    def interrupt(self) -> None:
-        """話している途中・考えている途中でも、すぐ止めて次を聞く"""
+    def wake_cue(self) -> None:
+        """ウェイクワードに反応した瞬間の合図（聞き直しを待たない）。止める・取り消すのは、呼び名と確かめてから"""
+        self.sfx.play("listen")
+        self.hub.set(state="listening", text="聞いています…")
+
+    def wake_cancel(self) -> None:
+        """聞き直すと呼び名ではなかった：合図を取り消して待ちに戻る"""
+        if not self.busy.is_set() and self.hub.state.get("state") == "listening":
+            self.hub.set(state="idle", text="")
+
+    def interrupt(self, sound: bool = True) -> None:
+        """話している途中・考えている途中でも、すぐ止めて次を聞く。sound=False は合図を鳴らし済みのとき"""
         if self.live and self.live.active:
             self.live.stop("key")  # カメラモードの途中なら、終えてからいつもの Ray で聞く
         self.gen += 1
         self.cut.set()
         self.speaker.stop()
         self.stop_alarm()  # 話しかけたら、鳴っているアラームは止める（聞き取りに音が入らないように）
-        self.sfx.play("listen")
+        if sound:
+            self.sfx.play("listen")
         self.brain.cancel()
         self.hub.set(state="listening", text="聞いています…")
 
@@ -279,6 +292,19 @@ class Assistant:
             self.notice_thread = threading.Thread(target=self._notice_loop, daemon=True)
             self.notice_thread.start()
         return self.notices.qsize()
+
+    def report(self, question: str, report: str, answer: str, by: str = "") -> None:
+        """裏の調べものの結果：会話が途切れたら、効果音のあと声で読む（調べたページの一覧も画面に出す）。iPhone にも知らせる"""
+        topic = re.sub(r"[。？?！!]+$", "", question.strip())[:24]
+        if answer:
+            text = f"{topic}について、調べがつきました。\n{report or answer}"
+        else:
+            text = f"{topic}は、調べきれませんでした。もう一度、言い方を変えて頼んでください。"
+        self.notify(text, "調べもの", source="ray")
+        push = getattr(self, "push", None)
+        if push is not None:
+            body = (scenes.strip_directives(answer) or answer) if answer else text
+            push.notify_later("調べがつきました" if answer else "調べきれませんでした", f"{topic}：{body}", tag="search")
 
     def idle(self) -> bool:
         """話しかけられていない・答えていない（確認を待っているだけなら、知らせてよい）"""
@@ -446,11 +472,27 @@ class Assistant:
             if listen and not self._listen_wanted(text):
                 self.hub.set(state="idle", text=LISTEN_IDLE_TEXT)
                 return
+            if self._only_call(text):
+                # 呼び名だけ（起きるのが遅くて言い直した、など）：答えずに、続けて聞く（2026-12-21）
+                print(f"（呼び名だけでした：{text.strip()}。続けて聞きます）")
+                if self.follow is None or self.listen_on:
+                    self.hub.set(state="idle", text="")
+                else:
+                    self.sfx.play("listen")
+                    self._follow_up()
+                return
             if text.strip():
                 self.sfx.play("ack")  # 聞き取れた。考え始める合図
             self.handle_text(text)
         finally:
             self.busy.clear()
+
+    def _only_call(self, text: str) -> bool:
+        w = self.cfg.get("wake", {})
+        if self.awaiting_confirm or not w.get("enabled"):  # 確かめている最中の「OK」は返事
+            return False
+        from .wake import only_call
+        return only_call(text, w.get("names") or ["レイ", "Ray"], w.get("confirm_hint", ""))
 
     def handle_text(self, question: str) -> str | None:
         question = question.strip()

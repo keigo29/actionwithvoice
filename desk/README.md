@@ -10,6 +10,12 @@
 → Q&A を Cmd の Data/ray/ に置いてコミット。push はまとめて（デイリーには書き足さない）
 ```
 
+### 聞き取りを速くする（2026-12-21）
+
+- Whisper は温度 0 の1回だけで文字にします（`[stt] temperature`）。既定の「自信が出るまで温度を上げて最大6回解き直す」だと、雑音のとき7〜14秒かかっていました。録音で試すと、その回が約2秒になりました
+- 雑音の文字起こしは頭脳に渡しません：Whisper の自信が低い（`[stt] min_logprob`、既定 -1.2）、同じ言葉の繰り返し（「お気に入り、お気に入り、…」）、聞き取りのヒントの言葉が4つ以上並ぶ（「…コミット、プッシュ、筋トレ、家計」）とき。切るときは `[stt] drop_unsure = false`
+- 話し終わりの見分けは、部屋の雑音の大きさに合わせます：直近2秒のいちばん小さい音の3倍までは「黙っている」とみなします（`ray/audio.py` の `FLOOR_RATIO`）。雑音が大きい部屋で、黙っても15秒まで録り続けていたためです
+
 ## できること（例）
 
 - 「Cmd で一番大きいフォルダは？」「今日のデイリー読んで」「Inbox に牛乳を買うを追加して」
@@ -89,6 +95,7 @@ Gemini の検索の枠は早く無くなるので、ふだんの調べものは�
 - 鍵は環境変数 `TAVILY_API_KEY` か `config.toml` の `[search] api_key`。ログや Cmd には書きません
 - ログの JSON の `search` に、経路（`route`：`tavily+gemini` / `gemini_search` / `claude`）、検索の言葉（`query`）、結果のタイトルと URL（`results`）、失敗の理由（`error`）を残します
 - 検索 API は `SEARCHERS` で差し替えられます（Exa などを足すときは、同じ形の関数を1つ足す）
+- **声の調べものは裏で**（2026-12-21）：調べものは10〜30秒かかるので、声で頼むと「調べておきますね。わかったら知らせます。」とすぐ返し、裏で上の 1〜4 を進めます。終わったら、会話が途切れたときに効果音のあと「〇〇について、調べがつきました。」と読み、調べたページの一覧を画面に出します。iPhone（RayChat の知らせを許可した端末）にも知らせます。そのあと「詳しく」と言えば続きとして答えます。調べきれなかったときも知らせます。裏の調べものは割り込み（キー・呼び名）では止まらず、1つずつ進めます。チャット（RayChat）からの調べものと「ニュース教えて」（RSS）は、これまでどおりその場で答えます。止めるときは `[search] background = false`
 
 ### プロンプト変換（Claude に回す前）
 
@@ -679,20 +686,22 @@ SF らしさは、次の要素を組み合わせて出しています（映画�
 2. 「レイ」を学習し、`.onnx` を `~/models/ray.onnx` に置く（下の「Kaggle で『レイ』を作る」。openWakeWord の Colab のノートブックでもよい）
 3. `config.toml` の `[wake]` を `enabled = true`、`model = "~/models/ray.onnx"` にする
 
-### Kaggle で「レイ」を作る（2026-12-15）
+### Kaggle で呼び名「オーケーレイ」「レイ、起きて」を作る（2026-12-15・12-17）
 
 `ray/wakeword.py`・`kaggle/wakeword/train_body.py`。はじめに `pip install kaggle` → `kaggle auth login`、`config.toml` の `[kaggle] username`。Kaggle の電話番号の確認も要ります（Notebook がインターネットを使う）。
 
 | コマンド | すること |
 |---|---|
-| `python -m ray --kaggle run wakeword` | Mac の読み上げの声（`say`。日本語 9人・英語 8人のうち試験用の3人を除く）で「レイ」と、似た言葉（冷蔵庫・きれい・プレイ…）の音を作り、非公開の Dataset に上げて、Kaggle（GPU）で学び始める |
+| `python -m ray --kaggle run wakeword` | Mac の読み上げの声（`say`。日本語 9人・英語 8人のうち試験用の3人を除く）で呼び名と、呼び名ではない言葉（「レイ」だけ・「起きて」だけ・冷蔵庫・プレイ…）の音を作り、非公開の Dataset に上げて、Kaggle（GPU）で学び始める |
 | `python -m ray --kaggle status wakeword` | 様子を見る（1〜2時間） |
-| `python -m ray --kaggle fetch wakeword` | できた `model.onnx` の形を確かめ、**上げていない Mac の声**（Reed・Sandy・Karen）で試験する。「レイ」に80%以上反応し、ほかの言葉への反応が10%以下で合格 |
+| `python -m ray --kaggle fetch wakeword` | できた `model.onnx` の形を確かめ、**上げていない Mac の声**（Reed・Sandy・Karen）で試験する。呼び名に80%以上反応し、ほかの言葉への反応が10%以下で合格 |
 | `python -m ray --kaggle use wakeword` | 合格したモデルを `~/models/ray.onnx` に置く（前のものは `~/models/old/` に3つまで）。`[wake] model` を変えて Ray を起動し直す |
 | `python -m ray --kaggle rollback wakeword` | 1つ前のモデルに戻す |
 
 - **上げるのは読み上げの声だけです。** 持ち主の声・記録・特徴は上げません
-- Kaggle では、Piper の読み上げ（英語 libritts_r 904人の「Ray」、日本語 hi_fi_captain 2人の「レイ」）で声を足し、雑音・響き・速さを変えて増やします。呼び名ではない音は、openWakeWord が公開している ACAV100M の特徴の一部（約120万窓）です。空耳の試験には、公開の validation_set（約10.7時間）を使い、1時間に1回以下で一番よく反応するところを選びます
+- 「レイ」だけ（1音節）で学習したときは、「メイ」「プレイ」「永遠」など「エイ」で終わる言葉にも反応し、使えませんでした（反応しやすくすると似た言葉に15%反応）。長い呼び名にして2%に下がりました
+- 試験の合格は「れい、おきて。」（ひらがな）の読み上げがおかしく 79.8% でわずかに届かなかったため、2026-12-17 に cand-fp30 を手で置いています（漢字の言い方では約91%）
+- Kaggle では、Piper の読み上げ（英語 libritts_r 904人の「OK Ray」、日本語 hi_fi_captain 2人の「オーケーレイ」「レイ、起きて」）で声を足し、雑音・響き・速さを変えて増やします。呼び名ではない音は、openWakeWord が公開している ACAV100M の特徴の一部（約120万窓）です。空耳の試験には、公開の validation_set（約10.7時間）を使い、空耳の多さを変えた候補（cand-fp1・3・10・30.onnx）を書き出し、Mac の試験で一番よいものを選びます
 - 自分で学習させたモデルにすると、Whisper の聞き直し（`confirm`）も効きます
 
 呼ばれたら円が緑になり、黙るまで（1.2秒）聞き取ります。誤反応が多ければ `threshold` を上げてください。

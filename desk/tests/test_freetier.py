@@ -68,6 +68,19 @@ class FreeTierTest(unittest.TestCase):
         self.assertTrue(body["stream"])
         self.assertEqual(headers["Authorization"], "Bearer g")
 
+    def test_summarize_only_named_tier_with_given_system(self):  # 検索結果の要約の予備（2026-12-21）
+        http = FakeHttp({"cloudflare": [["まとめです。"]]})
+        f = free(http)
+        said = []
+        self.assertEqual(f.summarize("検索結果：吉村家", [("前の質問", "前の答え")], "家系は？", said.append,
+                                     only=["cloudflare"]), "まとめです。")
+        self.assertEqual(f.last_by, "cloudflare")
+        name, body, _ = http.calls[0]
+        self.assertEqual(name, "cloudflare")
+        self.assertEqual(body["messages"][0], {"role": "system", "content": "検索結果：吉村家"})
+        self.assertEqual(body["messages"][-1], {"role": "user", "content": "家系は？"})
+        self.assertEqual(len(http.calls), 1)  # Groq などほかの段には聞かない
+
     def test_limit_moves_to_next_and_is_remembered(self):
         with tempfile.TemporaryDirectory() as d:
             store = Path(d) / "free-count.json"

@@ -462,6 +462,7 @@ class PanelTest(unittest.TestCase):
         orig = local.health_text
         local.health_text = lambda c, kinds, days=30: "体重：11-16 70.4"
         speaker, hub = FakeSpeaker(), StateHub()
+        h.cfg["search"]["background"] = False  # その場で調べる流れを見る（裏で調べるのは test_speedups）
         a = Assistant(cfg(), h, speaker, hub, log=lambda *x, **k: None)
         try:
             a.handle_text("最近の体重どう？")
