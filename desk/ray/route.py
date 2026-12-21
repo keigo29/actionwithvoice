@@ -163,6 +163,7 @@ CHAT_MAX = 20  # これより長い文は、あいさつで始まっても質問
 REF_RULES: list[tuple[re.Pattern, list[str]]] = [
     (re.compile(r"体重|減量|ダイエット|痩|やせ|太"), ["Notes/体の記録.md", "Projects/減量.md"]),
     (re.compile(r"気分|体調|調子"), ["{today}", "Notes/体の記録.md"]),
+    (re.compile(r"カロリー|kcal|食事|食べ|栄養|たんぱく|タンパク|PFC|脂質|炭水化物", re.I), ["Notes/食事ログ.md"]),
     (re.compile(r"筋トレ|トレーニング|ベンチ|スクワット|デッド|ジム"),
      ["Notes/筋トレの記録.md", "Notes/筋トレの計画.md", "Data/kintore/sets.csv"]),
     (re.compile(r"習慣|毎日確認|続いて|サボ"), ["Notes/毎日確認.md", "{today}"]),

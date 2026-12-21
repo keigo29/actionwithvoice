@@ -134,12 +134,11 @@ class LoopTest(unittest.TestCase):
         self.assertEqual([c if c == "wake" else c[0] for c in w.calls], ["wake", "audio"])
         self.assertEqual(w.seen_cfg[0]["stt"]["prompt"], "")  # ヒントの言葉は渡さない
 
-    def test_cue_comes_before_check_and_is_cancelled(self):  # 合図はすぐ・違ったら取り消す（2026-12-21）
+    def test_cue_only_after_check(self):  # 空耳のたびに「ポン」と鳴ったので、確かめてから鳴らす（2026-12-21）
         before, chunks = self.talk()
-        for said, want in (("オーケーレイ", ["cue", "wake", "audio"]), ("冷蔵庫", ["cue", "cancel"])):
+        for said, want in (("オーケーレイ", ["cue", "wake", "audio"]), ("冷蔵庫", [])):
             w = listener(confirm=True, said=said, fire_at=len(before))
             w.on_cue = lambda w=w: w.calls.append("cue")
-            w.on_cancel = lambda w=w: w.calls.append("cancel")
             run(w, chunks)
             self.assertEqual([c if isinstance(c, str) else c[0] for c in w.calls], want, said)
 

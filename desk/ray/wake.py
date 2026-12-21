@@ -146,7 +146,7 @@ class Check:
 class WakeListener:
     def __init__(self, cfg: dict, on_wake: Callable[[], None], on_audio: Callable[[bytes], None],
                  is_busy: Callable[[], bool], tap=None, transcribe=None,
-                 on_cue: Callable[[], None] | None = None, on_cancel: Callable[[], None] | None = None):
+                 on_cue: Callable[[], None] | None = None):
         w = cfg["wake"]
         if not w["model"]:
             raise RuntimeError("wake.model にウェイクワードのモデルを指定してください（README 参照）")
@@ -164,10 +164,9 @@ class WakeListener:
         self.cfg = w
         self.full_cfg = cfg
         self.on_wake = on_wake
-        # on_cue：反応したらすぐ鳴らす合図。聞き直しは2秒ほどかかり、その間に言い直した呼び名がお願いになっていた（2026-12-21）。
-        # on_cancel：聞き直して呼び名ではなかったとき、合図を取り消す
+        # on_cue：呼ばれたと確かめてから鳴らす合図（「ポン」と「聞いています」）。
+        # 反応した瞬間に鳴らすと、空耳のたびに鳴った（2026-12-21）。確かめる間に言い直した呼び名は、app の only_call が聞き直しにする
         self.on_cue = on_cue
-        self.on_cancel = on_cancel
         self.on_audio = on_audio
         self.is_busy = is_busy
         self.stop_flag = threading.Event()
@@ -252,11 +251,10 @@ class WakeListener:
                             self._keep(hit, "neg", "whisper", check.text)
                             capturing, buf, check, hit = None, [], None, None  # 呼び名ではなかった：黙って戻る
                             self.model.reset()
-                            self._cancel()
                             continue
                         if hit is not None and not check.failed:
                             hit["why"] = "whisper"
-                        self.on_wake()
+                        self._woke()
                         check = None
                 if capturing.feed(level):
                     audio = b"".join(buf)
@@ -269,11 +267,10 @@ class WakeListener:
                         if ok:
                             if hit is not None and not check.failed:
                                 hit["why"] = "whisper"
-                            self.on_wake()
+                            self._woke()
                         else:
                             self._keep(hit, "neg", "whisper", check.text)
                             hit = None
-                            self._cancel()
                     if ok and hit is not None and hit["why"]:
                         self._keep(hit, "pos", hit["why"])
                     capturing, buf, check, hit = None, [], None, None
@@ -303,16 +300,16 @@ class WakeListener:
                 capturing = SilenceDetector(FRAME_SEC, silence_sec=w["silence_sec"], max_sec=w["max_sec"])
                 hit, peak_left = found, PEAK_FRAMES
                 buf = []
-                if getattr(self, "on_cue", None) is not None:
-                    self.on_cue()  # 合図はすぐ。聞き直しで違ったら _cancel で取り消す
                 if confirm:
                     check = Check(b"".join(recent), after)  # 呼んだ音は聞き直してから知らせる。その間も録り続ける
                 else:
-                    self.on_wake()
+                    self._woke()
 
-    def _cancel(self) -> None:
-        if getattr(self, "on_cancel", None) is not None and getattr(self, "on_cue", None) is not None:
-            self.on_cancel()
+    def _woke(self) -> None:
+        """呼ばれたと決まった：合図を鳴らしてから、話している途中のことを止める"""
+        if getattr(self, "on_cue", None) is not None:
+            self.on_cue()
+        self.on_wake()
 
     def _check_later(self, found: dict) -> None:
         """ひと息が無くて止めた音：呼び名だったら「止めた本物の呼びかけ」、違えば空耳としてためる"""

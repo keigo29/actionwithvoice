@@ -295,7 +295,8 @@ DEFAULTS: dict = {
     "actions": {"enabled": True, "push": True},
     # サーバーの Ray（python -m ray --server。iPhone から使う）。listen は 127.0.0.1 のまま tailscale serve で開く
     # self_improve：iPhone のチャットからも、Ray のコード（actionwithvoice・RayChat）を直せる。false で iPhone からは書きかえさせない
-    "server": {"listen": "127.0.0.1", "port": 8765, "token": "", "self_improve": True},
+    # phone_wake：iPhone の Ray の画面を開いている間も、呼び名で呼べる（[wake] が使えるとき。2026-12-21）
+    "server": {"listen": "127.0.0.1", "port": 8765, "token": "", "self_improve": True, "phone_wake": True},
     # Ray から声をかける（routine.py）。机にいないとき・会話の途中・「今日は静かに」のあとは話さない
     # タイマー：鳴ったとき、止めるまでアラームの音をくり返す（alarm.py）。「アラームなしで3分タイマー」で、その回だけ切れる
     "timer": {"alarm": True, "alarm_sec": 60},

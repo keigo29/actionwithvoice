@@ -284,6 +284,41 @@ def money(text: str, root: Path, now: datetime) -> Template | None:
                     {"month": f"{y}-{mo:02d}", "detail": detail})
 
 
+_MEAL_W = re.compile(r"カロリー|kcal|栄養|たんぱく|タンパク|蛋白|PFC|脂質|炭水化物|食べていい|食べられる|食べて良い", re.I)
+_MEAL_ASK = re.compile(r"残り|あと|まだ|どのくらい|どれくらい|どんだけ|いくつ|何|なに|摂取|とれ|取れ|足り|超え|オーバー|[？?]|は$|教え")
+# 仮の話・量つきの報告・書き込み・相談は AI に任せる（「ご飯300g食べたとして」「胸肉300g食べた」「食事を記録して」）
+_MEAL_NO = re.compile(r"として|としたら|なら|もし|記録して|つけて|書い|書き|追加|入れて|足して|消|直|変え|アドバイス|おすすめ|メニュー|レシピ|"
+                      r"なぜ|どうして|どうすれば|方法|計画|週|月|\d\s*(?:g|グラム|個|杯|本|枚|食)", re.I)
+_MEAL_MAX = 50
+
+
+def meal_log(text: str, root: Path, now: datetime) -> Template | None:
+    """「すでに胸肉300g食べた」「朝のご飯200gも記録しといて」：食事ログのその日の行に書き足す（2026-12-21。meals.py）"""
+    from .meals import report
+    r = report(text, now.date())
+    if not r:
+        return None
+    what = (f"{r.meal}：" if r.meal else "") + "・".join(r.items)
+    return Template("meal_log", "\n".join([HEADER, "作業：食べたものを食事ログに書き足す", f"対象の日：{_day(r.day)}",
+                                            "書く先：Notes/食事ログ.md（その日の行のメモ）", f"書く中身：{what}", SYNC]),
+                    {"date": r.day.isoformat(), "meal": r.meal, "items": r.items, "said": _n(text)})
+
+
+def meals(text: str, root: Path, now: datetime) -> Template | None:
+    """「今日摂取していい残りのカロリーは？」：食事ログを Ray が読んで、目安から食べた分を引く（2026-12-21。meals.py）"""
+    t = _n(text)
+    if len(t) > _MEAL_MAX or not (_MEAL_W.search(t) and _MEAL_ASK.search(t)) or _MEAL_NO.search(t):
+        return None
+    days = _dates(t, now)
+    if len(days) > 1:
+        return None
+    day = days[0] if days else now.date()
+    if day > now.date():
+        return None
+    return Template("meals", "\n".join([HEADER, "作業：その日の残りのカロリーを答える（読むだけ）", f"対象の日：{_day(day)}",
+                                         "読むファイル：Notes/食事ログ.md"]), {"date": day.isoformat()})
+
+
 def todolist(text: str, root: Path, now: datetime) -> Template | None:
     """「今日やることは？」「今週のやることリストを教えて」：期限の近いやることを Ray が読んで答える"""
     t = _n(text)
@@ -335,8 +370,8 @@ def screenshot(text: str, root: Path, now: datetime) -> Template | None:
     return Template("screenshot", prompt, {})
 
 
-RULES = (todo, record, timer, screenshot, remind, schedule, workout, weather, money, todolist)
-RAY_ONLY = {"workout", "weather", "money", "todolist"}  # AI への依頼の形にはしない（Ray が答えられなかったときは、ふつうの流れで AI へ）  # 先にあるほど優先（「予定をやることに追加」は todo）
+RULES = (todo, record, meal_log, timer, screenshot, remind, schedule, workout, meals, weather, money, todolist)
+RAY_ONLY = {"workout", "meals", "weather", "money", "todolist"}  # AI への依頼の形にはしない（Ray が答えられなかったときは、ふつうの流れで AI へ）  # 先にあるほど優先（「予定をやることに追加」は todo）
 
 
 def match(text: str, cmd_dir: str | Path, now: datetime | None = None) -> Template | None:

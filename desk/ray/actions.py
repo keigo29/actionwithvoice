@@ -504,21 +504,69 @@ class Actions:
                 + "これまでの重さの移り変わりは、グラフのとおりです。")
         return Done(text, {"sets": len(rows), "exercises": list(by)})
 
+    # --- 食べたものの記録（食事ログのその日の行に書き足す） ---
+    def _meal_log(self, s: dict) -> Done | None:
+        from . import meals
+        root = Path(self.cfg["cmd_dir"])
+        path = root / meals.LOG
+        if not path.is_file():
+            return None  # 食事ログが無い：作り方は AI に任せる
+        self.pull(root)
+        rep = meals.Report(dt.date.fromisoformat(s["date"]), s.get("meal", ""), list(s["items"]))
+        text = path.read_text(encoding="utf-8")
+        row = meals.day_row(text, rep.day)
+        again = re.search(r"また|もう[1一]|追加|[2二]回目|おかわり", s.get("said", ""))
+        dup = [x for x in rep.items if row and re.search(r"(?:^|[、。・：:\s])" + re.escape(x) + r"(?:$|[、。・\s])", row["memo"])]
+        if dup and not again:  # 「すでに胸肉300g食べた」：もう書いてある分を、もう一度足さない
+            said = "、".join(re.sub(r"(\d)\s*g\b", r"\1グラム", x) for x in dup)
+            return Done(f"{said}は、もう食事ログに書いてあります。別にもう一度食べたときは、「また{dup[0]}食べた」と言ってください。",
+                        {"file": meals.LOG, "skipped": "already"})
+        new, line, old = meals.write(text, rep)
+        path.write_text(new, encoding="utf-8")
+        what = (f"{rep.meal}の" if rep.meal else "") + "、".join(re.sub(r"(\d)\s*g\b", r"\1グラム", x) for x in rep.items)
+        self._wrote(path, line, f"Ray：食事ログ {rep.day.isoformat()} {'・'.join(rep.items)}", old=old)
+        today = self.now().date()
+        said = f"食事ログに、{what}を書きました。"
+        got = meals.answer(root, rep.day, today) if rep.day == today else None
+        if got:
+            said = got[0].replace("\n", "\n" + said, 1) if got[0].startswith("@画面") else said + got[0]
+        return Done(said, {"file": meals.LOG, "line": line})
+
+    # --- 今日の残りのカロリー（読むだけ） ---
+    def _meals(self, s: dict) -> Done | None:
+        from . import meals
+        got = meals.answer(Path(self.cfg["cmd_dir"]), dt.date.fromisoformat(s["date"]), self.now().date())
+        if not got:
+            return None  # 食事ログ・目安が無い：AI に任せる
+        return Done(got[0], got[1])
+
     @staticmethod
     def _screen(rng: str, day: dt.date, events: list[dict]) -> str:
         hl = [f"{e['date']} {e['start']}" if e.get("start") else e["title"] for e in events[:SPEAK_EVENTS]]
         return "@画面 calendar " + json.dumps({"range": rng, "date": day.isoformat(), "highlight": hl}, ensure_ascii=False) + "\n"
 
     # --- 取り消し ---
-    def _wrote(self, path: Path, line: str, message: str) -> None:
-        self.last = (path, line, self.clock())
+    def _wrote(self, path: Path, line: str, message: str, old: str | None = None) -> None:
+        """old：書き換えた行の、前の中身（取り消すと戻す）。None なら足した行（取り消すと消す）"""
+        self.last = (path, line, self.clock(), old)
         self.push(self.cfg, path, message)
 
     def undo(self) -> Done | None:
         if not self.last or self.clock() - self.last[2] > UNDO_SEC:
             return None  # Ray が足したものではない：Claude に任せる
-        path, block, _ = self.last
+        path, block, _, old = self.last
         text = path.read_text(encoding="utf-8")
+        if old is not None:  # 書き換えた行：前の中身に戻す
+            lines = text.split("\n")
+            if block not in lines:
+                self.last = None
+                return Done("さっき書いた行が見つからなかったので、何も戻していません。", {"name": "undo", "skipped": "missing"})
+            i = len(lines) - 1 - lines[::-1].index(block)
+            lines[i] = old
+            path.write_text("\n".join(lines), encoding="utf-8")
+            self.last = None
+            self.push(self.cfg, path, f"Ray：取り消し {path.name}")
+            return Done("さっき書いたところを元に戻しました。", {"name": "undo", "file": path.name, "line": block})
         for line in reversed(block.split("\n")):
             text = remove_last(text, line)
             if text is None:

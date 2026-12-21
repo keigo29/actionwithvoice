@@ -388,12 +388,15 @@ def run(cfg: dict) -> None:
     assistant.push = remote.push
     assistant.routine = Routine(cfg, assistant)
     assistant.routine.start(timers_only=True)
+    from . import phonewake
+    wake = phonewake.start(cfg, assistant, remote.audio)  # iPhone の画面を開いている間も、呼び名で呼べる
     serve(hub, s["port"], host=s["listen"],
           on_notify=assistant.notify if cfg["notify"]["enabled"] else None, notify_cfg=cfg["notify"],
           remote={"token": s["token"], "ask": remote.ask, "stop": remote.stop, "audio": remote.audio,
                   "log": talk.since, "brains": getattr(brain, "choices", None), "chats": remote.chats,
                   "tasks": remote.tasks, "views": Views(cfg), "push": remote.push,
                   "voice": voice.get if voice else None, "sfx": lambda name: sounds.paths.get(name), "volume": sounds.volume,
+                  "wake": wake.feed if wake else None,
                   **extra},
           vision=vision, chat=cfg["ui"].get("chat_dir"))
     print(f"Ray（サーバー）を起動しました：http://{s['listen']}:{s['port']}/  （iPhone では tailscale serve の https のアドレスで開く）")

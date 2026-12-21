@@ -2173,6 +2173,9 @@ const REMOTE = !!window.RAY_REMOTE;
 let latest = null, lastUtter = null, lastCut = 0, nowUtter = null, pumping = false, listening = false;
 let micState = "off", heard = "", micError = "", micErrorT = 0, linked = true;
 const utterQ = [];
+/* 呼び名で呼ぶ（2026-12-21）：画面を開いている間、マイクの音を Mac に送り、Mac が呼び名を聞き分ける（phonewake.py）。
+   Ray が話している・考えている間、押して話している間、カメラモードの間は送らない。stream があれば聞いている */
+const WAKE = { want: !!window.RAY_WAKE, stream: null, live: false, start() {}, stop() {} };
 function show(quiet) {
   if (!latest) return;
   // 次の文の声を待つ間は、サーバーが先に進めた場面を出さない
@@ -2180,6 +2183,7 @@ function show(quiet) {
     : pumping || utterQ.length ? { ...latest, state: "thinking", scene: shownScene } : latest;
   // 「聞いている」は、この iPhone のマイクが動いている間だけ。サーバー側の listening（割り込みの印）は出さない
   if (micState === "on" || micState === "prep") s = { ...s, state: micState === "on" ? "listening" : s.state, text: micState === "on" ? heard || "話してください" : s.text };
+  else if (s.state === "listening" && WAKE.stream) s = { ...s, text: "話してください" };  // 呼び名で呼ばれて、続きを聞いている
   else if (s.state === "listening") s = { ...s, state: "thinking" };
   shownScene = s.scene;
   const kind = s.scene ? s.scene.kind : null;
@@ -2188,7 +2192,12 @@ function show(quiet) {
   micLine(s);
 }
 function onState(s) {
+  const was = latest ? latest.state : "idle";
   latest = s;
+  if (WAKE.live && micState === "off") {  // 呼び名で呼ばれた・聞き終えた合図は、この iPhone で鳴らす
+    if (s.state === "listening" && was !== "listening") sfx("listen");
+    else if (was === "listening" && s.state === "thinking") sfx("ack");
+  }
   if (lastUtter !== null) {  // Ray が起動し直すと番号が1から始まる。前の番号のままだと、しばらく話さなくなる
     if ((s.utter ? s.utter.id : 0) < lastUtter) lastUtter = 0;
     if ((s.cut || 0) < lastCut) lastCut = s.cut || 0;
@@ -2209,7 +2218,7 @@ const AC = window.AudioContext || window.webkitAudioContext;
 let actx = null, source = null, turn = 0, booted = false, shownKind = null, shownScene = null;
 const sounds = {};
 let granted = false;  // マイクが一度でも許可されたか。それまでは音の種類を変えない（変えると、許可の画面が出ずに断られることがある）
-function session(type) { if (!granted) return; try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) { /* 古い iOS */ } }
+function session(type) { if (!granted) return; if (type === "playback" && WAKE.stream) type = "auto"; try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) { /* 古い iOS */ } }
 async function running() {
   if (!actx) return false;
   if (actx.state !== "running") {  // 電話・マイク・ほかのアプリで止められたあと
@@ -2379,8 +2388,10 @@ function micLine(s) {
     : micState === "on" ? ["on", "mic", "聞いています"]
     : micError ? ["ng", "bad", micError]
     : s.state === "confirm" ? ["act", "ask", "確認待ち：はい／いいえ"]
+    : s.state === "listening" ? ["on", "mic", "聞いています"]
     : s.state === "speaking" ? ["act", "talk", "話しています（マイクはオフ）"]
     : s.state === "thinking" ? ["act", "wait", "考えています（マイクはオフ）"]
+    : WAKE.stream ? ["", "mic", "待機中：呼ぶか、押して話す"]
     : ["", "off", "待機中：押して話す"];
   document.body.dataset.mic = micState;
   document.body.classList.toggle("working", s.state === "thinking" || s.state === "speaking");
@@ -2397,7 +2408,7 @@ function setMic(state, error = "") {
   micState = state; listening = state !== "off";
   micError = error; clearTimeout(micErrorT);
   if (error) micErrorT = setTimeout(() => { micError = ""; show(); }, 6000);
-  if (state === "off") { heard = ""; micLevel(0); session("playback"); }
+  if (state === "off") { heard = ""; micLevel(0); session("playback"); setTimeout(() => WAKE.start(), 400); }
   if (latest) show(true); else micLine({ state: "idle" });
 }
 const MIC_WHY = { "not-allowed": "マイクが許可されていません", "audio-capture": "マイクが見つかりません", "no-speech": "聞き取れませんでした", network: "音声認識につながりません" };
@@ -2438,7 +2449,9 @@ async function record(asked, onEnd) {
 }
 function setupRemote() {
   document.body.classList.add("remote");
-  for (const ev of ["touchend", "click"]) document.addEventListener(ev, (e) => { if (!listening && !LIVE.on && !e.target.closest("#mic, #camerabtn")) unlock(); });  // 最初に触れたとき、起動の音（話すボタンなら鳴らさない）
+  for (const ev of ["touchend", "click"]) document.addEventListener(ev, (e) => {
+    if (!listening && !LIVE.on && !e.target.closest("#mic, #camerabtn")) { unlock(); WAKE.start(); }  // 最初に触れたとき、起動の音（話すボタンなら鳴らさない）。呼び名も聞き始める
+  });
   $("remote").addEventListener("submit", (e) => { e.preventDefault(); unlock(true); send($("ask").value); });
   $("stopbtn").addEventListener("click", () => { stopVoice(); post("/api/stop"); });
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -2451,6 +2464,61 @@ function setupRemote() {
     const t = `mic ${what}: ${(e && (e.name || e)) || ""} ${String((e && e.message) || "").slice(0, 60)} app=${inApp} sr=${!!SR} rec=${canRecord} perm=${perm} active=${navigator.userActivation ? navigator.userActivation.isActive : "-"} secure=${isSecureContext} top=${window === window.top} ctx=${actx ? actx.state : "-"} ses=${navigator.audioSession ? navigator.audioSession.type : "-"} ua=${navigator.userAgent}`;
     fetch("/api/diag", { method: "POST", credentials: "same-origin", headers: { "X-Ray": "1" }, body: t }).catch(() => {});
   };
+  // 呼び名を聞く：画面に触れたあと（音を鳴らせるようになってから）マイクを開き、0.25秒ずつ Mac に送る
+  let wakeStarting = false, wakeNode = null, wakeSrc = null, wakeOut = [], wakeN = 0, wakeInFlight = 0;
+  const wakeQuiet = () => {
+    const st = latest ? latest.state : "idle";
+    return micState !== "off" || !linked || nowUtter || pumping || utterQ.length > 0 || !(st === "idle" || st === "listening");
+  };
+  function wakeSend() {
+    const pcm = new Int16Array(wakeN); let at = 0;
+    for (const p of wakeOut) { pcm.set(p, at); at += p.length; }
+    wakeOut = []; wakeN = 0;
+    if (wakeInFlight > 8) return;  // 届かないときは、たまった分を捨てる
+    wakeInFlight++;
+    fetch("/api/wake", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream", "X-Ray": "1" }, body: pcm.buffer })
+      .then((r) => { if (r.status === 404) { WAKE.want = false; WAKE.stop(); } })
+      .catch(() => {}).finally(() => { wakeInFlight--; });
+  }
+  WAKE.stop = () => {
+    const had = !!WAKE.stream;
+    try { if (wakeSrc) wakeSrc.disconnect(); if (wakeNode) wakeNode.disconnect(); } catch (e) { /* つなぐ前 */ }
+    if (WAKE.stream) WAKE.stream.getTracks().forEach((t) => t.stop());
+    WAKE.stream = wakeSrc = wakeNode = null; WAKE.live = false; wakeOut = []; wakeN = 0;
+    if (had) show(true);
+  };
+  WAKE.start = async () => {
+    if (!WAKE.want || WAKE.stream || wakeStarting || document.hidden || !canRecord || !actx || micState !== "off" || LIVE.on) return;
+    wakeStarting = true;
+    try {
+      const stream = await askMic();
+      if (document.hidden || micState !== "off" || LIVE.on || !(await running())) { stream.getTracks().forEach((t) => t.stop()); return; }
+      granted = true;
+      WAKE.stream = stream;
+      stream.getTracks().forEach((t) => { t.onended = () => { if (WAKE.stream === stream) WAKE.stop(); }; });
+      wakeSrc = actx.createMediaStreamSource(stream); wakeNode = actx.createScriptProcessor(4096, 1, 1);
+      wakeNode.onaudioprocess = (e) => {
+        if (WAKE.stream !== stream) return;
+        if (LIVE.on) { WAKE.stop(); return; }  // カメラモードがマイクを使う
+        if (wakeQuiet()) { WAKE.live = false; wakeOut = []; wakeN = 0; return; }
+        WAKE.live = true;
+        const d = e.inputBuffer.getChannelData(0), k = actx.sampleRate / 16000, out = new Int16Array(Math.floor(d.length / k));
+        for (let i = 0; i < out.length; i++) {  // 16kHz に落とす（間の平均）
+          const from = Math.floor(i * k), to = Math.max(from + 1, Math.floor((i + 1) * k));
+          let sum = 0; for (let j = from; j < to; j++) sum += d[j] || 0;
+          out[i] = Math.max(-1, Math.min(1, sum / (to - from))) * 32767;
+        }
+        wakeOut.push(out); wakeN += out.length;
+        if (wakeN >= 4000) wakeSend();
+      };
+      wakeSrc.connect(wakeNode); wakeNode.connect(actx.destination);
+      session("auto");
+      show(true);
+    } catch (e) {
+      diag("wake", e);  // 断られた・使えない：次に画面に触れたときに、もう一度試す
+    } finally { wakeStarting = false; }
+  };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) WAKE.stop(); else WAKE.start(); });
   // 押した瞬間に呼ぶこと（iOS は、押した直後でないマイクの頼みを、聞かずに断ることがある）
   async function byWhisper(asked) {
     if (!canRecord || !actx) { diag("unavailable"); setMic("off", "マイクが使えません。文字で書いてください"); return; }
@@ -2521,6 +2589,7 @@ function setupRemote() {
       return;
     }
     stopVoice();
+    WAKE.stop();  // 呼び名を聞くマイクは閉じてから、押して話すマイクを開く（終わったら、また開く）
     session("auto");
     const asked = noSR && canRecord ? askMic() : null;  // 何よりも先に頼む（音を鳴らし始める前・押した直後）
     if (asked) asked.catch(() => {});

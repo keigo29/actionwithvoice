@@ -256,14 +256,9 @@ class Assistant:
 
     # --- 割り込み（キーを押した・呼ばれた） ---
     def wake_cue(self) -> None:
-        """ウェイクワードに反応した瞬間の合図（聞き直しを待たない）。止める・取り消すのは、呼び名と確かめてから"""
+        """呼び名と確かめたときの合図（「ポン」と「聞いています」）。このあと interrupt(sound=False) で止める"""
         self.sfx.play("listen")
         self.hub.set(state="listening", text="聞いています…")
-
-    def wake_cancel(self) -> None:
-        """聞き直すと呼び名ではなかった：合図を取り消して待ちに戻る"""
-        if not self.busy.is_set() and self.hub.state.get("state") == "listening":
-            self.hub.set(state="idle", text="")
 
     def interrupt(self, sound: bool = True) -> None:
         """話している途中・考えている途中でも、すぐ止めて次を聞く。sound=False は合図を鳴らし済みのとき"""
