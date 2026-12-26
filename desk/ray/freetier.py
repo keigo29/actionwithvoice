@@ -286,5 +286,10 @@ class FreeTierBrain:
         self._last_result = "ok" if answer else "handoff"
         return answer
 
+    def count(self, tier: dict) -> None:
+        """1回使ったことを数える（声で書く dictate.py など、ask を通らない頼み）"""
+        self._st(tier)["count"] += 1
+        self._save()
+
     def cancel(self) -> None:
         self._cancel.cancel()

@@ -10,10 +10,12 @@
 // - Ray の手（段階A・読むだけ）：hands_req.json が来たら、前面の窓の部品（ボタン・入力欄など）の一覧を
 //   アクセシビリティ（AX）で読み、hands_look.json に書く。除外の決まりは画面の記録と同じ。パスワード欄の中身は読まない。
 //   押す・打つはしない。部品が少ないとき（絵・PDF・キャンバス）だけ、頼まれれば Vision の文字と位置を足す
+// - 声で書く（ray/dictate.py）：type_req.json が来たら、前のアプリを答える・選んだ文を読む・⌘V で文字を入れる（ほかのキーは押さない）
 //
 // 画面収録とアクセシビリティの許可は、このアプリ（~/.ray/RayScreen.app）だけに出す。ビルドは screenlog/build.sh
 
 import AppKit
+import Carbon.HIToolbox
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -352,6 +354,124 @@ func serveHands() async {
     writeJSON(out, "hands_look.json")
 }
 
+// ---------------------------------------------------------------- 声で書く（ray/dictate.py）：前のアプリ・選んだ文・文字を入れる
+//
+// できるのは3つだけ：front（前のアプリ）・selection（選んだ文を読む）・paste（⌘V で入れる）。Enter などのキーは押さない
+// 持ち主がキーを押して話したときだけ頼みが来る。パスワード欄には入れず、選んだ文も読まない
+
+struct TypeReq: Decodable {
+    var id: String = ""
+    var ts: Double = 0
+    var op: String = ""
+    var text: String?
+    var pid: Int32?
+}
+
+func focusedElement(_ pid: pid_t) -> AXUIElement? {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.8)
+    return axElement(axAttr(app, kAXFocusedUIElementAttribute as String))
+}
+
+func isSecure(_ e: AXUIElement?) -> Bool {
+    if IsSecureEventInputEnabled() { return true }
+    guard let e else { return false }
+    return axText(e, kAXRoleAttribute as String) == "AXSecureTextField" || axText(e, kAXSubroleAttribute as String) == "AXSecureTextField"
+}
+
+/// ⌘＋1キー（V か C）だけを送る
+func command(_ key: CGKeyCode) {
+    let src = CGEventSource(stateID: .privateState)
+    for down in [true, false] {
+        let e = CGEvent(keyboardEventSource: src, virtualKey: key, keyDown: down)
+        e?.flags = .maskCommand
+        e?.post(tap: .cghidEventTap)
+    }
+}
+
+/// クリップボードの中身を全部とっておき、あとで戻す（文字だけでなく、画像なども）
+func savePasteboard() -> [NSPasteboardItem] {
+    (NSPasteboard.general.pasteboardItems ?? []).map { old in
+        let item = NSPasteboardItem()
+        for t in old.types { if let d = old.data(forType: t) { item.setData(d, forType: t) } }
+        return item
+    }
+}
+
+func restorePasteboard(_ items: [NSPasteboardItem], ifStill count: Int) {
+    let pb = NSPasteboard.general
+    guard pb.changeCount == count else { return }  // そのあいだに持ち主がコピーした：そちらを残す
+    pb.clearContents()
+    if !items.isEmpty { pb.writeObjects(items) }
+}
+
+func paste(_ text: String) {
+    let pb = NSPasteboard.general, saved = savePasteboard()
+    pb.clearContents()
+    let item = NSPasteboardItem()
+    item.setString(text, forType: .string)
+    for t in ["org.nspasteboard.TransientType", "org.nspasteboard.ConcealedType"] {  // クリップボードの履歴に残さない印
+        item.setData(Data(), forType: NSPasteboard.PasteboardType(t))
+    }
+    pb.writeObjects([item])
+    let mine = pb.changeCount
+    command(9)  // V
+    usleep(500_000)  // アプリが読み終わるまで待ってから戻す
+    restorePasteboard(saved, ifStill: mine)
+}
+
+/// 選んだ文。部品から読めないアプリでは、⌘C で写して、クリップボードを戻す
+func selection(_ e: AXUIElement?) -> String {
+    if let e {
+        let s = axText(e, kAXSelectedTextAttribute as String)
+        if !s.isEmpty { return s }
+    }
+    let pb = NSPasteboard.general, saved = savePasteboard(), before = pb.changeCount
+    command(8)  // C
+    for _ in 0..<12 where pb.changeCount == before { usleep(40_000) }
+    guard pb.changeCount != before else { return "" }
+    let s = pb.string(forType: .string) ?? ""
+    restorePasteboard(saved, ifStill: pb.changeCount)
+    return s
+}
+
+/// 何か選ばれているか（中身は読まない。長さだけ）
+func hasSelection(_ e: AXUIElement?) -> Bool {
+    guard let e, let v = axAttr(e, kAXSelectedTextRangeAttribute as String), CFGetTypeID(v) == AXValueGetTypeID() else { return false }
+    var r = CFRange()
+    return AXValueGetValue(v as! AXValue, .cfRange, &r) && r.length > 0
+}
+
+func serveType() {
+    let url = dir.appendingPathComponent("type_req.json")
+    guard let d = try? Data(contentsOf: url) else { return }
+    try? FileManager.default.removeItem(at: url)
+    guard let r = try? JSONDecoder().decode(TypeReq.self, from: d), !r.id.isEmpty, abs(now() - r.ts) < 5 else { return }
+    func reply(_ more: [String: Any]) { writeJSON(["id": r.id].merging(more) { $1 }, "type_res.json") }
+    guard let c = readControl(), now() - c.ts < 120 else { return reply(["error": "stopped"]) }
+    if screenLocked() { return reply(["error": "locked"]) }
+    guard axTrusted(prompt: false) else { return reply(["error": "no_ax_permission"]) }
+    guard let app = NSWorkspace.shared.frontmostApplication else { return reply(["error": "no_front"]) }
+    let pid = app.processIdentifier
+    if r.op == "front" { return reply(["ok": true, "pid": Int(pid)]) }
+    guard r.pid == pid else { return reply(["error": "changed"]) }  // 話し始めたときと、前のアプリがちがう
+    let focus = focusedElement(pid)
+    if isSecure(focus) { return reply(["error": "secure"]) }
+    switch r.op {
+    case "selection":
+        // 記録しないアプリ・サイト、記録を止めている間は、選んだ文も読まない（Ray の手と同じ決まり）
+        // 選ばれているかだけは返す（読めないまま、指示の言葉で上書きしないため）
+        if c.paused { return reply(["error": "paused", "selected": hasSelection(focus)]) }
+        guard let f = frontWindow(), excludedReason(f, c) == nil else { return reply(["error": "excluded", "selected": hasSelection(focus)]) }
+        reply(["ok": true, "text": String(selection(focus).prefix(4001))])
+    case "paste":
+        guard let t = r.text, !t.isEmpty else { return reply(["error": "empty"]) }
+        paste(t)
+        reply(["ok": true])
+    default: reply(["error": "unknown"])
+    }
+}
+
 /// 眠る。そのあいだも 0.25 秒ごとに Ray の手の頼みを見る
 func nap(_ sec: Double) async {
     let end = now() + sec
@@ -383,6 +503,8 @@ struct RayScreen {
         }
 
         axOK = axTrusted(prompt: false)
+        // 声で書く：画面を読んでいる途中でも待たせないよう、別の糸で見る
+        Thread.detachNewThread { while true { autoreleasepool { serveType() }; usleep(80_000) } }
         var interval = 5.0
         var lastSig: [CGWindowID: [UInt8]] = [:]
         var changedRun = 0

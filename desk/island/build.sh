@@ -1,5 +1,5 @@
 #!/bin/sh
-# RayIsland.app（右の端に出る Ray の小さな窓）を作る。置き場所は ~/.ray/RayIsland.app（変えるときは1つめの引数）
+# RayIsland.app（上のまん中に出る Ray の小さな窓）を作る。置き場所は ~/.ray/RayIsland.app（変えるときは1つめの引数）
 # 許可は要らない（カーソルの位置を見るだけ。キーの入力は見ない）
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

@@ -174,6 +174,10 @@ class PushToTalk:
         self.q: queue.Queue = queue.Queue()
         self.pressed = False      # キーの側（押した・離したの重なりを捨てる）
         self.recording = False    # 片づける側
+        self.mode = "ask"         # 録っているもの：ask（Ray に頼む）／ dictate（声で書く）
+        self.dictate = None       # dictate.Dictator。使わなければ None
+        self.held = False         # 声で書くキーを押している間（キーの側）
+        self.max_dictate = 120.0
         threading.Thread(target=self._loop, daemon=True).start()
 
     def press(self) -> None:
@@ -186,33 +190,87 @@ class PushToTalk:
             self.pressed = False
             self.q.put("release")
 
+    # 声で書く（右 ⌘ を押している間）。録音は「頼む」と同じ糸・同じマイクで順に片づける
+    def write_press(self) -> None:
+        if self.dictate and not self.held:
+            self.held = True
+            self.q.put("write")
+
+    def write_release(self) -> None:
+        if self.held:
+            self.held = False
+            self.q.put("write_end")
+
+    def other_key(self) -> None:
+        """押している間に、ほかのキーが来た（⌘C など）：書き取りではないので捨てる"""
+        if self.held:
+            self.held = False
+            self.q.put("write_cancel")
+
+    def write_switch(self, d: dict) -> dict:
+        """上のまん中の窓の「声で書く」：{"on": true} で始め、false で終えて入れる。{"cancel": true} で捨てる"""
+        on = d.get("on") is True
+        if d.get("ask") is True:  # 窓の「話す」：Ray に頼む（話すキーと同じ）
+            self.press() if on else self.release()
+            return {"ok": True, "on": on}
+        self.q.put("write" if on else "write_cancel" if d.get("cancel") is True else "write_end")
+        return {"ok": True, "on": on}
+
+    def _drop(self) -> None:
+        self.recording = False
+        self.recorder.stop()
+        self.dictate.cancel()
+
     def _loop(self) -> None:
         import queue
 
         while True:
+            hold = self.max_dictate if self.mode == "dictate" else self.max_hold
             try:
-                ev = self.q.get(timeout=self.max_hold if self.recording else None)
+                ev = self.q.get(timeout=hold if self.recording else None)
             except queue.Empty:
-                print(f"キーを離したのが届かないので、{self.max_hold:.0f}秒で区切りました")
-                self.pressed = False
-                ev = "release"
+                print(f"キーを離したのが届かないので、{hold:.0f}秒で区切りました")
+                if self.mode == "dictate":
+                    self.held, ev = False, "write_end"
+                else:
+                    self.pressed, ev = False, "release"
             if self.stuck_file is not None:
                 import faulthandler
 
                 faulthandler.dump_traceback_later(self.stuck_sec, file=self.stuck_file)
             try:
-                print(f"（キー：{'押した' if ev == 'press' else '離した'}）")
+                writing = self.recording and self.mode == "dictate"
+                if ev in ("press", "release"):
+                    print(f"（キー：{'押した' if ev == 'press' else '離した'}）")
+                if ev == "press" and writing:  # 声で書いている途中で、Ray に頼むキー：頼むほうを優先
+                    self._drop()
                 if ev == "press" and not self.recording:
                     self.assistant.interrupt()
                     self.recorder.start()
-                    self.recording = True
-                elif ev == "release" and self.recording:
+                    self.recording, self.mode = True, "ask"
+                elif ev == "release" and self.recording and self.mode == "ask":
                     self.recording = False
                     self.assistant.submit_audio(self.recorder.stop())
+                elif ev == "write" and not self.recording and self.dictate:
+                    if self.assistant.hub.state.get("state") == "speaking":  # Ray の声を書き取らない
+                        self.assistant.interrupt(sound=False)
+                        self.assistant.hub.set(state="idle", text="")
+                    self.recorder.start()
+                    self.recording, self.mode = True, "dictate"
+                    self.dictate.begin()
+                elif ev == "write_end" and writing:
+                    self.recording = False
+                    self.dictate.finish(self.recorder.stop())
+                elif ev == "write_cancel" and writing:
+                    self._drop()
             except Exception as e:  # マイクのエラーで、キーの受け付けまで止めない
                 print(f"録音のエラー：{e}")
                 self.recording = False
-                self.assistant.hub.set(state="idle", text="")
+                if ev.startswith("write") and self.dictate:
+                    self.dictate.cancel()
+                    self.dictate.show("error", "マイクを使えませんでした")
+                else:
+                    self.assistant.hub.set(state="idle", text="")
             finally:
                 if self.stuck_file is not None:
                     faulthandler.cancel_dump_traceback_later()
@@ -473,6 +531,16 @@ def run(cfg: dict, use_ui: bool) -> None:
 
     ptt = PushToTalk(assistant, recorder, stuck_file=log)
     is_hotkey = key_matcher(cfg["hotkey"])
+    is_write = lambda key: False  # noqa: E731
+    dc = cfg.get("dictate", {})
+    if dc.get("enabled", True) and dc.get("key") and dc["key"] != cfg["hotkey"]:  # 声で書く（どのアプリでも）
+        from .dictate import Dictator
+        assistant.dictator = ptt.dictate = Dictator(cfg, hub, free=getattr(brain, "free", None), sfx=sfx)
+        ptt.max_dictate = float(dc.get("max_sec", 120))
+        is_write = key_matcher(dc["key"])
+        if show:
+            local["dictate"] = ptt.write_switch
+        print(f"「{dc['key']}」キーを押している間に話すと、いま使っているアプリに書き込みます")
 
     listener = None
 
@@ -487,11 +555,17 @@ def run(cfg: dict, use_ui: bool) -> None:
                 print(f"キーの組み合わせを見られませんでした：{e}")
 
     def on_press(key):
+        if is_write(key):
+            ptt.write_press()
+        else:
+            ptt.other_key()
         if is_hotkey(key):
             ptt.press()
         feed(key, True)
 
     def on_release(key):
+        if is_write(key):
+            ptt.write_release()
         if is_hotkey(key):
             ptt.release()
         feed(key, False)
@@ -550,13 +624,13 @@ def screen_switch(sl, d: dict) -> dict:
 
 
 def start_island(cfg: dict, run=subprocess.run) -> bool:
-    """RayIsland（右の端に出る小さな窓。ほかのアプリの上・カーソルのある画面に出る）。desk/island/build.sh で作る"""
+    """RayIsland（上のまん中に出る小さな窓。ほかのアプリの上・カーソルのある画面に出る）。desk/island/build.sh で作る"""
     app = Path(cfg["ui"].get("island_app", "~/.ray/RayIsland.app")).expanduser()
     if not (app / "Contents" / "MacOS" / "RayIsland").exists():
         return False
     # すでに動いていれば open は何もしない（Ray を起動し直しても2つにならない）
     run(["open", "-g", str(app), "--args", "--port", str(cfg["ui"]["port"])], capture_output=True, timeout=10)
-    print("右の端にカーソルを置くと、Ray の小さな窓が出ます（RayIsland）")
+    print("画面の上のまん中にカーソルを置くと、Ray の小さな窓が出ます（RayIsland）")
     return True
 
 

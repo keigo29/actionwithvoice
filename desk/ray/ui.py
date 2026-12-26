@@ -431,6 +431,13 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 else:
                     self._json(200, fn(d if isinstance(d, dict) else {}))
                 return
+            if path == "/api/dictate":  # 声で書く：始める・終わる（RayIsland の「声で書く」）{"on": true/false}
+                try:
+                    d = json.loads(body.decode("utf-8") or "{}")
+                except (UnicodeDecodeError, ValueError):
+                    d = {}
+                self._json(200, to["dictate"](d if isinstance(d, dict) else {}))
+                return
             if path == "/api/gesture":  # 手で操作するモードの入り切り（画面の G キー・手が見えなくなったとき）
                 try:
                     d = json.loads(body.decode("utf-8") or "{}")
@@ -571,6 +578,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             live_paths += ("/api/gesture",) if local and local.get("gesture") else ()
             live_paths += ("/api/timer",) if local and local.get("timer") else ()
             live_paths += ("/api/screen",) if local and local.get("screen") else ()
+            live_paths += ("/api/dictate",) if local and local.get("dictate") else ()
             chats_path = (path == "/api/chats" or path.startswith(("/api/chats/", "/api/view/", "/api/push/")))
             if local and not remote and (chats_path or path in ("/api/ask", "/api/stop", "/api/image", "/api/restart", "/api/quit") + live_paths):
                 self._local_post(path)

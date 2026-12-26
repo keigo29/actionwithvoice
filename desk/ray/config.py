@@ -21,6 +21,10 @@ DEFAULTS: dict = {
     # 聞き取りモード（「ずっと聞いて」）：キーもウェイクワードも使わずに、話すたびに聞き取って答える。声は Mac の中で文字にする
     # idle_minutes：だれも話さないと終わる分。name：空なら全部に答える。「レイ」にすると、その名前が入った話だけに答える
     "listen": {"enabled": True, "idle_minutes": 10, "silence_sec": 1.0, "max_sec": 30, "threshold": 500, "name": ""},
+    # 声で書く（dictate.py）：key を押している間に話すと、整えた文を、いま使っているアプリのカーソルの所に入れる
+    # polish：学習に使わない無料枠（no_training = true）で句読点などを仕上げる。words：聞き違いを直す辞書（聞こえた言葉 = 書く言葉）
+    "dictate": {"enabled": True, "key": "cmd_r", "polish": True, "min_chars": 12, "max_chars": 1500, "timeout": 6,
+                "max_sec": 120, "words": {}},
     # 頭（Groq・Gemini・Claude・Codex など）が切り替わっても話を引き継ぐ：Claude と Cmd の Codex の答えも、
     # 問いと答えのどちらにも持ち主のデータらしいもの（予定・お金・体・人の名前など）がなければ、外の無料枠に渡す（2026-12-14）
     "share_answers": True,
@@ -297,7 +301,7 @@ DEFAULTS: dict = {
     # theme：画面の見た目。neon（暗い背景・オレンジの光）／blueprint（明るい設計図風）
     # browser：起動時に画面を開くブラウザ（Mac のアプリ名。"Safari"・"Google Chrome" など）。"" ならふだん使うブラウザ
     "ui": {"enabled": True, "port": 8765, "open_browser": True, "usage": True, "theme": "blueprint", "browser": "Safari",
-           "island": True, "island_app": "~/.ray/RayIsland.app",  # 右の端に出る小さな窓（desk/island/build.sh で作る）。false で出さない
+           "island": True, "island_app": "~/.ray/RayIsland.app",  # 上のまん中に出る小さな窓（desk/island/build.sh で作る）。false で出さない
            "chat_dir": "~/RayChat",  # チャットの Ray（RayChat のクローン）。/chat で出す
            "chats_dir": "",  # RayChat のチャットを残す場所。空なら Cmd の Data/ray/chats（コミットする。2026-12-12 から）
            "ray_dir": "~/.ray"},  # Cmd に入れないもの（通知の鍵・頼みごとの記録・リマインダー）

@@ -980,6 +980,9 @@ class Assistant:
     def _listen_ready(self) -> bool:
         """いま聞いてよいか（Ray が話している・考えている・カメラモードの間は聞かない）"""
         working = self.worker is not None and self.worker.is_alive()
+        writing = getattr(self, "dictator", None)
+        if writing is not None and writing.active.is_set():
+            return False  # 声で書いている間は、頼みとして聞かない
         return (not self.busy.is_set() and not working and self.speaker.wait(timeout=0)
                 and not (self.live and getattr(self.live, "active", False))
                 and self.hub.state.get("state") in ("idle", "confirm", "listening"))
