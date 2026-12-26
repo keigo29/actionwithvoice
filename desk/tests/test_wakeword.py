@@ -1,5 +1,6 @@
 """呼び名「レイ」のモデルを Kaggle で作る（ray/wakeword.py・kagglerun の wakeword）"""
 
+import importlib.util
 import json
 import subprocess
 import tempfile
@@ -9,6 +10,8 @@ from unittest import mock
 
 from ray import kagglerun, wakeword
 from tests.test_intent import make_cfg
+
+HAS_NUMPY = importlib.util.find_spec("numpy") is not None
 
 
 class ClipJobsTest(unittest.TestCase):
@@ -28,6 +31,7 @@ class ClipJobsTest(unittest.TestCase):
         self.assertEqual(wakeword.neg_text("変な名前"), "変な名前")
 
 
+@unittest.skipUnless(HAS_NUMPY, "numpy が無い（CI）")
 class CheckOnnxTest(unittest.TestCase):
     def test_rejects_missing_big_and_broken(self):
         with tempfile.TemporaryDirectory() as d:
@@ -51,6 +55,7 @@ class ChooseTest(unittest.TestCase):
             wakeword.choose({})
 
 
+@unittest.skipUnless(HAS_NUMPY, "numpy が無い（CI）")
 class VoiceTest(unittest.TestCase):
     """持ち主の声：録る・切り出す・5回に1回は上げずに試験へ（2026-12-17）"""
 
