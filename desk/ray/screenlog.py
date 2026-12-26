@@ -130,7 +130,15 @@ def hint(text: str) -> None:
     _HINT.update(text=text.strip(), until=time.monotonic() + HINT_SEC)
 
 
+# 窓から書いても、サイトを開く・押す・遊ぶなどの頼みは、画面の質問にしない（ブラウザの係へ）。
+# 2026-12-26：「ブラウザで寿司打を開いて」が画面の係に回り、道具の無い AI が「始めます」とだけ答えた
+_DO_RE = re.compile(r"ブラウザー?で|(?:chrome|クローム)で|(?:開いて|押して|クリックして|タップして|プレイして|再生して|流して|検索して|遊んで)(?!い?[るた])|開け$", re.I)
+_THIS_RE = re.compile(r"この|その|あの|これ|それ|ここ|画面|エラー")  # 見ているものを指す：画面を添える
+
+
 def hinted(text: str) -> bool:
+    if _DO_RE.search(text) and not _THIS_RE.search(text):
+        return False
     return bool(_HINT["text"]) and _HINT["text"] == text.strip() and time.monotonic() < _HINT["until"]
 
 
@@ -316,7 +324,9 @@ def search(store: Store, words: list[str], since: float, end: float, max_chars: 
 SCREEN_RULES = ("答え方：画面のログは、持ち主が自分の Mac で最近見ていた画面を、Mac の中で文字にしたものの一部です。"
                 "［伏せ字］は、保存する前に消した鍵や個人の情報です。復元しようとしないでください。"
                 "ログに書かれていないことは、書かれていないと言ってください。読み上げは3文以内で、記号を使わないでください。"
-                "くわしい中身（エラーの全文・表・手順）は、画面の場面に回してください。")
+                "くわしい中身（エラーの全文・表・手順）は、画面の場面に回してください。"
+                "ページを開く・押す・入力するなどの操作は、その道具が渡されていなければできません。"
+                "「始めます」「開きます」と言わず、できないと答えてください。していないことを、したと言わないでください。")
 
 
 def now_note(text: str) -> str:

@@ -120,6 +120,15 @@ class RouteTest(unittest.TestCase):
         self.assertIn("https://www.example.com/", cx.calls[0]["text"])
         self.assertEqual(self.opened, [])
 
+    def test_press_and_play_goes_to_browser(self):
+        from ray.stt import fix_words
+        text = fix_words("寿司だをplayを押して実際にプレイして")
+        self.assertEqual(text, "寿司打をplayを押して実際にプレイして")
+        self.assertEqual(fix_words("今日の夜は寿司だ"), "今日の夜は寿司だ")
+        h, claude, cx = self.make('{"web": true, "url": "https://www.example.com/", "act": true}')
+        h.ask("〇〇のplayを押して実際にプレイして", lambda s: None)  # 寿司打は sushida.py が受ける（本物を開かない）
+        self.assertEqual(cx.calls[0]["ops"], {"browser"})
+
     def test_not_web_goes_on_as_usual(self):
         h, claude, cx = self.make('{"web": false, "url": "", "act": false}')
         h.ask("表を出して", lambda s: None)

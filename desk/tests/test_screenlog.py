@@ -66,6 +66,17 @@ class QueryTest(unittest.TestCase):
         finally:
             screenlog._HINT.update(text="", until=0.0)
 
+    def test_browser_request_from_window_is_not_a_screen_question(self):
+        try:
+            for q in ["ブラウザで寿司打を開いて", "寿司打をplayを押して実際にプレイして", "YouTubeを開いて"]:
+                screenlog.hint(q)
+                self.assertFalse(screenlog.wants(q), q)
+            for q in ["このエラーをブラウザで調べて", "いま開いているのは何？", "要約して", "このボタンを押していい？"]:
+                screenlog.hint(q)
+                self.assertTrue(screenlog.wants(q), q)
+        finally:
+            screenlog._HINT.update(text="", until=0.0)
+
     def test_recent_screen_question_takes_latest_windows(self):
         words, _, _ = screenlog.query_of("最近の画面を見て気になったことは?", dt.datetime(2026, 12, 15, 22, 8))
         self.assertEqual(words, [])  # 「最近」「画面」で探すと何も当たらない：直近の窓をそのまま渡す

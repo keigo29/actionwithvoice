@@ -20,6 +20,8 @@ class PcOpsTest(unittest.TestCase):
         self.assertIn("--mcp-config", cmd)
         self.assertIn("--strict-mcp-config", cmd)
         self.assertIn("mcp__playwright__browser_click", cmd)
+        self.assertIn("mcp__playwright__browser_mouse_click_xy", cmd)  # 絵の中のボタン
+        self.assertNotIn("mcp__playwright__browser_mouse_drag_xy", cmd)
         deny = cmd[cmd.index("--disallowedTools"):]
         self.assertIn("mcp__playwright__browser_run_code_unsafe", deny)
 
@@ -36,7 +38,7 @@ class CodexBrowserTest(unittest.TestCase):
         self.assertIn("--cdp-endpoint", flags)
         # 写真・記録は Cmd（作業フォルダ）の外に置く。置き場がないと Cmd に .playwright-mcp/ ができてコミットされていた
         self.assertIn("--output-dir", flags)
-        out = pcops.output_args(c)[1]
+        out = pcops.output_args(c)[-1]
         self.assertTrue(out.endswith("/.ray/playwright") and not out.startswith("~"), out)
         self.assertIn('default_tools_approval_mode="approve"', flags)
         tools = next(x for x in cmd if x.startswith("mcp_servers.playwright.enabled_tools="))

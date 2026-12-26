@@ -537,7 +537,8 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 return
             try:
                 d = json.loads(body.decode("utf-8"))
-                text = str(d.get("text") or "").strip()
+                from .stt import fix_words
+                text = fix_words(str(d.get("text") or "").strip())
                 chat = d.get("chat") is True    # チャットの画面（RayChat）から：チャット用の書き方・振り分け
                 quiet = d.get("quiet") is True  # 声にせず、文字だけで答える
                 pick = str(d.get("pick") or "")

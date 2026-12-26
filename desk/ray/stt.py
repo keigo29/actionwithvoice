@@ -19,12 +19,19 @@ HALLUCINATIONS = [
 
 
 # ヒントの言葉（家計）に引っぱられた聞き違いを直す。「近くの家計ラーメン」が家計の話として Codex に回った（2026-12-21）
-FIXES = [(re.compile(r"家計(?=ラーメン|ラメン|らーめん)"), "家系")]
+FIXES = [(re.compile(r"家計(?=ラーメン|ラメン|らーめん)"), "家系"),
+         (re.compile(r"寿司だ(?=を|で遊|の?(?:サイト|ゲーム|ページ))"), "寿司打")]  # タイピングのゲーム（2026-12-26）
+
+
+def fix_words(text: str) -> str:
+    """聞き違い・変換の間違いを直す（書いて頼んだ文にも使う）"""
+    for pat, good in FIXES:
+        text = pat.sub(good, text)
+    return text
 
 
 def clean_transcript(text: str) -> str:
-    for pat, good in FIXES:
-        text = pat.sub(good, text)
+    text = fix_words(text)
     text = re.sub(r"\[[^\]]*\]|\([^)]*\)", "", text)  # [音楽] (拍手) など
     text = re.sub(r"\s+", " ", text).strip()
     bare = re.sub(r"[。、！？!?.\s]", "", text)

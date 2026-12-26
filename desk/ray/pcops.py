@@ -22,7 +22,7 @@ BROWSER_RE = re.compile(
 
 # 使わせる道具。ページの中でコードを実行するもの・PC のファイルを送るものは入れない
 BROWSER_TOOLS = [f"mcp__playwright__browser_{n}" for n in (
-    "navigate", "navigate_back", "snapshot", "take_screenshot", "click", "hover", "type", "fill_form",
+    "navigate", "navigate_back", "snapshot", "take_screenshot", "click", "mouse_click_xy", "resize", "hover", "type", "fill_form",
     "select_option", "press_key", "wait_for", "tabs", "handle_dialog", "close")]
 BROWSER_DENY = [f"mcp__playwright__browser_{n}" for n in ("evaluate", "run_code_unsafe", "file_upload", "drop")]
 
@@ -31,6 +31,15 @@ BROWSER_PROMPT = """
 - Ray 専用の Chrome を操作する。開いたままなので、前の続きは、まず画面を読んで（snapshot）確かめる
 - 曲や動画を流す頼みは、再生ボタンを押したあと、もう一度画面を読んで（snapshot）、再生中（一時停止のボタンが出ている・時間が進んでいる）かを確かめてから答える。止まっていたら、もう一度再生ボタンを押す。それでも流れなければ、何が出ているか（ログインの画面・広告・自動再生の止め）を言う
 - 「〇〇のページを出して」でアドレスが分からないときは、https://www.google.com/search?q=〇〇 を開いて、公式らしいものを選んで開く。開いたら、どのページを開いたかを1文で言う
+- ゲームや地図のように、中身が絵で描かれていてボタンが snapshot に出ないときの押し方：
+  1. resize で 1600×1200 に広げ、wait_for で8秒待つ（窓が小さいと、ボタンが外に切れる）
+  2. take_screenshot で写真を撮り、snapshot（boxes=true）でいちばん外の box の幅を見る。写真の横幅 ÷ その幅 が比（およそ1か2に丸める）
+  3. 写真で見たボタンのまん中の位置を、比で割って mouse_click_xy で押す（比が2なら、写真の (750, 727) は x=375, y=363）
+  4. もう一度写真を撮り、画面が変わったかを確かめる。変わらなければ比を計算し直す。当てずっぽうで何度も押さない
+  5. 頼みが「始める・遊ぶ」なら、始まるまで続ける（コースなどは、言われていなければ初めに選ばれているもの）。始まった画面を写真で確かめて答える。文字を打つゲームを代わりに打ち続けることはしない
+- 広告は押さない。押す位置が広告の近くか、はっきりしないときは押さない。別のタブが開いてしまったら、そのタブだけを閉じる
+- 位置で押すときも、下の「押す前に聞く」決まりは同じ。何のボタンか読み取れなければ押さない
+- ページの注意書き（「WebGL 対応のブラウザが必要」など）が出ているだけで、動かないと決めない。写真で確かめる
 - 送信、購入、予約、申し込み、削除、投稿、解約など、取り消しにくいボタンを押す前、Enter で送る前は、必ず「確認です。」で聞く。何をどこに送るかを言う。持ち主が「はい」と言うまで押さない
 - パスワード、カード番号、口座番号、暗証番号、認証コードは入力しない。ログインは持ち主にこの Chrome でしてもらう
 - 氏名、住所、電話番号、メールは、持ち主がその頼みで言ったか、入力してよいと言ったものだけ入れる
@@ -119,12 +128,16 @@ def codex_wanted(cfg: dict, ops: set[str]) -> bool:
 
 def output_args(cfg: dict) -> list[str]:
     """Playwright の写真・記録の置き場。決めないと作業フォルダ（Cmd）に .playwright-mcp/ を作り、
-    Ray がそれをコミットしていた（2026-12-15）"""
-    return ["--output-dir", str(Path(cfg["browser"].get("output_dir") or "~/.ray/playwright").expanduser())]
+    Ray がそれをコミットしていた（2026-12-15）。
+    vision：絵の中のボタンを位置で押す道具（mouse_click_xy）を出す（2026-12-26：寿司打のスタートを押せなかった）"""
+    return ["--caps=vision", "--output-dir", str(Path(cfg["browser"].get("output_dir") or "~/.ray/playwright").expanduser())]
 
 
 def codex_args(cfg: dict, ops: set[str]) -> tuple[str, list[str]]:
     """codex exec に足すもの：（指示の文, -c の引数）。ブラウザだけ（VS Code は Claude のまま）"""
+    if "mail" in ops:  # メールの下書き：宛先を調べるためのウェブ検索だけを足す（ブラウザの道具は載せない）
+        from .mail import PROMPT
+        return PROMPT, ["-c", 'web_search="live"']
     if "browser" not in ops:
         return "", []
     args = mcp_args(cfg)

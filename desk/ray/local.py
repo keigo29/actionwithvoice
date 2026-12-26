@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import hours, intent, news, pcops, progress, quickweb, recall, screenlog, visuals, waiting
+from . import hours, intent, mail, news, pcops, progress, quickweb, recall, screenlog, sushida, visuals, waiting
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .aider import AiderBrain
@@ -1025,7 +1025,7 @@ class HybridBrain:
     # ------------------------------------------------------------ 振り分け（段の表）
     # ask() は、下の STAGES を上から順に試すだけ。段は答え（Result）か None（次の段へ）を返す。
     # 段ごとに「受ける条件・渡してよいやり取り・だめなら次」を、その段の関数の先頭に書く（2026-12-12 に ask() を分けた）
-    STAGES = ("_stage_screen", "_stage_browser", "_stage_photo", "_stage_pick", "_stage_money_report", "_stage_code", "_stage_codex_continue", "_stage_light",
+    STAGES = ("_stage_sushida", "_stage_mail", "_stage_screen", "_stage_browser", "_stage_photo", "_stage_pick", "_stage_money_report", "_stage_code", "_stage_codex_continue", "_stage_light",
               "_stage_opencode", "_stage_aider", "_stage_safe_cmd", "_stage_codex_cmd", "_stage_claude_resting")
 
     def ask(self, text: str, on_text: Callable[[str], None], session_id: str | None = None,
@@ -1098,6 +1098,55 @@ class HybridBrain:
 
     def _cut(self, by: str) -> Result:
         return Result(answer="", session_id=self.conv, is_error=True, by=by)
+
+    def _stage_sushida(self, t: "Turn") -> Result | None:
+        """「寿司打をプレイして」：AI を使わず、お題を Mac の中で読んで打つ（sushida.py）。「止めて」で止まる。
+        開けなかったときは、エラーを言って終わる（AI に回しても打てないため）"""
+        if t.confirmed or not self.cfg.get("browser", {}).get("enabled", True) or not sushida.wants(t.text):
+            return None
+        t.on_text("寿司打を開いて、打ちます。")
+        progress.step("寿司打を開いています")
+        try:
+            played, answer = sushida.run(self.cfg, t.text, self.cut)
+        except Exception as e:  # noqa: BLE001
+            print(f"寿司打を遊べませんでした：{type(e).__name__}：{e}")
+            answer = "寿司打を開けませんでした。Chrome の拡張機能とつながっているか確かめてください。"
+        else:
+            print(f"（寿司打：{played.words}語・{played.keys}文字）")
+        if self.cut.is_set():
+            return self._cut("local")
+        t.on_text(answer)
+        return self._done(t.text, answer, "local")
+
+    def _stage_mail(self, t: "Turn") -> Result | None:
+        """メールの下書き（mail.py）：Codex（Cmd）が宛先を調べ、候補を見せて確かめてから、Gmail の新規作成の画面を開く。送らない
+        直前がこの係の問いかけなら、その返事もここで受ける。だめなら次の段へ"""
+        last = self.history[-1] if self.history else None
+        going = bool(last and last[1] == getattr(self, "mail_asked", None) and mail.replies(t.text))
+        if t.confirmed or not (mail.wants(t.text) or going) or not self._codex_cmd_ready():
+            return None
+        t.tried_cmd, t.cut_by = True, "codex"
+        data = screenlog.context(t.screen, t.screen_note, t.screen_chat) if t.screen and re.search(r"この|その|これ|画面", t.text) else ""
+        draft: list[dict] = []
+
+        def say(s: str) -> None:
+            s, d = mail.take(s)
+            if d:
+                draft[:] = [d]
+            if s:
+                t.on_text(s)
+        res = self._ask_codex(t.text, say, t.everything, why="mail", where="cmd", data=data, ops={"mail"})
+        self.mail_asked = None
+        if not res:
+            return None
+        res.answer = mail.take(res.answer)[0] or "下書きを開きます。"
+        res.spoken = [x for x in (mail.take(x)[0] for x in res.spoken or []) if x] or [res.answer]
+        self.history[-1] = (t.text, res.answer + (f"\n（下書きの宛先：{draft[0]['to']}）" if draft else ""), "codex_cmd")
+        if not draft:
+            self.mail_asked = self.history[-1][1]  # 宛先の確かめ中：次の返事もこの係が受ける
+        elif not self.cut.is_set() and not quickweb.open_url(self.cfg, mail.compose_url(draft[0])):
+            t.on_text("ブラウザで下書きを開けませんでした。")
+        return res
 
     def _stage_screen(self, t: "Turn") -> Result | None:
         """画面のことを聞いている（共同操作モード）：探した断片を付けて Codex（Cmd）へ。だめなら Claude（外の段には回さない）
@@ -1624,13 +1673,15 @@ class HybridBrain:
         self.codex_ops = set(ops or ())  # 「はい」などの続きも、同じ道具で受ける
         # 長くかかるときの「まだ調べています」は、app の待ちの係が言う（waiting.py。どの AI でも同じ）
         # 「書き換えが必要な頼みでした」は次へ回す合図。読み上げない（2026-12-09：声に出ていた）
-        say = lambda t: None if "書き換えが必要な頼みでした" in t else on_text(t)  # noqa: E731
+        say = lambda t: None if "書き換えが必要な頼みでした" in t else on_text(t.replace("؟", "？"))  # noqa: E731
         res = self.codex.ask(text, say, history=history[-n:] if n else [], where=where, data=data, **kw)
         if getattr(self.codex, "limited", False):
             self.codex_limited_at = self.clock()
             print("Codex が上限を返しました（しばらく Codex は起こさず、Claude に回します）")
         if res.is_error or not res.answer:
             return None
+        res.answer = res.answer.replace("؟", "？")  # Codex がアラビア語の「？」を書くことがある（2026-12-26）
+        res.spoken = [x.replace("؟", "？") for x in res.spoken or []]
         if res.answer.replace(" ", "").replace("　", "").lstrip().startswith((HANDOFF, HANDOFF.replace("@", "＠"))):
             print("（Codex が「@クロード」と返しました。Claude に回します）")
             return None  # 回す合図は答えではない：読み上げずに Claude へ（2026-12-07）

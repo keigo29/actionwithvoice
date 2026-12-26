@@ -1025,6 +1025,8 @@ python3 -m unittest discover -s tests -t .   # マイク・スピーカーなし
 | `ray/usage.py` | 画面の右下に出す、Claude（Pro の5時間枠・1週間枠の残り％）と Gemini（無料枠の残り回数）。`[ui] usage = false` で消せる |
 | `ray/scenes.py` | 返事を `@画面` の行で場面に分ける |
 | `ray/visuals.py` | 場面の絵のデータを Cmd から作る（カレンダー・やること・習慣など） |
+| `ray/sushida.py` | 「寿司打をプレイして」：お題のローマ字を Mac の中（Vision）で読んで打つ（AI は使わない。「高級」「お手軽」でコース、「止めて」で止まる。広告と登録は押さない） |
+| `ray/mail.py` | 「メールの下書きを作って」：宛先が分からなければ Cmd とウェブの公式ページで調べ、出どころを見せて確かめてから、Gmail の新規作成の画面を開く（送信はしない・受信箱は読まない） |
 | `ray/shots.py` | ウェブページの写真（playwright があるとき。ブラウザは使い回す） |
 | `ray/cmdlog.py` | Q&A を Cmd の Data/ray/ に置いてコミット。push はまとめて（デイリーには入れない） |
 | `ray/server.py`・`server/` | サーバーの Ray（iPhone から使う）と、サーバーに入れる手順・スクリプト |
