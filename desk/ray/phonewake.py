@@ -71,7 +71,7 @@ class PhoneWake:
         self.stream = PhoneStream()
         self.listener = listener_cls(wcfg, on_wake=lambda: assistant.interrupt(sound=False), on_audio=on_audio,
                                      is_busy=assistant.busy.is_set,
-                                     on_cue=assistant.wake_cue)
+                                     on_cue=assistant.wake_cue, on_cancel=assistant.wake_cancel)
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 

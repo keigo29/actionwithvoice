@@ -71,6 +71,18 @@ _ZH_CHARS = str.maketrans("钟时间门东车费头药过还这个们说话见�
                           "鐘時間門東車費頭薬過還這個們説話見現辺長開関問題書買売発電動楽図会議気様請認識応該対従実写読語転銭鉄銀錯")
 
 
+# 呼び名（2026-12-23 決定）：答えの中で「持ち主」とは言わず「けいごさん」と呼ぶ（呼びかけは「オペレーター」でもよい）
+# 指示の中では「持ち主」のまま。どの AI の答えも、話す・画面に出す前にここで直す
+CALL_NAME = "けいごさん"
+_OWNER_RE = re.compile(r"持ち主(?:さん|様|さま)?")
+
+
+def call_name(text: str, name: str | None = None) -> str:
+    if not text or "持ち主" not in text:
+        return text
+    return _OWNER_RE.sub(name or CALL_NAME, text)
+
+
 def no_chinese(text: str) -> str:
     """日本語に無い簡体字を、日本語の字に直す"""
     for zh, ja in _ZH_WORDS:

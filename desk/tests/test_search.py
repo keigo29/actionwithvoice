@@ -202,6 +202,7 @@ class RouteTest(Base):
     def test_deep_search_uses_search_api_first(self):  # Gemini の検索つきは無料枠で断られるようになった（2026-12-21）
         net = FakeNet(tavily=[RAMEN, []], gemini=[["比べるとこうです。"]])
         h, _ = self.hybrid(net)
+        h.cfg["search"]["research"] = False  # 比べる調べものを Claude に回すのを切ったとき（2026-12-22 から既定は Claude）
         res = h.ask("吉村家と杉田家を比べて調べて", lambda t: None)
         self.assertTrue(net.urls("tavily"))
         self.assertNotIn("tools", net.urls("generativelanguage")[0][1])  # 要約だけ（検索つきは使わない）
@@ -219,6 +220,8 @@ class RouteTest(Base):
     def test_private_questions_are_never_searched(self):
         net = FakeNet()
         h, claude = self.hybrid(net)
+        for t in h.free.c["tiers"]:
+            t["no_training"] = False  # 学習に使わない段の流れは test_freetier・test_owner_gate で見る
         h.ask("明日の予定の店を調べて", lambda t: None)
         h.ask("家計の残高を調べて", lambda t: None)
         self.assertEqual(net.urls("tavily"), [])

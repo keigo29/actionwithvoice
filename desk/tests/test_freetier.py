@@ -237,17 +237,30 @@ class RouteTest(unittest.TestCase):
         headers = {k.lower(): v for k, v in http.calls[0][2].items()}
         self.assertNotIn("python", headers["user-agent"].lower())
 
-    def test_health_goes_to_claude_not_free_tiers(self):
-        gem, http = FakeGeminiHttp([["来ません。"]]), FakeHttp({"groq": [["来ません。"]]})
+    # 2026-12-21 決定：線引きは「無料か」ではなく「学習に使うか」。持ち主の記録は、学習に使わない段（既定は cloudflare）には渡してよい。
+    # 学習に使う段（Gemini・Groq など）には、これまでどおり渡さない
+    def test_health_never_reaches_training_tiers(self):
+        gem = FakeGeminiHttp([["来ません。"]])
+        http = FakeHttp({"groq": [["来ません。"]], "cloudflare": [["体重は横ばいです。"], ["体重は横ばいです。"]]})
         h, claude = hybrid(gem, http)
         res = h.ask("最近の体重どう？", lambda t: None)
-        self.assertEqual(res.by, "claude")
-        self.assertEqual((gem.bodies, http.calls), ([], []))
+        self.assertIn(res.by, ("cloudflare", "claude"))
+        self.assertEqual(gem.bodies, [])
+        self.assertEqual({c[0] for c in http.calls} - {"cloudflare"}, set())
 
-    def test_private_talk_never_reaches_free_tiers(self):
-        http = FakeHttp({"groq": [["来ません。"]]})
+    def test_private_data_never_reaches_training_tiers(self):
+        http = FakeHttp({"groq": [["来ません。"]], "cloudflare": [["記録には見当たりません。"]] * 6})
         h, claude = hybrid(FakeGeminiHttp([["来ません。"]]), http)
         for q in ["今日の予定は？", "口座の残高", "仕事の資料"]:
+            self.assertIn(h.ask(q, lambda t: None).by, ("cloudflare", "claude"), q)
+        self.assertEqual({c[0] for c in http.calls} - {"cloudflare"}, set())
+
+    def test_private_data_stays_in_when_no_tier_is_no_training(self):
+        http = FakeHttp({"groq": [["来ません。"]], "cloudflare": [["来ません。"]]})
+        h, claude = hybrid(FakeGeminiHttp([["来ません。"]]), http)
+        for t in h.free.c["tiers"]:
+            t["no_training"] = False
+        for q in ["今日の予定は？", "口座の残高", "最近の体重どう？"]:
             self.assertEqual(h.ask(q, lambda t: None).by, "claude", q)
         self.assertEqual(http.calls, [])
 

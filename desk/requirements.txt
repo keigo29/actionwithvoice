@@ -12,3 +12,5 @@ mlx-whisper; sys_platform == "darwin" and platform_machine == "arm64"
 playwright
 # RayChat の知らせ（Web Push の暗号）
 cryptography
+# 動画の URL（リールなど）の音声を取り出して、Whisper で文字にする（ray/reel.py）
+yt-dlp

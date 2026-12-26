@@ -26,6 +26,7 @@ from . import cheatsheet, progress
 CODEX_PROMPT = """\
 あなたは、机の前にいる持ち主の音声アシスタント「レイ」の、コードの係です。返事はそのまま読み上げられます。
 話し方の決まり（いちばん大事。ほかの指示より優先する）
+- 持ち主のことは「けいごさん」と呼ぶ（呼びかけは「オペレーター」でもよい）。答えの中で「持ち主」とは言わない。
 - 言葉づかいは「です・ます」の丁寧語。タメ口や「〜わ」「〜のよ」「〜だね」のようなくだけた語尾は使わない
 - 話すのは3文まで。1文は40字くらいまで
 - 記号は「、」「。」「？」だけ。かっこ、コロン、矢印、スラッシュ、バッククォート、箇条書き、Markdown、URL、コードは書かない
@@ -42,6 +43,7 @@ CODEX_PROMPT = """\
 CODEX_CMD_PROMPT = """\
 あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま読み上げられます。
 話し方の決まり（いちばん大事。ほかの指示より優先する）
+- 持ち主のことは「けいごさん」と呼ぶ（呼びかけは「オペレーター」でもよい）。答えの中で「持ち主」とは言わない。
 - 言葉づかいは「です・ます」の丁寧語。タメ口や「〜わ」「〜のよ」「〜だね」のようなくだけた語尾は使わない
 - 話すのは3文まで。1文は40字くらいまで。数字は1文に2つまで
 - 記号は「、」「。」「？」だけ。かっこ、コロン、矢印、スラッシュ、バッククォート、箇条書き、Markdown、URL は書かない
@@ -79,6 +81,7 @@ CODEX_CHAT_NOTE = """チャットの画面（RayChat）
 CODEX_CMD_ASK_PROMPT = """\
 あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま読み上げられます。
 話し方の決まり（いちばん大事。ほかの指示より優先する）
+- 持ち主のことは「けいごさん」と呼ぶ（呼びかけは「オペレーター」でもよい）。答えの中で「持ち主」とは言わない。
 - 言葉づかいは「です・ます」の丁寧語。話すのは3文まで。1文は40字くらいまで。数字は1文に2つまで
 - 記号は「、」「。」「？」だけ。かっこ、コロン、矢印、スラッシュ、箇条書き、Markdown、URL は書かない
 - 日本語だけで話す。アルファベットは書かない。名前はカタカナで言う
@@ -129,10 +132,15 @@ def work_dir(cfg: dict, where: str = "self") -> Path | None:
     return self_dir(cfg)
 
 
-def build_command(cfg: dict, where: str = "self", read_only: bool = False, ops: set[str] | None = None) -> list[str]:
+def build_command(cfg: dict, where: str = "self", read_only: bool = False, ops: set[str] | None = None,
+                  images: list[str] | None = None) -> list[str]:
     c = cfg["codex"]
     me = work_dir(cfg, where)
-    cmd = [c["bin"], "exec", "--skip-git-repo-check", "--color", "never", "--ephemeral",
+    cmd = [c["bin"], "exec"]
+    for img in images or []:
+        # 写真（2026-12-22）。-i は値をいくつも取るので、ほかの旗の前に置く（最後の「-」を写真と取り違えないように）
+        cmd += ["-i", str(img)]
+    cmd += ["--skip-git-repo-check", "--color", "never", "--ephemeral",
            "-s", "read-only" if read_only else c.get("sandbox", "workspace-write")]
     if not c.get("user_config", False):
         # ~/.codex/config.toml を読まない（ほかの用途の既定モデルや MCP を持ち込まない。起動も速い）
@@ -283,7 +291,7 @@ class CodexBrain:
 
     def ask(self, text: str, on_text: Callable[[str], None], history: list[tuple[str, str]] | None = None,
             where: str = "self", data: str = "", files: dict[str, str] | None = None,
-            ops: set[str] | None = None) -> Result:
+            ops: set[str] | None = None, images: list[str] | None = None) -> Result:
         self.limited, self.wrote = False, []
         me = work_dir(self.cfg, where)
         if not me:  # 作業してよいフォルダが無い
@@ -323,7 +331,7 @@ class CodexBrain:
         started = time.monotonic()
         progress.step("Codex に頼みました" + ("（ファイルを見て作業します。終わるまで途中は見えません）" if where == "cmd" else ""))
         try:
-            proc = self.popen(build_command(self.cfg, where, read_only=question, ops=ops), cwd=str(me),
+            proc = self.popen(build_command(self.cfg, where, read_only=question, ops=ops, images=images), cwd=str(me),
                               env=clean_env(), text=True,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:

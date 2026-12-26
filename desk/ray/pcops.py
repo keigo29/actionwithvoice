@@ -45,16 +45,34 @@ VS Code の操作
 """
 
 
+# ログインしないと中身が読めないサイトの URL（2026-12-22：Instagram のリールは WebFetch では読めない）：ブラウザで開いて読む
+LOGIN_URL_RE = re.compile(r"https?://(?:[\w-]+\.)*(?:instagram\.com|threads\.(?:net|com)|facebook\.com|fb\.watch"
+                          r"|x\.com|twitter\.com|tiktok\.com)/", re.I)
+
+
+LOGIN_URL_NOTE = """（ログインの要るサイトの URL。Cmd を探す前に、この順で読む。ふだんの Chrome でログインしてあるので開ける）
+1. mcp__playwright__browser_navigate でその URL を開き、browser_snapshot で投稿者・説明文・上位のコメントを読む（「続きを読む」があれば押す）
+2. 動画（リールなど）なら、動画の上を browser_click で押して再生し、browser_wait_for（3秒）と browser_take_screenshot を交互に6回くり返す
+3. 撮った画面のテロップ・字幕・映っている人や物を、答えの前に頭の中で順に書き出し、それを元に中身をまとめる（音声は聞けない）
+4. browser_close はしない。開けなかったときだけ、何が出たか（ログインの画面など）を言う
+（2026-12-22：説明文は「主人公を演じろ。」だけで、中身は動画のテロップにあった。手順を書かないと、画面を撮らずに「分からない」と答えた）"""
+
+
 def wanted(cfg: dict, text: str) -> set[str]:
     """この頼みで要る操作（"browser"・"vscode"）"""
     text = text.split("（今の質問）\n")[-1]  # 前のやり取りの言葉では決めない
-    found = (("browser", BROWSER_RE), ("vscode", VSCODE_RE))
+    found = (("browser", BROWSER_RE), ("browser", LOGIN_URL_RE), ("vscode", VSCODE_RE))
     return {name for name, rx in found if cfg.get(name, {}).get("enabled", True) and rx.search(text)}
 
 
 # ふだんの Chrome（ログインしたまま）を使うとき：Playwright の拡張機能（Playwright MCP Bridge）でつなぐ（[browser] mode = "extension"）
 # ログイン中のどのサイトにも触れられるので、メール・銀行などは開かない決まりと、開けないサイトの一覧（blocked_origins）を足す
 TOKEN_ENV = "PLAYWRIGHT_MCP_EXTENSION_TOKEN"
+# Chrome の場所。Playwright は拡張機能が入っているかを、Chrome のフォルダ（~/Library/Application Support/Google/Chrome）を
+# 読んで確かめる。この Mac ではそのフォルダが守られていて読めず、入れてあっても「見つからない」と止まった（2026-12-22）。
+# 場所を渡すと、その確かめを飛ばして、ふだんの Chrome（いつものプロフィール）につなぐ
+EXEC_ENV = "PLAYWRIGHT_MCP_EXECUTABLE_PATH"
+CHROME_PATH = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 BLOCKED_ORIGINS = ["https://mail.google.com", "https://outlook.live.com", "https://outlook.office.com"]
 EXTENSION_PROMPT = """
 - いまは持ち主のふだんの Chrome（ログインしたまま）を操作している。Ray のタブのまとまり（Ray）の中のタブだけを使い、ほかのタブは読まない・閉じない
@@ -77,6 +95,9 @@ def mcp_args(cfg: dict) -> list[str]:
     token = b.get("extension_token", "")
     if token:  # 合鍵があれば、つなぐたびに Chrome で許可を押さなくてよい。引数に出さず、環境変数で渡す
         os.environ[TOKEN_ENV] = token
+    chrome = str(Path(b.get("chrome_path") or CHROME_PATH).expanduser())
+    if not os.environ.get(EXEC_ENV) and Path(chrome).exists():
+        os.environ[EXEC_ENV] = chrome
     args = ["-y", b["package"], "--extension", "--session-name", "Ray", "--session-color", "orange"]
     blocked = list(BLOCKED_ORIGINS) + list(b.get("blocked_origins", []))
     return args + ["--blocked-origins", ";".join(dict.fromkeys(blocked))] + out
@@ -105,7 +126,7 @@ def codex_args(cfg: dict, ops: set[str]) -> tuple[str, list[str]]:
     tools = [t.removeprefix("mcp__playwright__") for t in BROWSER_TOOLS]
     flags = []
     if extension_mode(cfg):  # Codex は親の環境変数を MCP に渡さないので、合鍵の名前だけを渡す許可を出す
-        flags += ["-c", f"mcp_servers.playwright.env_vars={json.dumps([TOKEN_ENV])}"]
+        flags += ["-c", f"mcp_servers.playwright.env_vars={json.dumps([TOKEN_ENV, EXEC_ENV])}"]
     for kv in ('mcp_servers.playwright.command="npx"',
                f"mcp_servers.playwright.args={json.dumps(args)}",
                f"mcp_servers.playwright.enabled_tools={json.dumps(tools)}",  # ほかの道具（evaluate など）は見えない

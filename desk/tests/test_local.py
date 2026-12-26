@@ -235,6 +235,21 @@ class FollowUpTest(unittest.TestCase):
         self.assertFalse(local.is_followup([("q", "答え", "groq")], "やり方を詳しく教えて", "codex_cmd"))
         self.assertFalse(local.is_followup(h, "来週の旅行に持っていくものを全部まとめて詳しく教えてください", "codex_cmd"))
 
+    def test_followup_other_ones(self):
+        # 2026-12-26：Codex がメモを見て答えたあとの「他のプロンプトは？」を groq が受け、中身のない答えになった
+        h = [("渡してないプロンプトって何があるっけ", "メモには三つあります。", "codex_cmd")]
+        self.assertTrue(local.is_followup(h, "他のプロンプトは？", "codex_cmd"))
+        self.assertTrue(local.is_followup(h, "ほかのは？", "codex_cmd"))
+
+    def test_followup_of_sent_post(self):
+        # 2026-12-24：リールの URL のあとの「投稿の返信にはどんなのがあった？」を groq が受け、一般論を答えた
+        h = [("https://www.instagram.com/p/DgxL2JiR229/", "ミルダケエーアイの投稿です。三つのブレンダーで描画を分担しています。", "codex_cmd")]
+        self.assertTrue(local.is_followup(h, "投稿の返信にはどんなのがあった？", "codex_cmd"))
+        self.assertTrue(local.is_followup(h, "コメントは何て書いてあった？", "codex_cmd"))
+        self.assertTrue(local.is_followup(h, "ブレンダーは無料？", "codex_cmd"))
+        self.assertFalse(local.is_followup(h, "今日の天気は？", "codex_cmd"))
+        self.assertFalse(local.is_followup(h, "ブラックホールって何？", "codex_cmd"))
+
     def test_rules(self):
         self.assertFalse(local.continues_claude([], "はい"))
         self.assertFalse(local.continues_claude([("q", "どうしますか？", "gemini")], "はい"))

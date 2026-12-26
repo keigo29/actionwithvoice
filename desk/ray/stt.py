@@ -18,7 +18,13 @@ HALLUCINATIONS = [
 ]
 
 
+# ヒントの言葉（家計）に引っぱられた聞き違いを直す。「近くの家計ラーメン」が家計の話として Codex に回った（2026-12-21）
+FIXES = [(re.compile(r"家計(?=ラーメン|ラメン|らーめん)"), "家系")]
+
+
 def clean_transcript(text: str) -> str:
+    for pat, good in FIXES:
+        text = pat.sub(good, text)
     text = re.sub(r"\[[^\]]*\]|\([^)]*\)", "", text)  # [音楽] (拍手) など
     text = re.sub(r"\s+", " ", text).strip()
     bare = re.sub(r"[。、！？!?.\s]", "", text)

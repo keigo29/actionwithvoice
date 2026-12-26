@@ -60,6 +60,25 @@ class ListenTest(unittest.TestCase):
         a.follow = lambda stop: self.fail("聞き取りモードの間は、続きの聞き取りを使わない")
         return a, b, s, hub
 
+    def test_work_answer_keeps_talk_longer(self):
+        # 2026-12-26：Codex の答えの13分あとの「他のプロンプトは？」が、新しい話になった
+        for by, gap, kept in (("codex_cmd", 13 * 60, True), ("claude", 13 * 60, True), ("codex_cmd", 31 * 60, False),
+                              ("groq", 13 * 60, False), ("groq", 4 * 60, True)):
+            a, b, s, hub = self.make(["三つあります", "ほかにもあります"], [])
+            a.follow = None
+            ask = b.ask
+
+            def named(*x, by=by, ask=ask, **k):
+                res = ask(*x, **k)
+                res.by = by
+                return res
+
+            b.ask = named
+            a.handle_text("渡してないプロンプトって何がある")
+            self.now[0] += gap
+            a.handle_text("他のプロンプトは？")
+            self.assertEqual(b.calls[1]["session_id"], "sess" if kept else None, (by, gap))
+
     def wait_off(self, a):
         for _ in range(200):
             if not a.listen_on:

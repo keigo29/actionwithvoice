@@ -18,8 +18,9 @@ class FakeCodex:
         self.limit_next = limited
         self.limited = False
 
-    def ask(self, text, on_text, history=None, where="self", data="", files=None):
-        self.calls.append({"text": text, "history": history, "where": where, "data": data, "files": files})
+    def ask(self, text, on_text, history=None, where="self", data="", files=None, images=None):
+        self.calls.append({"text": text, "history": history, "where": where, "data": data, "files": files,
+                           "images": images})
         self.limited = self.limit_next
         if self.fail:
             return brain.Result(answer="", is_error=True, by="codex")

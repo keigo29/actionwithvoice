@@ -122,7 +122,7 @@ class ExtensionModeTest(unittest.TestCase):
         self.assertIn("--output-dir", args)
         prompt, flags = pcops.codex_args(c, {"browser"})
         self.assertIn("ふだんの Chrome", prompt)
-        self.assertIn(f'mcp_servers.playwright.env_vars=["{pcops.TOKEN_ENV}"]', flags)
+        self.assertIn(f'mcp_servers.playwright.env_vars=["{pcops.TOKEN_ENV}", "{pcops.EXEC_ENV}"]', flags)
         p, _, _, extra = pcops.command_args(c, {"browser"})
         self.assertIn("ふだんの Chrome", p)
         self.assertIn("--extension", extra[extra.index("--mcp-config") + 1])

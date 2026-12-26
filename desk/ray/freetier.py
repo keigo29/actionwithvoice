@@ -152,7 +152,9 @@ class FreeTierBrain:
 
     def ask(self, history: list[tuple[str, str]], text: str, on_text: Callable[[str], None],
             max_tiers: int | None = None, data: str = "", cut=None, only=None, skip=None,
-            timeout: float | None = None) -> str | None:
+            timeout: float | None = None, screen: bool = False) -> str | None:
+        """screen：Cmd の記録を渡して答えさせる（local._stage_safe_cmd）。Codex と同じ画面の決まり（予定・体重・筋トレ・家計の
+        画面は Ray が記録から描く）を渡し、段に cmd_model があればそのモデルを使う（雑談の速いモデルより確かなもの）"""
         """答えた文をつないで返す。どの段も答えなければ None（まだ何も話していない）
         timeout：返事が始まるまで待つ秒数（段ごとの timeout が無いとき。チャットは声より長く待つ）"""
         from .local import GEMINI_PROMPT, _now_text, for_chat, screen_lite, speak_rules
@@ -162,7 +164,12 @@ class FreeTierBrain:
         system = GEMINI_PROMPT.format(now=_now_text(self.now()), rules=speak_rules(), data=(
             f"\n持ち主の記録（これを元に答える。数は書いてあるものをそのまま使い、自分で計算しない。無いことは無いと言う）：\n{data}"
             if data else ""))
-        system += screen_lite(self.cfg, data)  # Gemini と同じく、説明や手順には画面（手順・表・図）をつける
+        # Gemini と同じく、説明や手順には画面（手順・表・図）をつける
+        if screen and self.cfg.get("ui", {}).get("enabled", True):
+            from .brain import SCREEN_PROMPT
+            system += "\n" + SCREEN_PROMPT
+        else:
+            system += screen_lite(self.cfg, data)
         messages = [{"role": "system", "content": for_chat(system)}]
         for q, a in history[-self.c.get("history", 6):]:
             messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
@@ -176,6 +183,8 @@ class FreeTierBrain:
             sent = messages
             if tier.get("strict", tier["name"] == "groq"):
                 sent = [{"role": "system", "content": messages[0]["content"] + STRICT_RULES}] + messages[1:]
+            if screen and tier.get("cmd_model"):
+                tier = {**tier, "model": tier["cmd_model"]}
             answer = self._run(tier, sent, on_text, timeout)
             if not answer:
                 progress.step(f"{tier['name'].capitalize()} は答えられませんでした")
@@ -259,7 +268,10 @@ class FreeTierBrain:
             if ev.get("usage"):
                 usage = ev["usage"]
             choice = (ev.get("choices") or [{}])[0]
-            return (choice.get("delta") or {}).get("content") or ""
+            content = (choice.get("delta") or {}).get("content")
+            # Cloudflare は、数だけの切れはし（「190000」など）を、文字でなく数として返すことがある（2026-12-21：
+            # 家計の答えの途中で「str に int は足せない」で止まった）
+            return "" if content is None else str(content)
 
         out = _Sentences(on_text)
         try:

@@ -14,6 +14,9 @@ DEFAULTS: dict = {
     "hotkey": "alt_r",
     # 最後のやり取りからこの秒数以内なら、前の話の続きとして聞く
     "conversation_timeout": 300,
+    # Claude・Codex が答えたあとは、読んでから聞き直すことが多いので、もっと長く続きとみなす秒数
+    # （2026-12-26：Codex の答えの13分あとの「他のプロンプトは？」が、新しい話になって groq に回った）
+    "work_timeout": 1800,
     "follow_sec": 10,  # 「続きを話しましょうか？」のあと、ボタンなしで聞き続ける秒数（0 でやめる）
     # 聞き取りモード（「ずっと聞いて」）：キーもウェイクワードも使わずに、話すたびに聞き取って答える。声は Mac の中で文字にする
     # idle_minutes：だれも話さないと終わる分。name：空なら全部に答える。「レイ」にすると、その名前が入った話だけに答える
@@ -126,6 +129,10 @@ DEFAULTS: dict = {
         "enabled": True,
         "voice_max_tiers": 2,    # 3段だと、だめなときに Claude まで最大20秒待った（2026-12-05 に2段へ）
         "health_outside": False,
+        # cmd：学習に使わない段（no_training）には、Ray が Cmd から読んだ記録（お金・予定・体・メモ）も渡して答えさせる。
+        # 線引きは「無料か」ではなく「学習に使うか」（2026-12-21 決定）。学習に使う段（Gemini・Groq など）には、これまでどおり見せない
+        "cmd": True,
+        "cmd_chars": 9000,       # 渡す記録の字数の上限（無料枠の文脈の長さと、1日の枠を食いすぎないため）
         "timeout": 4,            # つながって返事が始まるまでの上限（秒）。だめな段で長く待たない
         "chat_timeout": 10,      # チャット（RayChat）のときの上限（秒）。チャットは段をぜんぶ試す（voice_max_tiers は使わない）
         # Gemini より先に試す段（検索のいらない、ふつうの話だけ）。Groq は出だし約0.5秒（Gemini は1〜6秒。2026-12-05 に測定）
@@ -144,7 +151,9 @@ DEFAULTS: dict = {
             {"name": "cloudflare",
              "url": "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions",
              "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "key_env": "CLOUDFLARE_AI_TOKEN", "daily_limit": 0,
-             "reset_hour": 9, "no_training": True},  # 公式に「Workers AI が扱った内容で学習しない」とある
+             "reset_hour": 9, "no_training": True,
+             # Cmd の記録を渡して答えるときのモデル。Llama 3.3 は貯金の計算を間違え、画面の JSON も崩した（2026-12-21）
+             "cmd_model": "@cf/openai/gpt-oss-120b"},  # 公式に「Workers AI が扱った内容で学習しない」とある
             # OpenRouter：名前が「:free」で終わる無料モデル。1日50回（日本時間9時に戻る）。モデル名は自分で選んで入れる
             {"name": "openrouter", "url": "https://openrouter.ai/api/v1/chat/completions",
              "model": "", "key_env": "OPENROUTER_API_KEY", "daily_limit": 45, "reset_hour": 9, "no_training": False},
@@ -164,11 +173,13 @@ DEFAULTS: dict = {
         "country": "japan",      # 日本のページを優先する
         "near": "",              # 「近く」をこの場所の名前に置き換える（空なら [weather] place）。検索の言葉として外に出る
         "backup_tiers": ["cloudflare"],  # Gemini でまとめられないときに、検索結果をまとめさせる無料枠の段（学習しない段だけ。2026-12-21）
+        "wait_sec": 8, "research": True,           # 裏に回す前に待つ秒数。そのうちに調べ終われば、ふつうにその場で答える
         "background": True,      # 声の調べものは「調べておきますね」とすぐ返し、裏で調べて終わったら知らせる（チャットはその場で。2026-12-21）
         "monthly_limit": 1400,   # Tavily の今のプラン（月1,500クレジット）より少し手前で止める（2026-12-07）
         # 公式で確かめる（2026-12-07）：ページの本文も取り、公式のページが無ければ「公式」をつけてもう1回探す
         "verify": True,
         "raw_chars": 1200,       # 1ページの本文から要約に渡す長さ
+        "hours": True,           # 店探しは、今（または言われた時刻）に開いているかで答える（hours.py。2026-12-26）
         "timeout": 10,
     },
     # カメラモード（live.py）：「カメラで見て」で、手元の映像と声を Gemini Live に見てもらう。鍵は [gemini] と同じ
@@ -273,6 +284,8 @@ DEFAULTS: dict = {
         "confirm": True,
         "names": ["レイ", "Ray"],
         "confirm_after": 0.3,
+        # cue_first：反応したらすぐ「ポン」（聞き直して違えば取り消す）。false なら確かめてから鳴らす（空耳では鳴らないが、1.5秒ほど遅れる）
+        "cue_first": True,
         "confirm_hint": "",  # 1回目の聞き直しで呼び名が無く、何か話していたとき、これをヒントにもう一度聞く（「。」で区切った呼び名のどれかそのものなら通す）
         # 空耳から学び直す（段階1。ray/wakelog.py）：反応したときの点数・聞き直しの結果・特徴の数字を ~/.ray/wake/ にためる（Mac の外に出さない）
         # keep_audio：生の音も keep_days 日だけ残す（仕分けを耳で確かめたいとき）。daily_max：1日に種類ごとためる上限
