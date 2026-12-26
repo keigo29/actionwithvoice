@@ -29,6 +29,7 @@ UNDO_SEC = 600          # 取り消せるのは、足してからこの秒数ま
 PULL_TIMEOUT = 8        # 書く前に Cmd を最新にする待ち（ネットが無ければ、そのまま書く）
 SPEAK_EVENTS = 5        # 予定を読み上げる数（残りは「ほかに〜つ」）
 WEEK = "月火水木金土日"
+DAILY_TEMPLATE = "Templates/デイリー.md"
 DEST_NAMES = {"Inbox.md": "インボックス", "Notes/AIに頼むこと.md": "AIに頼みたいこと"}
 SECTIONS = {"Notes/AIに頼むこと.md": "## 頼みたいこと"}
 
@@ -321,6 +322,33 @@ class Actions:
         when = dt.datetime.fromisoformat(s["at"])
         reminders.Reminders(reminders.default_path(self.cfg)).add(when, s["what"])
         return Done(f"{reminders.say_when(when, self.now())}に、「{s['what']}」を知らせます。", {"at": s["at"], "what": s["what"]})
+
+    # --- 今日のデイリーを作る（朝のまとめの前。routine.brief） ---
+    def ensure_daily(self, day: dt.date) -> bool:
+        """その日のデイリーが無ければ、Templates/デイリー.md の形で作ってコミットする。作ったら True。もうあるものには触らない"""
+        root = Path(self.cfg["cmd_dir"])
+        path = root / day.strftime("%Y/%m/%d") / "デイリー.md"
+        template = root / DAILY_TEMPLATE
+        if path.exists() or not template.is_file():
+            return False
+        self.pull(root)  # iPhone や Actions が先に作っているかもしれない
+        if path.exists():
+            return False
+        body = template.read_text(encoding="utf-8")
+        missing = [h for h in ("## 予定", "## メモ") if not re.search(rf"^{h}\s*$", body, re.M)]
+        if missing:  # 形がおかしいまま書かない（予定や記録が画面に出なくなる）
+            print(f"（今日のデイリーを作りませんでした：{DAILY_TEMPLATE} に {'・'.join(missing)} がありません）")
+            return False
+        if not body.startswith("---\n"):
+            body = "---\ntags: [日誌]\n---\n" + body  # Cmd の scripts/voice_to_md.py と同じタグ
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with path.open("x", encoding="utf-8") as f:  # 同じ瞬間にほかで作られていたら、上書きしない
+                f.write(body.rstrip("\n") + "\n")
+        except FileExistsError:
+            return False
+        self.push(self.cfg, path, f"Ray：デイリーを作成 {day.isoformat()}")
+        return True
 
     # --- 体の記録 ---
     def _record(self, s: dict) -> Done | None:

@@ -1,6 +1,7 @@
 """Ray から声をかける（朝のまとめ・予定の前の知らせ・夜のふりかえり）。どれも Claude を呼ばない
 
 - 朝：その日はじめて机にいると分かったとき（決まった時間帯の中で）、天気 → 今日の予定 → 期限の近いやること を話す。
+  今日のデイリーが無ければ、話す前に Templates/デイリー.md から作る（「おはよう」と言われたときも）
   ゆうべの睡眠がデイリーに無ければ「何時に寝て、何時に起きましたか？」と聞き、答えを記録する
 - 予定の前：今日の予定の少し前（既定10分）に知らせる
 - 夜：決まった時刻に「今日の気分は5段階でいくつですか？」と聞き、答えを記録する
@@ -137,6 +138,11 @@ def todos_part(root: Path, within: int = 3) -> str:
 def brief(cfg: dict, actions, now: dt.datetime) -> tuple[str, str | None]:
     """朝のまとめ（返事と同じ形の文）と、続けて聞くこと（sleep / kaggle / None）"""
     root, today = Path(cfg["cmd_dir"]), now.date()
+    if cfg.get("routine", {}).get("create_daily", True):
+        try:
+            actions.ensure_daily(today)  # 先に作る（無い日は、睡眠を聞けず、体の記録も書けないため）
+        except (OSError, UnicodeError) as e:  # 作れなくても、まとめは話す
+            print(f"（今日のデイリーを作れませんでした：{e}）")
     parts = [weather_part(cfg, today), actions._schedule({"dates": [today.isoformat()], "mode": "day"}).text.strip(),
              todos_part(root)]
     kaggle = getattr(actions, "kaggle", None)

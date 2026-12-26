@@ -96,6 +96,59 @@ class MorningTest(Base):
         self.assertIsNone(self.a.expect)
 
 
+class CreateDailyTest(Base):
+    TEMPLATE = "## 思いついたこと\n- \n## 予定\n\n## メモ\n- 観察：\n"
+
+    def setUp(self):
+        super().setUp()
+        self.daily.unlink()
+        self.daily.parent.rmdir()
+        self.template = self.root / "Templates" / "デイリー.md"
+        self.template.parent.mkdir()
+        self.template.write_text(self.TEMPLATE, encoding="utf-8")
+        self.pushed = []
+        self.a.actions.push = lambda c, p, m: self.pushed.append((p, m))
+
+    def test_morning_creates_then_asks_sleep_and_records(self):
+        self.assertEqual(self.r.tick(), "morning")
+        self.assertEqual(self.daily.read_text(encoding="utf-8"), "---\ntags: [日誌]\n---\n" + self.TEMPLATE)
+        self.assertEqual(self.pushed, [(self.daily, "Ray：デイリーを作成 2026-11-27")])
+        self.assertIn(routine.SLEEP_Q, " ".join(self.s.said))
+        self.a.handle_text("2時に寝て8時に起きた")
+        self.assertIn("- 睡眠 2:00-8:00 6時間", self.daily.read_text(encoding="utf-8"))
+        self.assertEqual(self.b.calls, [])
+
+    def test_ohayo_creates_once(self):
+        self.a.handle_text("おはよう")
+        self.a.handle_text("おはよう")
+        self.assertTrue(self.daily.is_file())
+        self.assertEqual(len(self.pushed), 1)
+
+    def test_keeps_daily_that_arrives_by_pull(self):
+        def pull(root):
+            self.daily.parent.mkdir(parents=True)
+            self.daily.write_text("iPhone で書いた\n", encoding="utf-8")
+        self.a.actions.pull = pull
+        self.r.tick()
+        self.assertEqual(self.daily.read_text(encoding="utf-8"), "iPhone で書いた\n")
+        self.assertEqual(self.pushed, [])
+
+    def test_not_created_when_off_or_template_broken_but_still_speaks(self):
+        self.template.write_text("## 予定\n", encoding="utf-8")
+        self.a.handle_text("おはよう")
+        self.assertFalse(self.daily.exists())
+        self.template.write_text(self.TEMPLATE, encoding="utf-8")
+        self.c.setdefault("routine", {})["create_daily"] = False
+        self.a.handle_text("おはよう")
+        self.assertFalse(self.daily.exists())
+        self.assertIn("最高15度", " ".join(self.s.said))
+
+    def test_write_error_does_not_stop_brief(self):
+        with mock.patch.object(self.a.actions, "ensure_daily", side_effect=OSError("disk")):
+            self.assertEqual(self.r.tick(), "morning")
+        self.assertIn("最高15度", " ".join(self.s.said))
+
+
 class RemindTest(Base):
     def setUp(self):
         super().setUp()
