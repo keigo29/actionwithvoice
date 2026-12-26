@@ -516,7 +516,7 @@ def run(cfg: dict, use_ui: bool) -> None:
         from .wake import WakeListener
 
         wl = WakeListener(cfg, on_wake=lambda: assistant.interrupt(sound=False), on_audio=assistant.submit_audio,
-                          is_busy=assistant.busy.is_set, tap=recorder,
+                          is_busy=assistant.wake_off, tap=recorder,
                           on_cue=assistant.wake_cue, on_cancel=assistant.wake_cancel)
         threading.Thread(target=wl.run, daemon=True).start()
         print("ウェイクワードで呼べます")

@@ -267,5 +267,22 @@ class LoopTest(unittest.TestCase):
         self.assertEqual([c if c == "wake" else c[0] for c in w.calls], ["wake", "audio"])
 
 
+class CameraModeTest(unittest.TestCase):
+    """カメラモードの間は、呼び名を聞かない（空耳でカメラモードが終わった。2026-12-26）"""
+
+    def test_wake_is_off_during_camera_mode(self):
+        import threading
+        import types
+        from ray.app import Assistant
+        a = types.SimpleNamespace(busy=threading.Event(), live=None)
+        self.assertFalse(Assistant.wake_off(a))                    # カメラモードを使わない設定
+        a.live = types.SimpleNamespace(active=True)
+        self.assertTrue(Assistant.wake_off(a))
+        a.live.active = False                                      # 終わったら、また呼べる
+        self.assertFalse(Assistant.wake_off(a))
+        a.busy.set()
+        self.assertTrue(Assistant.wake_off(a))
+
+
 if __name__ == "__main__":
     unittest.main()

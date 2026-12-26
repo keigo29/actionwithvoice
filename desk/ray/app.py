@@ -272,6 +272,10 @@ class Assistant:
             self.last, self.last_by = last, last_by
 
     # --- 割り込み（キーを押した・呼ばれた） ---
+    def wake_off(self) -> bool:
+        """呼び名を聞かないとき：答えている間と、カメラモードの間（周りの声を「レイ」と聞き間違えて、10秒で終わった。2026-12-26）"""
+        return self.busy.is_set() or bool(self.live and self.live.active)
+
     def wake_cue(self) -> None:
         """ウェイクワードの合図（「ポン」と「聞いています」）。止めるのは、呼び名と確かめてから（interrupt(sound=False)）"""
         self.sfx.play("listen")

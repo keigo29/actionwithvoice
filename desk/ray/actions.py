@@ -507,12 +507,47 @@ class Actions:
         said += "、".join(i["title"] for i in items[:3]) + ("などです。" if len(items) > 3 else "です。")
         return Done(screen + said, {"items": len(items), "late": late})
 
+    # --- 筋トレの予定（次の日とメニュー。読むだけ。2026-12-26） ---
+    def _workout_plan(self, s: dict) -> Done | None:
+        from . import kintore
+        root, today = Path(self.cfg["cmd_dir"]), self.now().date()
+        day = dt.date.fromisoformat(s["date"]) if s.get("date") else None
+        p = kintore.plan(root, day, today, visuals.collect_events(root))
+        if not p:
+            return None  # 計画・メニュー・記録が読めない：AI に任せる
+        target, menu = p["target"], kintore.spoken(p["menu"])
+        when = say_day(target, today) + (f"の{say_time(p['time'])}" if p["time"] else "")
+        if day and day != target:
+            head = ("今日の筋トレは、もう終わっています。" if p["done_today"] and day == today
+                    else f"{say_day(day, today)}は筋トレの日ではありません。")
+            said = f"{head}次は{when}からで、{menu}です。" if p["time"] else f"{head}次は{when}で、{menu}です。"
+        else:
+            said = f"{'次の筋トレは' if not day else ''}{when}{'から' if p['time'] else 'は'}{'、' if day else 'で、'}{menu}です。"
+        said += "種目は、" + "、".join(kintore._key(i.name) for i in p["items"]) + "です。"
+
+        def before(name: str) -> str:
+            got = p["recent"][name]
+            if not got:
+                return "―"
+            (d, (w, reps)) = got
+            return f"{kg(w) + 'kg' if w else '自重'}×{reps}（{int(d[5:7])}/{int(d[8:])}）"
+
+        table = {"title": f"{p['menu']}　{target.month}/{target.day}（{WEEK[target.weekday()]}）{p['time']}".strip(),
+                 "columns": ["種目", "セット", "目標", "前回"],
+                 "rows": [[i.name, i.sets, i.target, before(i.name)] for i in p["items"]]}
+        return Done("@画面 table " + json.dumps(table, ensure_ascii=False) + "\n" + said,
+                    {"date": target.isoformat(), "menu": p["menu"], "last": f"{p['last_day']} {p['last']}"})
+
     # --- 筋トレの記録（読むだけ。2026-12-15：Codex に任せると画面がつかず、種目も抜けた） ---
     def _workout(self, s: dict) -> Done:
         root = Path(self.cfg["cmd_dir"])
         day = dt.date.fromisoformat(s["date"])
         label = say_day(day, self.now().date())
         rows, last = workout_sets(root, day)
+        if not rows and day == self.now().date() and not s.get("log", True):
+            planned = self._workout_plan(s)  # 「今日の筋トレは？」で、まだしていない日：これからの予定を答える
+            if planned:
+                return planned
         if not rows:
             tail = f"その前の記録は{say_day(last, self.now().date())}です。" if last else ""
             return Done(f"{label}の筋トレの記録はありません。{tail}", {"sets": 0})

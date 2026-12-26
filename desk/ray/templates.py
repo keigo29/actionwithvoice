@@ -223,7 +223,27 @@ def workout(text: str, root: Path, now: datetime) -> Template | None:
     day = days[0] if days else now.date()
     prompt = "\n".join([HEADER, "作業：その日の筋トレの記録を答える（読むだけ。ファイルは変えない）", f"対象の日：{_day(day)}",
                         "読むファイル：Data/kintore/sets.csv"])
-    return Template("workout", prompt, {"date": day.isoformat()})
+    log = bool(re.search(r"ログ|記録|やった|した", t))  # 記録とはっきり言ったか（言わなければ、まだの日は予定を答える）
+    return Template("workout", prompt, {"date": day.isoformat(), "log": log})
+
+
+# 筋トレの予定（次は何をする日か）。「予定」だけでカレンダーを見て「ありません」と答えていた（2026-12-26）
+_KIN_PLAN = re.compile(r"予定|メニュー|(?:する|やる)(?:の|日|こと|[?。]?$)|(?:何|なに)を?(?:する|やる|すれば|やれば)|(?:次|つぎ|次回)の?(?:筋トレ|トレーニング|ジム)")
+_KIN_PLAN_NO = re.compile(r"ログ|記録|履歴|やった|した|終わ|昨日|前回|予定[とや]|天気|必要|いらな|アプリ|理由|方針|料金|値段|近く|駅|100セット|座間")
+
+
+def workout_plan(text: str, root: Path, now: datetime) -> Template | None:
+    """「今日の筋トレ予定は？」「次の筋トレは？」：計画・メニュー・前回の記録から、Ray が答える"""
+    t = _n(text)
+    if len(t) > _KIN_MAX or not (_KIN.search(t) and _KIN_PLAN.search(t)) or _KIN_NO.search(t) or _KIN_PLAN_NO.search(t):
+        return None
+    days = _dates(t, now)
+    if len(days) > 1 or (days and days[0] < now.date()):
+        return None
+    prompt = "\n".join([HEADER, "作業：次の筋トレの日とメニューを答える（読むだけ。ファイルは変えない）",
+                        "読むファイル：Notes/筋トレの計画.md、Notes/筋トレメニュー.md、Data/kintore/sets.csv"])
+    # 日を言わなければ「次の筋トレ」
+    return Template("workout_plan", prompt, {"date": days[0].isoformat() if days else ""})
 
 
 # ---------------------------------------------------------------- 天気・家計・やること（読むだけ。2026-12-15）
@@ -370,8 +390,8 @@ def screenshot(text: str, root: Path, now: datetime) -> Template | None:
     return Template("screenshot", prompt, {})
 
 
-RULES = (todo, record, meal_log, timer, screenshot, remind, schedule, workout, meals, weather, money, todolist)
-RAY_ONLY = {"workout", "meals", "weather", "money", "todolist"}  # AI への依頼の形にはしない（Ray が答えられなかったときは、ふつうの流れで AI へ）  # 先にあるほど優先（「予定をやることに追加」は todo）
+RULES = (todo, record, meal_log, timer, screenshot, remind, workout_plan, schedule, workout, meals, weather, money, todolist)
+RAY_ONLY = {"workout", "workout_plan", "meals", "weather", "money", "todolist"}  # AI への依頼の形にはしない（Ray が答えられなかったときは、ふつうの流れで AI へ）  # 先にあるほど優先（「予定をやることに追加」は todo）
 
 
 def match(text: str, cmd_dir: str | Path, now: datetime | None = None) -> Template | None:
