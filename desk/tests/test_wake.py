@@ -48,12 +48,16 @@ class HeardNameTest(unittest.TestCase):
 
     def test_calls(self):
         for t in ["レイ", "レイ。", "ヘイ、レイ", "ヘイレイ", "ねえレイ", "Hey, Ray.", "ray", "レイ、明日の天気は",
-                  "Rayに聞きたい", "礼", "零。", "れい"]:
+                  "Rayに聞きたい", "礼", "零。", "れい",
+                  # 長い呼び名（2026-12-16）：オーケーレイ・レイ起きて
+                  "オーケーレイ", "オッケーレイ、天気", "OK Ray", "オーケーれい", "レイ起きて", "れい起きて", "零、起きて",
+                  "OK らえ", "オーケーレー"]:
             self.assertTrue(wake.heard_name(t, self.names), t)
 
     def test_not_calls(self):
         for t in ["", "冷蔵庫", "きれい", "きれいだね", "プレイ", "レイアウト", "array", "rays", "例えば", "お礼を言う",
-                  "整理しよう", "ご視聴ありがとうございました"]:
+                  "整理しよう", "ご視聴ありがとうございました", "オーケー例えば", "れいぞうこ", "礼儀正しい", "オーケー",
+                  "オーケーです", "OK らえない", "OK ラーメン", "で起きて"]:
             self.assertFalse(wake.heard_name(t, self.names), t)
 
 
@@ -130,11 +134,52 @@ class LoopTest(unittest.TestCase):
         self.assertEqual([c if c == "wake" else c[0] for c in w.calls], ["wake", "audio"])
         self.assertEqual(w.seen_cfg[0]["stt"]["prompt"], "")  # ヒントの言葉は渡さない
 
+    def test_cue_only_after_check(self):  # 空耳のたびに「ポン」と鳴ったので、確かめてから鳴らす（2026-12-21）
+        before, chunks = self.talk()
+        for said, want in (("オーケーレイ", ["cue", "wake", "audio"]), ("冷蔵庫", [])):
+            w = listener(confirm=True, said=said, fire_at=len(before))
+            w.on_cue = lambda w=w: w.calls.append("cue")
+            run(w, chunks)
+            self.assertEqual([c if isinstance(c, str) else c[0] for c in w.calls], want, said)
+
     def test_whisper_says_something_else(self):
         before, chunks = self.talk()
         w = listener(confirm=True, said="冷蔵庫", fire_at=len(before))
         run(w, chunks)
         self.assertEqual(w.calls, [])
+
+    def hinted(self, first, second, hint="オーケーレイ。レイ、起きて。"):
+        before, chunks = self.talk()
+        w = listener(confirm=True, fire_at=len(before))
+        w.cfg["confirm_hint"] = hint
+        seen = []
+
+        def transcribe(path, cfg):
+            seen.append(cfg["stt"]["prompt"])
+            return second if cfg["stt"]["prompt"] else first
+
+        w.transcribe = transcribe
+        run(w, chunks)
+        return w, seen
+
+    def test_hint_rescues_fast_call(self):  # 早口の「オケレイ」が「お気に入りください」になった（2026-12-17）
+        w, seen = self.hinted("お気に入りください", "オーケーレイ。")
+        self.assertEqual([c if c == "wake" else c[0] for c in w.calls], ["wake", "audio"])
+        self.assertEqual(seen, ["", "オーケーレイ。レイ、起きて。"])
+
+    def test_hint_not_used_for_noise(self):  # 雑音はヒントがあると「レイ、起きて」に化けるので、1回目が空なら聞かない
+        w, seen = self.hinted("", "レイ、起きて。")
+        self.assertEqual(w.calls, [])
+        self.assertEqual(seen, [""])
+
+    def test_hint_needs_whole_phrase(self):
+        w, _ = self.hinted("例を挙げて", "レイを挙げて。")
+        self.assertEqual(w.calls, [])
+
+    def test_no_hint_no_second_try(self):
+        w, seen = self.hinted("お気に入りください", "オーケーレイ。", hint="")
+        self.assertEqual(w.calls, [])
+        self.assertEqual(seen, [""])
 
     def test_whisper_fails_counts_as_called(self):
         before, chunks = self.talk()

@@ -187,6 +187,27 @@ class FreeTierBrain:
                 return None  # 途中まで話したら、次の段で言い直さない
         return None
 
+    def summarize(self, system: str, history: list[tuple[str, str]], text: str, on_text: Callable[[str], None],
+                  only: list[str] | None = None, cut=None) -> str | None:
+        """検索結果の要約（search.py の予備。Gemini が止まったとき）。system は検索結果入りの指示。答えなければ None"""
+        self.last_by, self.tried = None, []
+        messages = [{"role": "system", "content": system}]
+        for q, a in history[-self.c.get("history", 6):]:
+            messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+        messages.append({"role": "user", "content": text})
+        for tier in [t for t in self.available() if only is None or t["name"] in only]:
+            if cut is not None and cut.is_set():
+                break
+            progress.step(f"{tier['name'].capitalize()} でまとめています")
+            answer = self._run(tier, messages, on_text)
+            self.tried.append({"name": tier["name"], "result": "ok" if answer else self._last_result})
+            if answer:
+                self.last_by = tier["name"]
+                return answer
+            if self._spoke:
+                return None
+        return None
+
     def _run(self, tier: dict, messages: list[dict], on_text: Callable[[str], None],
              timeout: float | None = None) -> str | None:
         from .local import _read_stream, _Sentences

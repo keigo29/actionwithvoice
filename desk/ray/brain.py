@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
-from . import pcops, progress
+from . import cheatsheet, pcops, progress
 
 VOICE_PROMPT = """\
 あなたは、机の前にいる持ち主の音声アシスタント「Ray（レイ）」です。返事はそのまま読み上げられます。
@@ -40,8 +40,10 @@ SCREEN_PROMPT = """持ち主の前には画面があります。返事には毎�
 どの種類を使うか：
 - ウェブで調べたら、元にしたページごとに web の場面を作る（画面にそのページの写真が出る）。最後に sources をつける
 - 一般知識や説明は、答えの形に合う種類で見せる（表ばかりにしない）。やり方・順番は steps、仕組み・関係・流れは diagram、計算は calc、数の推移や大きさの比べは chart、言葉で比べるときは table
-- 持ち主の筋トレ・体重・気分・家計の推移や傾向は、workout・body・kakei のグラフで見せる（図や表にしない）
-- 持ち主のデータの話は、calendar・todos・note などで、元にしたものを見せる
+- 持ち主の筋トレ・体重・気分・家計の推移や傾向は、workout・body・kakei のグラフで見せる（図や表にしない。数は Ray が記録から描くので書き写さなくてよい）。いくつかの種目を見せるときは、workout の場面を種目ごとに分けてよい
+- その日の筋トレ（「今日の筋トレ」「昨日のログ」）は、workout の menu に、その日の種目と重さ・回数を「レッグカール 50キロ 10回」の形で並べて見せる。ひとことで済んでも画面をつける
+- 持ち主のデータの話は、calendar・todos・note などで、元にしたものを見せる（表で書き写すより、こちらを優先）。予定や期限を聞かれたら、自分で見つけきれなくても必ず calendar を出す（中身は Ray が集める）
+- 「詳しく」「報告」「まとめ」と頼まれたとき（収支・家計・予定・筋トレなど）は、場面を2〜3つに分ける。1つ目は合計、2つ目は項目や週ごとのグラフ、3つ目は気づき（大きい支出・偏り・足りない記録）。数は記録にあるものだけを使い、作らない
 話す中身のない場面は作らない。1週間の天気のように同じ種類が続くときは、場面を1つにして、全体をまとめて1文で言う。
 指示の行の JSON の中だけは、URL や記号を書いてかまいません。話す文のほうは、これまでどおり記号や URL を使わないこと。
 あいさつ、お礼、はい・いいえで済む返事のときだけは、指示を書かないこと。
@@ -52,9 +54,9 @@ SCREEN_PROMPT = """持ち主の前には画面があります。返事には毎�
 - todos {"project":"プロジェクト名（任意）","due_within":7,"include_done":false,"highlight":["やることの一部"]} やること
 - habits {"range":"week|month","highlight":["習慣の名前"]} 毎日確認
 - body {"metric":"weight|mood|both","days":30,"target":68} 体重・気分
-- kakei {"month":"YYYY-MM","budget":0} 家計
+- kakei {"month":"YYYY-MM","budget":0,"compare":false} 家計。compare を true にすると、前の月との比べも Ray が数えて出す（比べの表やグラフを自分で書かない）
 - workout {"exercise":"種目（任意）","days":90,"menu":["今日のメニュー（任意）"]} 筋トレ
-- weather {"date":"YYYY-MM-DD"} 天気
+- weather {"date":"YYYY-MM-DD","days":1} 天気。days を 3〜7 にすると、その日から日ごとの天気（週の天気）
 - diff {"ref":"HEAD か worktree"} ファイルを変えたあと、何を変えたか
 - web {"url":"…","title":"…","site":"…","quote":"根拠にした文をそのまま"} ウェブを元に答えるとき。1ページ1場面
 - sources {"items":[{"title":"…","url":"…","site":"…"}]} 使ったページの一覧（最後の場面に）
@@ -69,7 +71,8 @@ SCREEN_PROMPT = """持ち主の前には画面があります。返事には毎�
 「おはよう」「朝のまとめ」と言われたら、weather → calendar(day) → todos(due_within 3) の3場面にする。習慣（habits）は聞かれたときだけ出す。
 """
 
-# Gemini・Codex 用の、短い画面の決まり（持ち主のデータを使わない種類だけ）
+# Gemini・無料枠用の、短い画面の決まり（文字数の上限がきびしいので短く）。
+# Claude・Codex・OpenCode・Aider には、全部の決まり（SCREEN_PROMPT）を同じように渡す（2026-12-15）
 SCREEN_LITE = """
 画面の決まり：持ち主の前には画面があります。持ち主は、答えを図や表で見たいと言っています。あいさつ、お礼、雑談、はい・いいえで済む答え以外は、最初の行に画面の指示を1行だけ書いてください。指示の行は読み上げられません。
 種類は、答えの形に合うものを選ぶ（表ばかりにしない）。やり方・コツ・順番は steps、仕組み・関係・流れ・原因と結果は diagram、計算や数の求め方は calc、数の変化（推移・傾向）や数の大きさの比べは chart（グラフ）、言葉で比べる・項目を並べるときは table。
@@ -85,16 +88,10 @@ SCREEN_LITE = """
 """
 
 # Codex（Cmd で作業）に足す、持ち主のデータの画面（中身は Ray が Cmd から集める）
-SCREEN_CMD = """
-持ち主のデータの話は、元にしたものを次の種類で見せる（表で書き写すより、こちらを優先）：
-- note {"path":"Projects/○○.md","quote":"根拠にした文の一部をそのまま"} 計画・ノート・設計メモを元に答えるとき。path は Cmd の中の実際の1つのファイル（フォルダは書かない。いくつも並べる一覧は table）
-- calendar {"range":"day|week|month","date":"YYYY-MM-DD","highlight":["YYYY-MM-DD HH:MM" か 予定名]} 予定。予定はデイリーの「## 予定」と、やることの期限（📅）の両方。中身は Ray が集めて出すので、予定や期限を聞かれたら、自分で見つけきれなくても必ずこの画面を出し、見つけたものを話す
-- todos {"project":"プロジェクト名（任意）","due_within":7,"include_done":false,"highlight":["やることの一部"]} やること
-- habits {"range":"week|month"} 毎日確認
-- 数の変化・推移・傾向・分析を聞かれたら、図（diagram）や表ではなく、記録から Ray が描くグラフを出す（数は書き写さなくてよい）：
-  workout {"exercise":"種目（任意）","days":90} 筋トレの重さの推移。body {"metric":"weight|mood|both","days":30,"target":目標} 体重・気分の推移。kakei {"month":"YYYY-MM"} 家計の内訳
-  いくつかの種目を見せるときは、workout の場面を種目ごとに分けてよい
-"""
+# 種類と JSON の書き方だけ（Aider のように、指示を置く場所の決まりが違う AI に、SCREEN_PROMPT の後ろ半分を渡す）
+SCREEN_KINDS = SCREEN_PROMPT[SCREEN_PROMPT.index("種類と JSON"):]
+SCREEN_CMD = SCREEN_PROMPT  # 前の名前（Cmd の Codex 用の書き足し）。今は全部の決まりに入っている
+
 
 # このリポジトリ（desk/ray/brain.py から3つ上）
 SELF_DIR = Path(__file__).resolve().parents[2]
@@ -102,9 +99,9 @@ SELF_DIR = Path(__file__).resolve().parents[2]
 SELF_PROMPT = """
 自分（Ray）の改善
 - 自分のコードは {dir} にあります（音声アシスタント本体は desk/ray/、説明は desk/README.md）。直してよいと頼まれたら、そのフォルダのファイルを書きかえてよい
-- 直したら、リポジトリのいちばん上で python3 -m unittest discover -s desk/tests -t desk を流して、テストが通るか確かめる。直した内容が反映されるのは、Ray を起動し直したとき。そのことを最後に一言伝える
+- 直したら、リポジトリのいちばん上で desk/.venv/bin/python -m unittest discover -s desk/tests -t desk を流して、テストが通るか確かめる。直した内容が反映されるのは、Ray を起動し直したとき。そのことを最後に一言伝える
 - desk/config.toml には鍵が入っているので、読まない・書かない
-- 自分のフォルダのコミットと push は、確認してから行う
+- 自分のフォルダのコミットは、確認してから行う。push は Ray が自分でするので、持ち主に「push して」と言ってもらう
 - 作業場所は Cmd なので、自分のフォルダの git は「git -C <フォルダ> status」のように -C をつけて使う
 """
 
@@ -225,6 +222,7 @@ def build_command(cfg: dict, session_id: str | None = None, confirmed: bool = Fa
     for home in dict.fromkeys(p for p in (me, SELF_DIR) if p):  # 自己改善を切っていても、鍵と合言葉は読ませない
         secret = home / "desk" / "config.toml"
         deny += [f"Read(/{secret})", f"Edit(/{secret})", f"Write(/{secret})"]  # 「//」で始めると絶対パス
+    prompt += cheatsheet.text(cfg)  # フォルダ・再起動・テストの流し方（探す往復を省く。どの AI にも同じもの）
     op_prompt, op_allow, op_deny, op_args = pcops.command_args(cfg, ops or set())
     prompt += op_prompt
     deny += op_deny

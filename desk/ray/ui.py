@@ -469,6 +469,15 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 print("📱 " + re.sub(r"[^\x20-\x7e]", "?", body.decode("utf-8", "replace"))[:600])
                 self._json(202, {"ok": True})
                 return
+            if path == "/api/wake":  # 画面を開いている間の iPhone のマイクの音（16kHz・16ビット）。呼び名を聞くだけ。ためない
+                if not to.get("wake"):
+                    self._json(404, {"error": "使えません"})
+                elif not body or len(body) % 2:
+                    self._json(400, {"error": "音の形式を確認してください"})
+                else:
+                    to["wake"](body)
+                    self._json(202, {"ok": True})
+                return
             if path == "/api/audio":  # iPhone で録った声（16kHz・モノラル・16ビット）。Mac の Whisper で文字にする
                 if not to.get("audio"):
                     self._json(404, {"error": "使えません"})
@@ -527,14 +536,18 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 pick = str(d.get("pick") or "")
                 thread = str(d.get("thread") or "")  # RayChat のチャットの番号（空なら声の Ray と同じ会話）
                 redo = d.get("redo") is True  # そのチャットの最後の頼みと答えを消して、頼み直す
+                screen = d.get("screen") is True  # 画面の横の窓（RayIsland）のチャットから：いまの画面を添える
             except (UnicodeDecodeError, ValueError, AttributeError):
-                text, chat, quiet, pick, thread, redo = "", False, False, "", "", False
+                text, chat, quiet, pick, thread, redo, screen = "", False, False, "", "", False, False
             if not text:
                 self._json(400, {"error": "text が空です"})
                 return
             if not re.fullmatch(r"[a-z0-9_-]{0,32}", pick) or (thread and not CHAT_ID_RE.fullmatch(thread)):
                 self._json(400, {"error": "選んだ頭かチャットの番号を確認してください"})
                 return
+            if screen and to is local:
+                from . import screenlog  # 机の Ray だけ（iPhone 用の Ray では画面のログを使わない）
+                screenlog.hint(coarse_location(text)[:2000])
             if chat and thread and redo:
                 to["ask"](coarse_location(text)[:2000], quiet=quiet, chat=True, pick=pick, thread=thread, redo=True)
             elif chat and thread:
@@ -564,7 +577,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 return
             phone_live = ("/api/live/token", "/api/live/memo", "/api/live/todo", "/api/live/recall", "/api/live/end",
                           "/api/live/say", "/api/live/box", "/api/live/locate", "/api/live/form") if remote and remote.get("live") else ()  # iPhone のカメラモード
-            if remote and (chats_path or path in ("/login", "/api/ask", "/api/stop", "/api/image", "/api/audio", "/api/diag") + phone_live):
+            if remote and (chats_path or path in ("/login", "/api/ask", "/api/stop", "/api/image", "/api/audio", "/api/wake", "/api/diag") + phone_live):
                 self._remote_post(path)
                 return
             if path != "/notify" or not on_notify:
@@ -639,7 +652,8 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                 body = PAGE.read_bytes()
                 if remote:  # iPhone から使う画面（話すボタン・iPhone で読み上げ）にする
                     volume = float(remote.get("volume", 0.5))
-                    body = body.replace(b"</head>", f"<script>window.RAY_REMOTE = true; window.RAY_VOLUME = {volume};</script>\n{APP_HEAD}</head>".encode(), 1)
+                    wake = "true" if remote.get("wake") else "false"  # 画面を開いている間、呼び名を聞く（phonewake.py）
+                    body = body.replace(b"</head>", f"<script>window.RAY_REMOTE = true; window.RAY_VOLUME = {volume}; window.RAY_WAKE = {wake};</script>\n{APP_HEAD}</head>".encode(), 1)
                 elif local:  # 机の Ray：書いて頼む入力欄を出す
                     body = body.replace(b"</head>", f'<script>window.RAY_TYPING = true; window.RAY_BOOT = "{boot}";</script>\n</head>'.encode(), 1)
                 self._html(200, body)

@@ -29,6 +29,7 @@ UNDO_SEC = 600          # 取り消せるのは、足してからこの秒数ま
 PULL_TIMEOUT = 8        # 書く前に Cmd を最新にする待ち（ネットが無ければ、そのまま書く）
 SPEAK_EVENTS = 5        # 予定を読み上げる数（残りは「ほかに〜つ」）
 WEEK = "月火水木金土日"
+DAILY_TEMPLATE = "Templates/デイリー.md"
 DEST_NAMES = {"Inbox.md": "インボックス", "Notes/AIに頼むこと.md": "AIに頼みたいこと"}
 SECTIONS = {"Notes/AIに頼むこと.md": "## 頼みたいこと"}
 
@@ -54,6 +55,37 @@ def say_day(d: dt.date, today: dt.date) -> str:
     diff = (d - today).days
     named = {0: "今日", 1: "明日", 2: "あさって", -1: "昨日"}.get(diff)
     return named or f"{d.month}月{d.day}日（{WEEK[d.weekday()]}）"
+
+
+def kg(w: float) -> str:
+    """70.0 → 70、42.5 → 42.5"""
+    return f"{w:g}"
+
+
+def workout_sets(root: Path, day: dt.date) -> tuple[list[dict], dt.date | None]:
+    """その日の筋トレのセット（記録の順）と、その日より前の最後の記録の日"""
+    import csv
+    p = root / "Data" / "kintore" / "sets.csv"
+    if not p.exists():
+        return [], None
+    rows, last = [], None
+    with p.open(encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            if r.get("kind") not in ("normal", ""):
+                continue  # ウォームアップなどは数えない
+            d = r.get("date", "")
+            if d == day.isoformat():
+                try:
+                    rows.append({"exercise": r.get("exercise", ""), "weight": float(r.get("weight_kg") or 0),
+                                 "reps": int(float(r.get("reps") or 0))})
+                except ValueError:
+                    continue
+            elif d < day.isoformat() and (last is None or d > last.isoformat()):
+                try:
+                    last = dt.date.fromisoformat(d)
+                except ValueError:
+                    pass
+    return rows, last
 
 
 def say_event(e: dict) -> str:
@@ -148,6 +180,8 @@ class Actions:
         self.kaggle = KaggleVoice(cfg)  # Kaggle を声で動かす（[kaggle] username があるときだけ）
         from .wakelog import WakeVoice
         self.wake = WakeVoice(cfg)  # 「呼んでないよ」「空耳を減らして」（ウェイクワードを使うときだけ）
+        from .chores import Chores
+        self.chores = Chores(cfg)  # 再起動・pull・push・テスト（me は __main__・server が入れる）
 
     def _outfit(self, question: str) -> str:
         """今日（明日）の服：クローゼットアプリの 👍 は Worker が Cmd に書くので、先に最新にしてから選ぶ（Mac の中だけ）"""
@@ -168,6 +202,13 @@ class Actions:
             return None
         if UNDO_RE.match(question.strip()):
             return self.undo()
+        try:
+            done = self.chores.handle(question)  # 再起動・pull・push・テスト（AI を呼ばない）
+        except Exception as e:  # noqa: BLE001 片づけられなければ、AI に任せる
+            print(f"（雑用を自分で片づけられなかったので AI に回します：{e}）")
+            done = None
+        if done:
+            return done
         said = self.wake.handle(question)
         if said:
             return Done(said, {"name": "wake"})
@@ -282,6 +323,33 @@ class Actions:
         reminders.Reminders(reminders.default_path(self.cfg)).add(when, s["what"])
         return Done(f"{reminders.say_when(when, self.now())}に、「{s['what']}」を知らせます。", {"at": s["at"], "what": s["what"]})
 
+    # --- 今日のデイリーを作る（朝のまとめの前。routine.brief） ---
+    def ensure_daily(self, day: dt.date) -> bool:
+        """その日のデイリーが無ければ、Templates/デイリー.md の形で作ってコミットする。作ったら True。もうあるものには触らない"""
+        root = Path(self.cfg["cmd_dir"])
+        path = root / day.strftime("%Y/%m/%d") / "デイリー.md"
+        template = root / DAILY_TEMPLATE
+        if path.exists() or not template.is_file():
+            return False
+        self.pull(root)  # iPhone や Actions が先に作っているかもしれない
+        if path.exists():
+            return False
+        body = template.read_text(encoding="utf-8")
+        missing = [h for h in ("## 予定", "## メモ") if not re.search(rf"^{h}\s*$", body, re.M)]
+        if missing:  # 形がおかしいまま書かない（予定や記録が画面に出なくなる）
+            print(f"（今日のデイリーを作りませんでした：{DAILY_TEMPLATE} に {'・'.join(missing)} がありません）")
+            return False
+        if not body.startswith("---\n"):
+            body = "---\ntags: [日誌]\n---\n" + body  # Cmd の scripts/voice_to_md.py と同じタグ
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with path.open("x", encoding="utf-8") as f:  # 同じ瞬間にほかで作られていたら、上書きしない
+                f.write(body.rstrip("\n") + "\n")
+        except FileExistsError:
+            return False
+        self.push(self.cfg, path, f"Ray：デイリーを作成 {day.isoformat()}")
+        return True
+
     # --- 体の記録 ---
     def _record(self, s: dict) -> Done | None:
         root = Path(self.cfg["cmd_dir"])
@@ -344,21 +412,189 @@ class Actions:
         screen = self._screen("week" if mode == "week" else "day", first, events)
         return Done(screen + f"{label}の予定は{templates.count(len(events))}です。" + "。".join(parts) + "です。" + more, {"events": len(events)})
 
+    # --- 天気（Ray が自分で取る。2026-12-15：AI だと最大 55 秒、groq は画面なしで答えていた） ---
+    def _weather(self, s: dict) -> Done | None:
+        now = self.now()
+        day = dt.date.fromisoformat(s["date"])
+        if int(s.get("days") or 1) > 1:
+            return self._weather_days(s)
+        w = visuals.weather(self.cfg, {"date": s["date"], "every": 1})
+        if w.get("error") or not w.get("hours"):
+            return None  # 取れなければ AI に任せる
+        hours = w["hours"]
+        daytime = [h for h in hours if "06:00" <= h["time"] <= "21:00"] or hours
+        skies = [h["sky"] for h in daytime if h["sky"]]
+        sky = max(set(skies), key=skies.count) if skies else ""
+        label = say_day(day, now.date())
+        said = f"{label}の{w['place']}は{sky + '、' if sky else ''}最高{w['max']}度、最低{w['min']}度です。"
+        if day == now.date():  # 今日は、これからの時間だけで雨を見る（朝のうちの雨を言わない）
+            rest = [h for h in hours if h["time"] >= f"{now.hour:02d}:00"] or hours[-1:]
+            pop = max(h["pop"] for h in rest)
+            said += f"このあとの雨の確率はいちばん高くて{pop}パーセントです。" if pop >= 30 else "このあと雨の心配はほとんどありません。"
+        else:
+            said += f"雨の確率はいちばん高くて{w['pop']}パーセントです。" if w["pop"] >= 30 else "雨の心配はほとんどありません。"
+        if s.get("stop"):
+            hm = f"{now.hour:02d}:00" if day == now.date() else "00:00"
+            ahead = [h for h in hours if h["time"] >= hm]
+            wet = [h for h in ahead if h["pop"] >= 50]
+            if not wet:
+                said = f"{label}は、このあと雨の確率が高い時間はありません。{w['place']}は{sky + '、' if sky else ''}最高{w['max']}度、最低{w['min']}度です。"
+            else:
+                dry = next((h for h in ahead if h["time"] > wet[-1]["time"] and h["pop"] < 30), None)
+                said = (f"雨の確率が下がるのは{int(dry['time'][:2])}時ごろです。" if dry
+                        else f"{label}は夜まで雨の確率が高いままです。") + said
+        return Done("@画面 weather " + json.dumps({"date": s["date"]}, ensure_ascii=False) + "\n" + said,
+                    {"max": w["max"], "min": w["min"], "pop": w["pop"]})
+
+    def _weather_days(self, s: dict) -> Done | None:
+        """何日分かの天気：雨の日と、気温の幅を言う"""
+        w = visuals.weather(self.cfg, {"date": s["date"], "days": s["days"]})
+        if w.get("error") or not w.get("days"):
+            return None
+        today = self.now().date()
+        ds = w["days"]
+        wet = [d for d in ds if d["pop"] >= 50]
+        said = f"{w['place']}の{len(ds)}日分の天気です。最高は{min(d['max'] for d in ds)}度から{max(d['max'] for d in ds)}度です。"
+        said += ("雨の確率が高いのは" + "、".join(say_day(dt.date.fromisoformat(d["date"]), today) for d in wet[:4]) + "です。"
+                 if wet else "雨の確率が高い日はありません。")
+        return Done("@画面 weather " + json.dumps({"date": s["date"], "days": s["days"]}, ensure_ascii=False) + "\n" + said,
+                    {"days": len(ds), "wet": len(wet)})
+
+    # --- 家計（Ray が自分で数える。2026-12-15：AI だと 5〜30 秒で、答えの形が毎回違った） ---
+    def _money(self, s: dict) -> Done | None:
+        root = Path(self.cfg["cmd_dir"])
+        k = visuals.kakei(root, {"month": s["month"]})
+        if k.get("error"):
+            return None
+        y, m = map(int, s["month"].split("-"))
+        if not k["expense"] and not k["income"]:
+            return Done(f"{y}年{m}月の家計の記録はまだありません。", {"txs": 0})
+        top = k["categories"][:3]
+        said = f"{m}月は、支出が{k['expense']}円、収入が{k['income']}円です。"
+        if top:
+            said += "多いのは" + "、".join(f"{c['name']}の{c['amount']}円" for c in top) + "です。"
+        if k.get("remaining") is not None and k["budget"]:
+            said += (f"予算の残りは{k['remaining']}円です。" if k["remaining"] >= 0 else f"予算を{-k['remaining']}円こえています。")
+        if s.get("detail"):
+            # 詳しく：前の月との比べを Ray が数えて、同じ画面に表で足す（AI に数を書き写させない）
+            k = visuals.kakei(root, {"month": s["month"], "compare": True})
+            prev = k["prev"]
+            pm = int(prev["month"][5:])
+            now_by = {c["name"]: c["amount"] for c in k["categories"]}
+            diffs = sorted(((v - prev["by"].get(n, 0), n) for n, v in now_by.items()), reverse=True)
+            total = k["expense"] - prev["expense"]
+            said += (f"支出は{pm}月より{abs(total)}円{'多い' if total > 0 else '少ない'}です。" if prev["expense"] else f"{pm}月の記録はありません。")
+            if diffs and diffs[0][0] > 0 and prev["expense"]:
+                said += f"いちばん増えたのは{diffs[0][1]}で、{diffs[0][0]}円多くなりました。"
+        text = "@画面 kakei " + json.dumps({"month": s["month"], **({"compare": True} if s.get("detail") else {})},
+                                          ensure_ascii=False) + "\n" + said
+        return Done(text, {"expense": k["expense"], "income": k["income"]})
+
+    # --- やること（読むだけ） ---
+    def _todolist(self, s: dict) -> Done:
+        root = Path(self.cfg["cmd_dir"])
+        within = int(s.get("within", 0))
+        t = visuals.todos(root, {"due_within": within, "limit": 10000})  # 数えるのは全部（画面は上から12）
+        items = t["items"]
+        label = "今日" if within == 0 else "今週"
+        screen = "@画面 todos " + json.dumps({"due_within": within}, ensure_ascii=False) + "\n"
+        if not items:
+            return Done(screen + f"{label}までのやることはありません。", {"items": 0})
+        late = sum(1 for i in items if i.get("overdue"))
+        said = f"{label}までのやることは{templates.count(len(items))}です。"
+        if late:
+            said += "すべて期限を過ぎています。" if late == len(items) else f"そのうち{templates.count(late)}は期限を過ぎています。"
+        said += "、".join(i["title"] for i in items[:3]) + ("などです。" if len(items) > 3 else "です。")
+        return Done(screen + said, {"items": len(items), "late": late})
+
+    # --- 筋トレの記録（読むだけ。2026-12-15：Codex に任せると画面がつかず、種目も抜けた） ---
+    def _workout(self, s: dict) -> Done:
+        root = Path(self.cfg["cmd_dir"])
+        day = dt.date.fromisoformat(s["date"])
+        label = say_day(day, self.now().date())
+        rows, last = workout_sets(root, day)
+        if not rows:
+            tail = f"その前の記録は{say_day(last, self.now().date())}です。" if last else ""
+            return Done(f"{label}の筋トレの記録はありません。{tail}", {"sets": 0})
+        by: dict[str, list[dict]] = {}
+        for r in rows:
+            by.setdefault(r["exercise"], []).append(r)
+        table = {"title": f"{label}の筋トレ", "columns": ["種目", "セット", "いちばん重い"],
+                 "rows": [[ex, "・".join(f"{kg(r['weight'])}×{r['reps']}" for r in sets), f"{kg(max(r['weight'] for r in sets))}キロ"]
+                          for ex, sets in by.items()]}
+        said = [f"{ex}は{kg(max(r['weight'] for r in sets))}キロ" if max(r["weight"] for r in sets) else f"{ex}は自重"
+                for ex, sets in list(by.items())[:SPEAK_EVENTS]]
+        more = f"ほかに{templates.count(len(by) - SPEAK_EVENTS)}あります。" if len(by) > SPEAK_EVENTS else ""
+        chart = {"exercises": list(by), "days": 90, "limit": min(len(by), 4), "title": "重さの移り変わり"}
+        text = ("@画面 table " + json.dumps(table, ensure_ascii=False) + "\n"
+                + f"{label}の筋トレは{templates.count(len(by))}の種目、{len(rows)}セットです。" + "、".join(said) + "でした。" + more + "\n"
+                + "@画面 workout " + json.dumps(chart, ensure_ascii=False) + "\n"
+                + "これまでの重さの移り変わりは、グラフのとおりです。")
+        return Done(text, {"sets": len(rows), "exercises": list(by)})
+
+    # --- 食べたものの記録（食事ログのその日の行に書き足す） ---
+    def _meal_log(self, s: dict) -> Done | None:
+        from . import meals
+        root = Path(self.cfg["cmd_dir"])
+        path = root / meals.LOG
+        if not path.is_file():
+            return None  # 食事ログが無い：作り方は AI に任せる
+        self.pull(root)
+        rep = meals.Report(dt.date.fromisoformat(s["date"]), s.get("meal", ""), list(s["items"]))
+        text = path.read_text(encoding="utf-8")
+        row = meals.day_row(text, rep.day)
+        again = re.search(r"また|もう[1一]|追加|[2二]回目|おかわり", s.get("said", ""))
+        dup = [x for x in rep.items if row and re.search(r"(?:^|[、。・：:\s])" + re.escape(x) + r"(?:$|[、。・\s])", row["memo"])]
+        if dup and not again:  # 「すでに胸肉300g食べた」：もう書いてある分を、もう一度足さない
+            said = "、".join(re.sub(r"(\d)\s*g\b", r"\1グラム", x) for x in dup)
+            return Done(f"{said}は、もう食事ログに書いてあります。別にもう一度食べたときは、「また{dup[0]}食べた」と言ってください。",
+                        {"file": meals.LOG, "skipped": "already"})
+        new, line, old = meals.write(text, rep)
+        path.write_text(new, encoding="utf-8")
+        what = (f"{rep.meal}の" if rep.meal else "") + "、".join(re.sub(r"(\d)\s*g\b", r"\1グラム", x) for x in rep.items)
+        self._wrote(path, line, f"Ray：食事ログ {rep.day.isoformat()} {'・'.join(rep.items)}", old=old)
+        today = self.now().date()
+        said = f"食事ログに、{what}を書きました。"
+        got = meals.answer(root, rep.day, today) if rep.day == today else None
+        if got:
+            said = got[0].replace("\n", "\n" + said, 1) if got[0].startswith("@画面") else said + got[0]
+        return Done(said, {"file": meals.LOG, "line": line})
+
+    # --- 今日の残りのカロリー（読むだけ） ---
+    def _meals(self, s: dict) -> Done | None:
+        from . import meals
+        got = meals.answer(Path(self.cfg["cmd_dir"]), dt.date.fromisoformat(s["date"]), self.now().date())
+        if not got:
+            return None  # 食事ログ・目安が無い：AI に任せる
+        return Done(got[0], got[1])
+
     @staticmethod
     def _screen(rng: str, day: dt.date, events: list[dict]) -> str:
         hl = [f"{e['date']} {e['start']}" if e.get("start") else e["title"] for e in events[:SPEAK_EVENTS]]
         return "@画面 calendar " + json.dumps({"range": rng, "date": day.isoformat(), "highlight": hl}, ensure_ascii=False) + "\n"
 
     # --- 取り消し ---
-    def _wrote(self, path: Path, line: str, message: str) -> None:
-        self.last = (path, line, self.clock())
+    def _wrote(self, path: Path, line: str, message: str, old: str | None = None) -> None:
+        """old：書き換えた行の、前の中身（取り消すと戻す）。None なら足した行（取り消すと消す）"""
+        self.last = (path, line, self.clock(), old)
         self.push(self.cfg, path, message)
 
     def undo(self) -> Done | None:
         if not self.last or self.clock() - self.last[2] > UNDO_SEC:
             return None  # Ray が足したものではない：Claude に任せる
-        path, block, _ = self.last
+        path, block, _, old = self.last
         text = path.read_text(encoding="utf-8")
+        if old is not None:  # 書き換えた行：前の中身に戻す
+            lines = text.split("\n")
+            if block not in lines:
+                self.last = None
+                return Done("さっき書いた行が見つからなかったので、何も戻していません。", {"name": "undo", "skipped": "missing"})
+            i = len(lines) - 1 - lines[::-1].index(block)
+            lines[i] = old
+            path.write_text("\n".join(lines), encoding="utf-8")
+            self.last = None
+            self.push(self.cfg, path, f"Ray：取り消し {path.name}")
+            return Done("さっき書いたところを元に戻しました。", {"name": "undo", "file": path.name, "line": block})
         for line in reversed(block.split("\n")):
             text = remove_last(text, line)
             if text is None:

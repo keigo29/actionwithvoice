@@ -255,7 +255,7 @@ def todos(root: Path, params: dict) -> dict:
     if project:
         items = [i for i in items if i["project"] == project]
     shown = [i for i in items if not i["done"] or params.get("include_done")]
-    if params.get("due_within"):
+    if params.get("due_within") is not None and params.get("due_within") != "":  # 0 は「今日まで」（期限切れを含む）
         limit = (today() + dt.timedelta(days=int(params["due_within"]))).isoformat()
         shown = [i for i in shown if i["due"] and i["due"] <= limit]
     for i in shown:
@@ -418,7 +418,13 @@ def kakei(root: Path, params: dict) -> dict:
     last = (dt.date(y, m, 28) + dt.timedelta(days=4)).replace(day=1) - dt.timedelta(days=1)
     left = max(0, (last - today()).days + 1) if month == today().strftime("%Y-%m") else 0
     budget = int(params.get("budget") or data.get("settings", {}).get("budget") or 0)
-    return {
+    prev = None
+    if params.get("compare"):  # 前の月との比べ（Ray が数える。AI に数を書き写させない 2026-12-15）
+        py, pm = (y - 1, 12) if m == 1 else (y, m - 1)
+        p0 = kakei(root, {"month": f"{py}-{pm:02d}", "labels": params.get("labels", {})})
+        prev = {"month": f"{py}-{pm:02d}", "expense": p0.get("expense", 0), "income": p0.get("income", 0),
+                "by": {c["name"]: c["amount"] for c in p0.get("categories", [])}}
+    return {"prev": prev,
         "month": month, "income": income, "expense": expense, "budget": budget, "days_left": left,
         "remaining": budget - expense if budget else None,
         "categories": [{"name": labels.get(k, k), "amount": v} for k, v in sorted(by_cat.items(), key=lambda kv: -kv[1])],
@@ -434,13 +440,14 @@ def workout(root: Path, params: dict) -> dict:
         return {"error": "Data/kintore/sets.csv がありません"}
     since = (today() - dt.timedelta(days=int(params.get("days", 90)))).isoformat()
     want = params.get("exercise")
+    only = set(params.get("exercises") or [])  # その日にやった種目だけ（actions._workout）
     best: dict[str, dict[str, dict]] = {}
     with p.open(encoding="utf-8") as f:
         for r in csv.DictReader(f):
             if r.get("date", "") < since or r.get("kind") not in ("normal", ""):
                 continue
             ex = r.get("exercise", "")
-            if want and want not in ex:
+            if (want and want not in ex) or (only and ex not in only):
                 continue
             try:
                 w, e1 = float(r.get("weight_kg") or 0), float(r.get("e1rm_kg") or 0)
@@ -475,6 +482,22 @@ def weather(cfg: dict, params: dict, fetch=None) -> dict:
     w = cfg.get("weather", {})
     lat, lon, place = w.get("latitude", 35.44), w.get("longitude", 139.64), w.get("place", "横浜")
     day = to_date(params.get("date"))
+    n = max(1, min(7, int(params.get("days") or 1)))
+    if n > 1:  # 何日分か：日ごとの天気（2026-12-15。前は AI が週の天気を表に書き写していた）
+        end = day + dt.timedelta(days=n - 1)
+        url = ("https://api.open-meteo.com/v1/forecast?"
+               f"latitude={lat}&longitude={lon}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+               f"&timezone=Asia%2FTokyo&start_date={day}&end_date={end}")
+        try:
+            dd = json.loads((fetch or _get)(url))["daily"]
+        except Exception as e:  # noqa: BLE001
+            return {"error": f"天気を取れませんでした（{e}）", "place": place, "date": day.isoformat()}
+        days = [{"date": d, "dow": "月火水木金土日"[dt.date.fromisoformat(d).weekday()], "sky": WEATHER_CODES.get(c, ""),
+                 "max": round(hi), "min": round(lo), "pop": pp or 0}
+                for d, c, hi, lo, pp in zip(dd["time"], dd["weather_code"], dd["temperature_2m_max"],
+                                            dd["temperature_2m_min"], dd["precipitation_probability_max"])]
+        return {"place": place, "date": day.isoformat(), "days": days,
+                "title": params.get("title") or f"{place}の天気（{day.month}/{day.day}から{len(days)}日）"}
     url = ("https://api.open-meteo.com/v1/forecast?"
            f"latitude={lat}&longitude={lon}&hourly=temperature_2m,precipitation_probability,weather_code"
            f"&timezone=Asia%2FTokyo&start_date={day}&end_date={day}")

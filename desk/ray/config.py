@@ -163,6 +163,8 @@ DEFAULTS: dict = {
         "summary_results": 5,    # 要約に渡す上位の数
         "country": "japan",      # 日本のページを優先する
         "near": "",              # 「近く」をこの場所の名前に置き換える（空なら [weather] place）。検索の言葉として外に出る
+        "backup_tiers": ["cloudflare"],  # Gemini でまとめられないときに、検索結果をまとめさせる無料枠の段（学習しない段だけ。2026-12-21）
+        "background": True,      # 声の調べものは「調べておきますね」とすぐ返し、裏で調べて終わったら知らせる（チャットはその場で。2026-12-21）
         "monthly_limit": 1400,   # Tavily の今のプラン（月1,500クレジット）より少し手前で止める（2026-12-07）
         # 公式で確かめる（2026-12-07）：ページの本文も取り、公式のページが無ければ「公式」をつけてもう1回探す
         "verify": True,
@@ -271,6 +273,7 @@ DEFAULTS: dict = {
         "confirm": True,
         "names": ["レイ", "Ray"],
         "confirm_after": 0.3,
+        "confirm_hint": "",  # 1回目の聞き直しで呼び名が無く、何か話していたとき、これをヒントにもう一度聞く（「。」で区切った呼び名のどれかそのものなら通す）
         # 空耳から学び直す（段階1。ray/wakelog.py）：反応したときの点数・聞き直しの結果・特徴の数字を ~/.ray/wake/ にためる（Mac の外に出さない）
         # keep_audio：生の音も keep_days 日だけ残す（仕分けを耳で確かめたいとき）。daily_max：1日に種類ごとためる上限
         "collect": True, "keep_audio": False, "keep_days": 7, "daily_max": 30,
@@ -292,11 +295,12 @@ DEFAULTS: dict = {
     "actions": {"enabled": True, "push": True},
     # サーバーの Ray（python -m ray --server。iPhone から使う）。listen は 127.0.0.1 のまま tailscale serve で開く
     # self_improve：iPhone のチャットからも、Ray のコード（actionwithvoice・RayChat）を直せる。false で iPhone からは書きかえさせない
-    "server": {"listen": "127.0.0.1", "port": 8765, "token": "", "self_improve": True},
+    # phone_wake：iPhone の Ray の画面を開いている間も、呼び名で呼べる（[wake] が使えるとき。2026-12-21）
+    "server": {"listen": "127.0.0.1", "port": 8765, "token": "", "self_improve": True, "phone_wake": True},
     # Ray から声をかける（routine.py）。机にいないとき・会話の途中・「今日は静かに」のあとは話さない
     # タイマー：鳴ったとき、止めるまでアラームの音をくり返す（alarm.py）。「アラームなしで3分タイマー」で、その回だけ切れる
     "timer": {"alarm": True, "alarm_sec": 60},
-    "routine": {"enabled": True, "present_sec": 180, "sleep_question": True, "expect_sec": 180,
+    "routine": {"enabled": True, "present_sec": 180, "sleep_question": True, "create_daily": True, "expect_sec": 180,
                 "morning": {"enabled": True, "from": "05:00", "until": "11:00"},
                 "remind": {"enabled": True, "lead_min": 10},
                 "evening": {"enabled": True, "at": "22:00", "until": "23:59"}},

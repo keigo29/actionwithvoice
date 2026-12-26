@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import intent, news, pcops, progress, recall, screenlog, visuals
+from . import intent, news, pcops, progress, quickweb, recall, screenlog, visuals, waiting
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .aider import AiderBrain
@@ -46,15 +46,11 @@ from .route import JST, WEEKDAYS  # noqa: F401
 
 HANDOFF = "@クロード"
 SEARCH_HANDOFF = "@検索"  # 無料枠が「ウェブで今の情報を調べないと答えられない」と返す合図（検索の経路へ回す）
-CONNECTING = "クロードに接続します。"  # Claude を起動するあいだに言うひとこと
-CONNECTING_CODEX = "コーデックスに接続します。"
-# Codex が長くかかるときの、時間稼ぎの一言（かかった秒数, 言うこと）
 # 許可がいる操作（送る・再起動・消すなど）は、Codex の囲いの中ではできない。Codex では受けず Claude へ回す。
 # Claude は許可のない操作を断られると、Ray が「確認です。」を足して確認待ちにする（brain.describe_denied）。どの頭脳でも同じ確認になる（2026-12-08）
 NEEDS_PERMISSION_RE = re.compile(r"プッシュ(?:して|を)|push\s*して|再起動|起動し直|kickstart|launchctl|コミットして|削除して|消して|rm\s|sudo")
 # Codex 自身が「許可がなくてできなかった」と答えたとき（これも答えにせず Claude へ）
 CODEX_BLOCKED_RE = re.compile(r"許可(?:が|を)?(?:ない|なく|され|必要|求め)|権限(?:が)?(?:ない|なく|足り)|拒否され|書き込めませ|実行できませんでした|ネットワーク(?:に|が)?(?:つなが|接続でき)")
-CODEX_WAIT_WORDS =[(20, "まだ調べています。"), (50, "もう少しかかります。そのままお待ちください。")]
 CLAUDE_LIMIT = "クロードが使える量の上限に達しました。お金や予定の話は、上限が戻ってから聞いてください。"
 
 SPEAK_RULES = "話し方：言葉づかいは「です・ます」の丁寧語。タメ口や「〜わ」「〜のよ」「〜だね」のようなくだけた語尾は使わない。日本語だけ。全部で3文まで。1文は40字くらいまで。記号は「、」「。」「？」だけ。アルファベット、箇条書き、Markdown は使わない。"
@@ -623,12 +619,16 @@ class Turn:
     past: list = field(default_factory=list)  # 「先ほどの話」で読み直した会話
     screen: list = field(default_factory=list)  # 「さっき見てたやつ」で探した画面のログの断片（作業レーンにだけ渡す）
     screen_asked: bool = False  # 画面のことを聞いている（机の Ray で、共同操作モードが動いているとき）
+    screen_chat: bool = False  # 画面の横の窓（RayIsland）のチャットから書いた頼み（画面と関係なければ画面に触れない）
     screen_note: str = ""  # 「今何の画面？」のときの、記録係のいまの様子
     reply: bool = False     # Claude に回すと決まった（話の続き・添付画像など）
     tried_cmd: bool = False  # Codex（Cmd）をもう試した
     search_log: dict | None = None  # 調べものなら、使った検索の経路（ログ用）
     pick_intent: dict = field(default_factory=dict)  # 段階2：ルールで決まらず、モデルの当てで振り分けた（intent.pickup）
     cut_by: str = "local"   # 止められたときに、だれの番だったか
+
+
+SEARCH_LATER = "調べておきますね。わかったら知らせます。"
 
 
 class HybridBrain:
@@ -663,7 +663,7 @@ class HybridBrain:
         # Claude に回す前の、ローカルでのプロンプト変換（rewrite.py。長い発話・長い履歴のときだけ）
         self.rewriter = rewriter or Rewriter(cfg, urlopen=self.local.urlopen)
         # 検索の受け皿（search.py）：検索 API → Gemini 無料枠で要約 → だめなら Claude
-        self.search = search or SearchBrain(cfg, self.gemini)
+        self.search = search or SearchBrain(cfg, self.gemini, backup=self.free)
         self.conv: str | None = None
         self.claude_session: str | None = None
         self.history: list[tuple[str, str, str]] = []  # (質問, 答え, 答えた頭脳)
@@ -672,6 +672,11 @@ class HybridBrain:
         self.pick = ""       # チャットで選んだ頭（auto・groq などの無料枠の名前・gemini・claude）。Assistant.chatting が入れる
         self.pick_note = ""  # 選んだ頭で答えなかった理由（チャットの吹き出しの下に出す）
         self.last_intent: dict = {}  # 直前の頼みで、モデルの当てで振り分けたか（記録に intent_pick として残す）
+        # 調べものを裏で（2026-12-21）：声の調べものは「調べておきますね」とすぐ返し、終わったら on_report で知らせる
+        # on_report(質問, 画面の指示つきの答え, 読み上げの答え, 答えた頭) は Assistant が入れる。None なら、これまでどおりその場で調べる
+        self.on_report: Callable[[str, str, str, str], None] | None = None
+        self.bg_lock = threading.Lock()  # 裏の調べものは1つずつ（無料枠・検索の枠を同時に使わない）
+        self.bg_brains: Callable[[], tuple] | None = None  # テスト用：裏で使う（検索, Gemini, Claude）を作る
 
     def conv_state(self) -> dict:
         """会話の続き（RayChat のチャットごとに入れかえる）"""
@@ -783,8 +788,9 @@ class HybridBrain:
         return None
 
     def _search(self, text: str, history: list[tuple[str, str]], on_text: Callable[[str], None]) -> tuple[Result | None, dict]:
-        """調べもの：ふだんは検索 API → Gemini 無料枠で要約。要約できなければ Claude
-        深い検索と、検索 API が使えないときは、これまでどおり Gemini の検索。だめなら Claude（WebSearch）"""
+        """調べもの：検索 API → Gemini 無料枠で要約（止まっていれば Cloudflare）。要約できなければ Claude
+        深い検索も検索 API から（Gemini の検索つきは無料枠で断られるようになった。2026-12-21）。
+        検索 API が使えないときだけ Gemini の検索。だめなら Claude（WebSearch）"""
         deep = needs_deep_search(text)
         if (self.cfg.get("news") or {}).get("voice") and news.is_plain_news_ask(text):
             # 「ニュース教えて」：RSS から、重要な一般ニュース → 選んだ用語・別の出どころの知らせの順に話す（検索 API を使わない）
@@ -805,15 +811,14 @@ class HybridBrain:
                 self.unseen.append((text, plain))
                 res = Result(answer="\n".join(raw), session_id=self.conv, by="news", search={"route": "rss"})
                 return res, {"route": "rss"}
-        if not deep:
-            found = self.search.ask(text, history, on_text)
-            search_log = found.log
-            if found.answer:
-                return self._done(text, found.answer, found.by, search=found.log), search_log
-            if found.to_claude:
-                deep = None  # Gemini の検索も飛ばして Claude へ
-        else:
-            search_log = {"route": "", "deep": True}
+        found = self.search.ask(text, history, on_text)
+        search_log = found.log
+        if deep:
+            search_log["deep"] = True
+        if found.answer:
+            return self._done(text, found.answer, found.by, search=found.log), search_log
+        if found.to_claude:
+            deep = None  # Gemini の検索も飛ばして Claude へ
         if not self.cut.is_set() and deep is not None:
             answer = self.gemini.ask(history, text, on_text, search=True)
             if answer:
@@ -822,6 +827,80 @@ class HybridBrain:
         search_log.setdefault("route", "")
         search_log["route"] = search_log["route"] or "claude"
         return None, search_log
+
+    # ------------------------------------------------------------ 調べものを裏で（2026-12-21）
+    # 検索 → 要約は10〜30秒かかり、その間ずっと待たされていた。声で頼まれた調べものは、すぐ「調べておきますね」と返し、
+    # 裏で調べ終わったら知らせる（Assistant が、会話が途切れたときに効果音と声で読み、iPhone にも知らせる）。
+    # 裏では、割り込み（キー・呼び名）で止まらないように、検索・Gemini・Claude を別に作って使う
+
+    def _later_ok(self, text: str) -> bool:
+        if self.on_report is None or chatting() or not self.cfg.get("search", {}).get("background", True):
+            return False  # チャットは進み具合が見えるので、その場で調べる
+        if (self.cfg.get("news") or {}).get("voice") and news.is_plain_news_ask(text):
+            return False  # 「ニュース教えて」は RSS ですぐ読める
+        return True
+
+    def _search_later(self, t: "Turn") -> Result:
+        t.on_text(SEARCH_LATER)
+        self.history.append((t.text, SEARCH_LATER, "search_later"))
+        conv = self.conv
+        threading.Thread(target=self._search_job, args=(t.text, list(t.outside_ok), conv), daemon=True).start()
+        log = {"route": "later"}
+        t.search_log = log
+        return Result(answer=SEARCH_LATER, spoken=[SEARCH_LATER], session_id=self.conv, by="search_later", search=log)
+
+    def _make_bg_brains(self) -> tuple:
+        if self.bg_brains:
+            return self.bg_brains()
+        gemini = GeminiBrain(self.cfg, urlopen=getattr(self.gemini, "urlopen", urllib.request.urlopen),
+                             store=getattr(self.gemini, "store", None))
+        free = type(self.free)(self.cfg, urlopen=getattr(self.free, "urlopen", urllib.request.urlopen),
+                               store=getattr(self.free, "store", None)) if isinstance(self.free, FreeTierBrain) else None
+        search = SearchBrain(self.cfg, gemini, backup=free)
+        for k in ("count_month", "count", "exhausted_month", "previous", "bad_key"):  # 月の回数と直前の検索の言葉を引き継ぐ
+            if hasattr(self.search, k):
+                setattr(search, k, getattr(self.search, k))
+        claude = type(self.claude)(self.cfg) if type(self.claude).__name__ == "Brain" else None
+        return search, gemini, claude
+
+    def _search_job(self, text: str, history: list[tuple[str, str]], conv: str | None) -> None:
+        pieces: list[str] = []
+        answer, by = None, ""
+        progress.mute()  # 裏の進み具合を、いまの会話の画面に混ぜない
+        try:
+            with self.bg_lock:
+                search, gemini, claude = self._make_bg_brains()
+                go_gemini = True  # 深い検索も、まず検索 API から（2026-12-21）
+                found = search.ask(text, history, pieces.append)
+                if found.answer:
+                    answer, by = found.answer, found.by
+                elif found.to_claude:
+                    go_gemini = False
+                for k in ("count_month", "count", "exhausted_month", "previous", "bad_key"):
+                    if hasattr(search, k) and hasattr(self.search, k):
+                        setattr(self.search, k, getattr(search, k))
+                if answer is None and go_gemini:
+                    pieces.clear()
+                    answer = gemini.ask(history, text, pieces.append, search=True)
+                    by = "gemini" if answer else ""
+                if answer is None and claude is not None:
+                    # 最後は Claude（WebSearch）。新しいセッションで、この頼みだけを渡す
+                    pieces.clear()
+                    res = claude.ask(text, pieces.append)
+                    if not res.is_error and res.answer.strip():
+                        answer, by = res.answer, "claude"
+        except Exception as e:  # noqa: BLE001 裏の失敗で Ray を止めない
+            print(f"裏の調べもののエラー：{e}")
+        finally:
+            progress.mute(False)
+        report = "\n".join(p for p in pieces if p.strip()) if answer else ""
+        if answer and conv == self.conv:
+            self.history.append((text, answer, by))  # 「詳しく」などの続きに使えるように
+            if by != "claude":
+                self.unseen.append((text, answer))
+        print(f"（裏の調べものが終わりました：{text[:20]} → {by or '見つからず'}）")
+        if self.on_report:
+            self.on_report(text, report, answer or "", by)
 
     def _local_ready(self) -> bool:
         if not self.use_local:
@@ -880,6 +959,7 @@ class HybridBrain:
             return t
         # 「さっき見てたやつ」「あのエラー」：画面のログから探した断片を、作業レーン（Codex → Claude）にだけ渡す
         t.screen_asked = screenlog.CURRENT is not None and screenlog.wants(text)
+        t.screen_chat = t.screen_asked and screenlog.hinted(text)  # 画面の横の窓のチャットから書いた頼み
         t.screen = screenlog.snippets_for(text) if t.screen_asked else []
         t.screen_note = screenlog.now_note(text) if t.screen_asked else ""
         if t.screen_asked:
@@ -923,6 +1003,8 @@ class HybridBrain:
         見つからなければ、外に聞かずに「見つかりません」と答える"""
         if not t.screen_asked or t.confirmed:
             return None
+        if not t.screen and t.screen_chat:
+            return None  # チャットから書いたが、画面を読めずログも無い：ふだんどおりに答える（作業レーンのまま）
         if not t.screen and t.screen_note:
             answer = t.screen_note + "最近の画面のログもありません。"
             t.on_text(answer)
@@ -931,22 +1013,40 @@ class HybridBrain:
             answer = "画面のログには、それらしいものが見つかりませんでした。いつごろ、何のアプリで見ていたかを足して聞いてください。"
             t.on_text(answer)
             return self._done(t.text, answer, "local")
-        progress.step(f"画面のログから{len(t.screen)}か所を見つけました")
+        fresh = next((s for s in t.screen if s.get("now")), None)
+        if fresh:
+            progress.step(f"いまの画面を読みました：{fresh['app'] or '前面の窓'}")
+        old = len(t.screen) - (1 if fresh else 0)
+        if old:
+            progress.step(f"画面のログから{old}か所を見つけました")
         t.reply = True  # Codex がだめなら Claude（軽い段・OpenCode・Aider には回さない）
         if self._codex_cmd_ready():
             t.tried_cmd, t.cut_by = True, "codex"
-            res = self._ask_codex(t.text, t.on_text, t.everything, why="screen", where="cmd", data=screenlog.context(t.screen, t.screen_note))
+            res = self._ask_codex(t.text, t.on_text, t.everything, why="screen", where="cmd", data=screenlog.context(t.screen, t.screen_note, t.screen_chat))
             if res:
                 return res
         return None
 
     def _stage_browser(self, t: "Turn") -> Result | None:
-        """ブラウザの頼み（「〇〇のページを出して」「フォームに入力して」）：まず Codex（Cmd）に道具を載せて試す。
-        だめなら Claude（道具を持つ。t.reply は立っている）。Claude の使用量を節約するため（2026-12-15 決定）"""
-        if t.confirmed or t.tried_cmd or not self._codex_cmd_ready():
+        """ブラウザの頼み：まず Codex（Cmd）に道具を載せて試す。だめなら Claude（Claude の使用量を節約するため。2026-12-15 決定）
+        その前に、サイトの名前を決め打ちせずに見分ける（quickweb.py）。「開いて・流して」などを含む頼みは、
+        学習に使わない無料枠に「ウェブの頼みか・開くアドレス・操作が要るか」を聞き、開けば済むならふだんの Chrome で開くだけにする"""
+        if t.confirmed:
             return None
         ops = pcops.wanted(self.cfg, t.text) & {"browser"}
-        if not pcops.codex_wanted(self.cfg, ops):
+        text = t.text
+        if quickweb.enabled(self.cfg) and not (t.private or t.mine) and (ops or quickweb.may_be_web(text)):
+            p = quickweb.ask_plan(self.free, text)
+            if p and p.web:
+                if not p.act and p.url and quickweb.open_url(self.cfg, p.url):
+                    answer = f"{quickweb.site_of(p.url)}を開きました。"
+                    t.on_text(answer)
+                    return self._done(text, answer, "local")
+                if self.cfg.get("browser", {}).get("enabled", True):
+                    ops = {"browser"}
+                if p.url:
+                    text = f"{text}\n（入り口のページの候補：{p.url}）"
+        if t.tried_cmd or not self._codex_cmd_ready() or not pcops.codex_wanted(self.cfg, ops):
             return None
         try:
             pcops.start_browser(self.cfg)
@@ -954,7 +1054,7 @@ class HybridBrain:
             print(f"Ray 専用の Chrome を開けませんでした：{e}")
             return None
         t.tried_cmd, t.cut_by = True, "codex"
-        return self._ask_codex(t.text, t.on_text, t.everything, why="browser", where="cmd", ops=ops)
+        return self._ask_codex(text, t.on_text, t.everything, why="browser", where="cmd", ops=ops)
 
     def _stage_pick(self, t: "Turn") -> Result | None:
         """チャットで選んだ頭（ChatGPT・無料枠・Gemini）。持ち主のデータの話は選んでも外に渡さない（_picked）"""
@@ -1070,6 +1170,8 @@ class HybridBrain:
                     return self._outside(t.outside_ok, text, with_panel(on_text, panel), data=data)
             return None
         if needs_search(text) or t.pick_intent.get("do") == "search":
+            if self._later_ok(text):
+                return self._search_later(t)
             res, t.search_log = self._search(text, t.outside_ok, on_text)
             return res
         if is_chat(text) and self._local_ready():
@@ -1083,6 +1185,8 @@ class HybridBrain:
             return res
         # 無料枠が「@検索」（今の情報を調べないと答えられない）と返した：Codex・Claude の前に検索の経路へ
         # （2026-12-06：「万葉倶楽部 改装とかやってんの？」が「@クロード」で Codex に落ち、待たされた）
+        if self._later_ok(text):
+            return self._search_later(t)
         res, t.search_log = self._search(text, t.outside_ok, on_text)
         return res
 
@@ -1145,13 +1249,13 @@ class HybridBrain:
         if t.past:
             prompt = recall.prompt(text, t.past)
         elif t.screen:
-            prompt = f"{screenlog.context(t.screen, t.screen_note)}\n\n（今の質問）\n{text}"
+            prompt = f"{screenlog.context(t.screen, t.screen_note, t.screen_chat)}\n\n（今の質問）\n{text}"
         elif self.unseen and not confirmed:
             lines = "\n".join(f"持ち主：{q}\nレイ：{a}" for q, a in self.unseen)
             prompt = f"（ここまでのやり取り）\n{lines}\n（今の質問）\n{text}"
         # Claude の起動には数秒かかるので、先にひとこと言って待たせる
         if not self.cut.is_set():
-            on_text(CONNECTING)
+            on_text(waiting.connecting(text, "claude"))  # 「明日の予定ですね。確認します。」など（AI の名前は、長く待たせたときだけ言う 2026-12-15）
         # Claude 行きと決まったあと：長い発話・長い履歴なら、ローカルで短い依頼に変換する（失敗したら原文のまま）
         # 問いかけへの短い返事（「はい」「許可する」）は変換しない。待ちが増え、「許可するって」が別の頼みに書き換わるため
         rw = None
@@ -1223,6 +1327,7 @@ class HybridBrain:
         if self.cut.is_set():
             return None
         n = self.cfg.get("opencode", {}).get("history", 4)
+        on_text(waiting.connecting(text, "opencode"))
         res = self.opencode.ask(text, on_text, history=history[-n:] if n else [],
                                 today=self.rewriter.now().strftime("%Y-%m-%d"))
         if getattr(self.opencode, "limited", False):
@@ -1252,6 +1357,7 @@ class HybridBrain:
         if self.cut.is_set():
             return None
         n = self.cfg.get("aider", {}).get("history", 4)
+        on_text(waiting.connecting(text, "aider"))
         res = self.aider.ask(text, on_text, files=refs, history=history[-n:] if n else [],
                              today=self.rewriter.now().strftime("%Y-%m-%d"))
         if getattr(self.aider, "limited", False):
@@ -1305,25 +1411,16 @@ class HybridBrain:
             return None
         if where == "self":
             history = [(q, a) for q, a, by in self.history if self._share_ok(q, a, by)]
-        on_text(CONNECTING_CODEX)
+        on_text(waiting.connecting(text, "codex"))
         n = self.cfg.get("codex", {}).get("history", 4)
         kw = {"files": files} if files is not None else {}
         if ops:
             kw["ops"] = ops
         self.codex_ops = set(ops or ())  # 「はい」などの続きも、同じ道具で受ける
-        # 時間稼ぎ：Codex は終わるまで途中が見えない。長くかかるときだけ、声と画面で待ってもらう（2026-12-07）
-        fillers = [threading.Timer(sec, lambda m=msg: None if self.cut.is_set() else on_text(m))
-                   for sec, msg in CODEX_WAIT_WORDS]
-        for t in fillers:
-            t.daemon = True
-            t.start()
-        try:
-            # 「書き換えが必要な頼みでした」は次へ回す合図。読み上げない（2026-12-09：声に出ていた）
-            say = lambda t: None if "書き換えが必要な頼みでした" in t else on_text(t)  # noqa: E731
-            res = self.codex.ask(text, say, history=history[-n:] if n else [], where=where, data=data, **kw)
-        finally:
-            for t in fillers:
-                t.cancel()
+        # 長くかかるときの「まだ調べています」は、app の待ちの係が言う（waiting.py。どの AI でも同じ）
+        # 「書き換えが必要な頼みでした」は次へ回す合図。読み上げない（2026-12-09：声に出ていた）
+        say = lambda t: None if "書き換えが必要な頼みでした" in t else on_text(t)  # noqa: E731
+        res = self.codex.ask(text, say, history=history[-n:] if n else [], where=where, data=data, **kw)
         if getattr(self.codex, "limited", False):
             self.codex_limited_at = self.clock()
             print("Codex が上限を返しました（しばらく Codex は起こさず、Claude に回します）")

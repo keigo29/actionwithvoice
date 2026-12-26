@@ -347,6 +347,9 @@ def run(cfg: dict, use_ui: bool) -> None:
     brain = make_brain(cfg)
     assistant = Assistant(cfg, brain, speaker, hub, sfx=sfx)
     assistant.restart = restart
+    chores = assistant.actions.chores  # 「再起動して」「プルして」など：机の Ray として、話し終えてから片づけて起動し直す
+    chores.me, chores.wait = "desk", lambda: speaker.wait(timeout=10)
+    chores.restart_self = screen_controls(speaker, brain)["restart"]
     assistant.actions.kaggle.resume()  # Kaggle で学習中なら、終わるまで見守る
     restarted = os.environ.pop(RESTARTED, None)
     if cfg.get("follow_sec", 10) > 0:
@@ -454,8 +457,9 @@ def run(cfg: dict, use_ui: bool) -> None:
     if cfg["wake"]["enabled"]:
         from .wake import WakeListener
 
-        wl = WakeListener(cfg, on_wake=assistant.interrupt, on_audio=assistant.submit_audio,
-                          is_busy=assistant.busy.is_set, tap=recorder)
+        wl = WakeListener(cfg, on_wake=lambda: assistant.interrupt(sound=False), on_audio=assistant.submit_audio,
+                          is_busy=assistant.busy.is_set, tap=recorder,
+                          on_cue=assistant.wake_cue)
         threading.Thread(target=wl.run, daemon=True).start()
         print("ウェイクワードで呼べます")
 
@@ -646,11 +650,13 @@ def main(argv=None) -> int:
     p.add_argument("--intent-train", action="store_true", help="振り分けの分類モデル：data.csv で学習する（scikit-learn が要る）")
     p.add_argument("--intent-check", action="store_true", help="振り分けの分類モデル：ルールとモデルの食い違いを見る")
     p.add_argument("--kaggle", nargs="+", metavar="ACTION",
-                   help="Kaggle で学習する：run|status|fetch|use|rollback [intent|wake]・quota（ray/kagglerun.py）")
+                   help="Kaggle で学習する：run|status|fetch|use|rollback [intent|wake|wakeword]・quota（ray/kagglerun.py）")
     p.add_argument("--wake-report", action="store_true", help="空耳から学び直す：ためた空耳と本物の呼びかけ・しきい値の提案（~/.ray/wake/）")
     p.add_argument("--wake-apply", nargs="?", const="suggested", metavar="THRESHOLD",
                    help="空耳から学び直す：しきい値を変える（数を省くと --wake-report の提案の値）")
     p.add_argument("--wake-reset", action="store_true", help="空耳から学び直す：しきい値を config.toml の値に戻す")
+    p.add_argument("--wake-record", nargs="?", type=int, const=20, metavar="N",
+                   help="呼び名を自分の声で N 回ずつ録る（既定 20。~/.ray/wake/voice。--kaggle run wakeword で学習に使う）")
     p.add_argument("--wake-train", action="store_true", help="空耳から学び直す：Kaggle を使わずに、Mac にためた分だけで見分け役を学んで試す")
     p.add_argument("--wake-use", action="store_true", help="空耳から学び直す：試験に通った見分け役を使い始める")
     p.add_argument("--wake-rollback", action="store_true", help="空耳から学び直す：1つ前の見分け役に戻す（無ければ外す）")
@@ -679,6 +685,9 @@ def main(argv=None) -> int:
         from . import promptcheck
         print(promptcheck.run(cfg, a.days or 7))
         return 0
+    if a.wake_record:
+        from . import wakeword
+        return 0 if wakeword.record_voice(a.wake_record) else 1
     if a.wake_train or a.wake_use or a.wake_rollback:
         from . import kagglerun
         if a.wake_train:

@@ -160,6 +160,11 @@ class AsksCmdTest(unittest.TestCase):
             self.assertTrue(local.EDIT_RE.search(q), q)
             self.assertFalse(local.asks_cmd(q, "/nonexistent"), q)
 
+    def test_project_creation_is_a_write_request(self):
+        q = "チボールの新しいプロジェクトを作りたい"
+        self.assertTrue(local.EDIT_RE.search(q), q)
+        self.assertFalse(local.asks_cmd(q, "/nonexistent"), q)
+
     class Fake:
         limited = False
 

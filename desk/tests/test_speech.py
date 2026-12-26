@@ -208,6 +208,21 @@ class VoicevoxTest(unittest.TestCase):
         self.assertTrue(any(c[0] == "say" and "-o" in c for c in self.events))
         self.assertTrue(any(c[0] == "afplay" for c in self.events))
 
+    def test_restarts_app_when_it_quits_later(self):
+        """起動のときは動いていて、あとで VOICEVOX が終わった：声を作れなかったときに立ち上げ直す（1分に1回まで）"""
+        import sys
+        from unittest import mock
+        with mock.patch.object(sys, "platform", "darwin"):
+            s = self.make(up=True)
+            threading.Event().wait(.1)
+            self.assertNotIn(["open", "-g", "-a", "VOICEVOX"], self.events)
+            self.vv.up = False
+            s.say("一つめ。")
+            s.say("二つめ。")
+            self.assertTrue(s.wait(timeout=3))
+            threading.Event().wait(.1)
+        self.assertEqual(self.events.count(["open", "-g", "-a", "VOICEVOX"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

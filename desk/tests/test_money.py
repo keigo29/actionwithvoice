@@ -101,27 +101,7 @@ class CodexHandoffTest(unittest.TestCase):
 
 
 class CodexWaitTest(unittest.TestCase):
-    def test_filler_is_said_only_when_slow(self):
-        import time
-        from tests.test_codex import FakeCodex, make
-
-        orig = local.CODEX_WAIT_WORDS
-        local.CODEX_WAIT_WORDS = [(0.05, "まだ調べています。")]
-        try:
-            for delay, expect in ((0.2, True), (0.0, False)):
-                h, _, cx, _ = make(cmd=True)
-                real = cx.ask
-
-                def slow(*a, _real=real, _d=delay, **k):
-                    time.sleep(_d)
-                    return _real(*a, **k)
-                cx.ask = slow
-                said = []
-                h.ask("予定を追加して", said.append)
-                self.assertEqual("まだ調べています。" in said, expect, delay)
-        finally:
-            local.CODEX_WAIT_WORDS = orig
-
+    # 長くかかるときの「まだ調べています」は、app の待ちの係が言う（tests/test_waiting.py）
     def test_codex_effort_defaults_to_low(self):
         from ray import config
 

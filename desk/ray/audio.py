@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import math
 import threading
 import wave
@@ -20,6 +21,10 @@ def rms(samples) -> float:
     return math.sqrt(sum(float(x) * float(x) for x in samples) / n)
 
 
+FLOOR_AFTER = 0.5  # これだけ聞いたら、周りの音の大きさで境目を上げる（秒）
+FLOOR_RATIO = 3.0  # 周りの音の何倍から「話している」とみなすか
+
+
 class SilenceDetector:
     """話し始めたあと、silence_sec 黙ったら終わり。max_sec で打ち切り。話さないまま wait_sec で諦める"""
 
@@ -33,11 +38,23 @@ class SilenceDetector:
         self.elapsed = 0.0
         self.quiet = 0.0
         self.spoke = False
+        # 周りの音の大きさ：直近2秒でいちばん小さいコマ（話の切れ目か、部屋の雑音）。
+        # 雑音が threshold を超える部屋では、黙っても「話している」が続き、max_sec（15秒）まで録っていた。
+        # その長い雑音を Whisper が7〜13秒かけて文字にしていた（2026-12-21）。雑音の FLOOR_RATIO 倍までは、黙っているとみなす
+        self.levels: collections.deque = collections.deque(maxlen=max(1, round(2.0 / frame_sec)))
+
+    def level_bar(self) -> float:
+        """今の「話している」の境目。最初の FLOOR_AFTER 秒は threshold のまま（すぐ話し始めても切らない）"""
+        if self.elapsed < FLOOR_AFTER or not self.levels:
+            return self.threshold
+        return max(self.threshold, min(self.levels) * FLOOR_RATIO)
 
     def feed(self, level: float) -> bool:
         """1コマ分の音の大きさを入れる。終わりなら True"""
         self.elapsed += self.frame_sec
-        if level >= self.threshold:
+        if level >= 1:  # 立ち上がりの無音（0）は、部屋の音に数えない
+            self.levels.append(level)
+        if level >= self.level_bar():
             self.spoke = True
             self.quiet = 0.0
         else:

@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
-from ray import brain, codex, local
+from ray import brain, codex, local, waiting
 from tests.test_local import FakeClaude, FakeOllama, cfg, gemini
 
 LIMIT_MSG = "5-hour limit reached ∙ resets 3am"
@@ -71,7 +71,7 @@ class RouteTest(unittest.TestCase):
             self.assertEqual(res.by, "codex", q)
         self.assertEqual(claude.calls, [])
         self.assertEqual(len(cx.calls), 3)
-        self.assertIn(local.CONNECTING_CODEX, said)
+        self.assertTrue(any(s.startswith(waiting.MARK) and s.endswith("見てみます。") for s in said), said)  # コードの頼み（どの AI かは言わない）
 
     def test_private_stays_with_claude(self):
         h, claude, cx, _ = make()
@@ -276,8 +276,15 @@ class ScreenTest(unittest.TestCase):
         self.assertIn("@画面", brain.SCREEN_LITE)
         proc = FakeProc(out="はい。")
         codex.CodexBrain(cfg(), popen=lambda cmd, **kw: proc).ask("関数を直して", lambda t: None)
-        self.assertIn(brain.SCREEN_LITE, proc.stdin_text)
-        self.assertNotIn(brain.SCREEN_CMD, proc.stdin_text)  # Ray のコードの話には、持ち主のデータの画面は要らない
+        self.assertIn(brain.SCREEN_PROMPT, proc.stdin_text)  # Claude と同じ画面の決まり（2026-12-15）
+
+    def test_every_ai_gets_the_same_screen_rules(self):
+        # 渡さない決まりが多すぎた：Claude・Codex・OpenCode・Aider に同じ画面の決まりを渡す（2026-12-15）
+        from ray import aider, opencode
+        self.assertIn(brain.SCREEN_KINDS, aider.AIDER_SCREEN)
+        self.assertIn("menu", brain.SCREEN_KINDS)
+        self.assertIn("その日の筋トレ", brain.SCREEN_PROMPT)
+        self.assertIn("SCREEN_PROMPT", Path(opencode.__file__).read_text(encoding="utf-8"))
 
     def test_cmd_prompt_has_data_screens_and_reads_files(self):
         import tempfile
@@ -288,7 +295,7 @@ class ScreenTest(unittest.TestCase):
             codex.CodexBrain(c, popen=lambda cmd, **kw: proc, run=lambda *a, **kw: mock.Mock(stdout="", returncode=0),
                              pull=lambda *a, **kw: None, save=lambda *a, **kw: None).ask(
                 "引っ越しの計画を教えて", lambda t: None, where="cmd")
-            self.assertIn(brain.SCREEN_CMD, proc.stdin_text)
+            self.assertIn(brain.SCREEN_PROMPT, proc.stdin_text)
             self.assertIn("引越し", proc.stdin_text)  # 表記ゆれでも探す
 
     def test_cmd_can_edit_ray_itself(self):

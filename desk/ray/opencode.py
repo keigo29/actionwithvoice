@@ -26,7 +26,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from .brain import SCREEN_LITE, Result, clean_env
+from .brain import SCREEN_PROMPT, Result, clean_env
+from . import cheatsheet
 from .codex import changed, throw_away
 
 OPENCODE_PROMPT = """\
@@ -43,8 +44,6 @@ OPENCODE_PROMPT = """\
 """
 
 # Cmd に書いてあるファイルの中身を見せる画面（読めるファイルだけ）
-SCREEN_NOTE = """- note {"path":"Projects/○○.md","quote":"根拠にした文の一部をそのまま"} 計画・ノート・設計メモを元に答えるとき。path は読んだ1つのファイル
-"""
 
 # 読ませないもの（デイリーには予定や気分、Data/ と Finance/ にはお金や体の記録）
 DENY_DIRS = ["[0-9][0-9][0-9][0-9]/**", "Data/**", "Finance/**"]
@@ -175,8 +174,8 @@ class OpenCodeBrain:
             return Result(answer="", is_error=True, by="opencode")
         self.count += 1
         lines = "\n".join(f"持ち主：{q}\nレイ：{a}" for q, a in (history or []))
-        screen = (SCREEN_LITE + SCREEN_NOTE) if self.cfg.get("ui", {}).get("enabled", True) else ""
-        message = (OPENCODE_PROMPT.format(today=today or time.strftime("%Y-%m-%d")) + screen
+        screen = ("\n" + SCREEN_PROMPT) if self.cfg.get("ui", {}).get("enabled", True) else ""  # Claude と同じ画面の決まり
+        message = (OPENCODE_PROMPT.format(today=today or time.strftime("%Y-%m-%d")) + cheatsheet.text(self.cfg) + screen
                    + (f"\n（ここまでのやり取り）\n{lines}\n" if lines else "") + f"\n（今の頼み）\n{text}\n")
         env = clean_env(self._env())
         key = gemini_key(self.cfg, env)

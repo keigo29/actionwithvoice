@@ -177,6 +177,12 @@ class CmdWriteTest(unittest.TestCase):
         res, cx, _ = self.run_codex(lambda root: None, out="今日の予定はありません。")
         self.assertEqual((res.answer, self.saved), ("今日の予定はありません。", []))
 
+    def test_prompt_handles_unclear_speech_and_new_projects(self):
+        _, _, seen = self.run_codex(lambda root: None)
+        self.assertIn("音の近い候補を2つまで示し", seen["prompt"])
+        self.assertIn("新しいプロジェクトを作る依頼", seen["prompt"])
+        self.assertIn("足りない情報だけを尋ね", seen["prompt"])
+
     def test_limit_is_noticed_and_writes_are_thrown_away(self):
         def write(root):
             (root / "途中.md").write_text("途中まで\n", encoding="utf-8")

@@ -3,6 +3,7 @@
 cmd_dir = "~/Cmd"            # Cmd のローカルクローン
 hotkey = "alt_r"             # 押している間だけ聞く（右 Option）。f13 や "§" なども可
 conversation_timeout = 300   # この秒数以内なら前の話の続き
+work_timeout = 1800          # Claude・Codex が答えたあとは、この秒数まで前の話の続き
 auto_continue = true         # 長い返事も「続き」「次」を待たずに最後まで話して見せる（キーで止まる）。false で6文で止める
 share_answers = true          # 頭（Groq・Gemini・Claude・Codex）が切り替わっても話を引き継ぐ。Claude の答えも、持ち主のデータらしいものがなければ無料枠に渡す（false で渡さない）
 
@@ -111,7 +112,7 @@ enabled = false
 model = ""                   # 内蔵の呼び名（hey_jarvis / alexa / hey_mycroft / hey_rhasspy）か、学習した .onnx（例 ~/models/ray.onnx）
 threshold = 0.5
 silence_sec = 1.2
-max_sec = 15
+max_sec = 1m5
 quiet_before = 0.3           # 呼ぶ前のひと息（秒）。文の途中の「レイ」（冷蔵庫・きれい）には反応しない。0 で見ない
 word_sec = 1.2               # 呼び名を言い終わるまでの目安（秒）
 confirm = true               # 反応したら手元の Whisper で聞き直し、呼び名でなければ黙って戻る（内蔵の英語の呼び名ではしない）
@@ -196,6 +197,7 @@ alarm_sec = 60               # いちばん長く鳴らす秒数
 # Ray から声をかける。机にいないとき（Mac を present_sec 秒さわっていない）・会話の途中は話さない。「今日は静かに」でその日は止まる
 enabled = true
 present_sec = 180
+create_daily = true          # 朝のまとめのとき、今日のデイリーが無ければ Cmd の Templates/デイリー.md から作る
 sleep_question = true        # 朝のまとめのあと、睡眠が未記録なら「何時に寝て、何時に起きましたか？」と聞いて記録する
 
 [routine.morning]
@@ -317,3 +319,6 @@ silence_sec = 1.0             # この秒数黙ったら、話し終わりとみ
 max_sec = 30                  # 1回に聞く長さの上限
 threshold = 500               # 声とみなす音の大きさ（まわりがうるさくて誤って聞くときは上げる）
 name = ""                     # "レイ" にすると、その名前が入った話だけに答える（テレビなどに答えないように）
+
+ [browser]
+ mode = "extension"

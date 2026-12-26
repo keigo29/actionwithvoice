@@ -33,10 +33,41 @@ def _bare(text: str) -> str:
     return re.sub(r"[。、！？!?.,\s]", "", text)
 
 
+ECHO_WORDS = 4  # ヒントの言葉がこれだけ並んだら、ヒントの読み上げとみなす（人はふつう、こんなに並べて言わない）
+
+
 def echoes_prompt(text: str, prompt: str) -> bool:
-    """ヒントの言葉をそのまま返しただけか（無音のとき Whisper はヒントを読み上げがち）。1語だけなら本当の発話として残す"""
+    """ヒントの言葉をそのまま返しただけか（無音のとき Whisper はヒントを読み上げがち）。1語だけなら本当の発話として残す
+    ヒントの一部が崩れて混ざったもの（「ファンスコード、コミット、プッシュ、筋トレ、家計」）も、言葉が4つ以上並べば捨てる
+    （2026-12-21：これが Codex に回って9秒使っていた）"""
     t = _bare(text)
-    return bool(prompt) and len(t) >= 8 and t in _bare(prompt)
+    if not prompt or not t:
+        return False
+    if len(t) >= 8 and t in _bare(prompt):
+        return True
+    words = {w for w in (_bare(x) for x in re.split(r"[、,]", prompt)) if len(w) >= 2}
+    # 長い言葉から数える（「クロードコード」を「クロード」とも数えない）
+    hits, rest = 0, t
+    for w in sorted(words, key=len, reverse=True):
+        if w in rest:
+            hits += 1
+            rest = rest.replace(w, "")
+    return hits >= ECHO_WORDS
+
+
+def unsure(segments: list[dict], s: dict) -> bool:
+    """Whisper が自信を持てなかった（雑音・聞き取れない声）。全部の区切りが怪しいときだけ True
+    「撃烈」「コ lease パ downloadedろ」のような雑音の文字起こしを、頭脳に渡さない（2026-12-21）"""
+    if not segments or not s.get("drop_unsure", True):
+        return False
+    # -1.0 だと「OKで」「オーケーで」のような短い本物の声（-1.04〜-1.13）まで捨てた。崩れた繰り返しは圧縮率で捨てる（2026-12-21 に録音で確かめた）
+    low = s.get("min_logprob", -1.2)
+    quiet = s.get("no_speech", 0.6)
+
+    def bad(g: dict) -> bool:
+        lp = g.get("avg_logprob", 0.0)
+        return lp < low or (g.get("no_speech_prob", 0.0) > quiet and lp < low / 2) or g.get("compression_ratio", 0.0) > 2.4
+    return all(bad(g) for g in segments)
 
 
 def pick_engine(cfg: dict) -> str:
@@ -57,8 +88,14 @@ def transcribe(wav_path: str | Path, cfg: dict, run=subprocess.run) -> str:
         import mlx_whisper  # Apple Silicon 用
 
         with _LOCK:
+            # 温度を 0 だけにする：既定（0〜1.0 の6段）だと、雑音のとき自信が出るまで最大6回解き直し、7〜13秒かかっていた。
+            # 前の区切りの文を次のヒントにしない：雑音で同じ言葉を繰り返すのを防ぐ（2026-12-21）
             out = mlx_whisper.transcribe(str(wav_path), path_or_hf_repo=s["mlx_model"], language=s["language"],
-                                         initial_prompt=s.get("prompt") or None)
+                                         initial_prompt=s.get("prompt") or None,
+                                         temperature=s.get("temperature", 0.0), condition_on_previous_text=False)
+        if unsure(out.get("segments") or [], s):
+            print(f"（聞き取りに自信がないので捨てました：{out.get('text', '').strip()[:30]}）")
+            return ""
         return _drop_echo(clean_transcript(out.get("text", "")), s)
     if engine == "whisper_cpp":
         p = run(

@@ -156,6 +156,23 @@ class HttpTest(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_phone_wake_audio(self):
+        heard = []
+        srv = serve(StateHub(), 0, remote={"token": TOKEN, "ask": None, "stop": None, "wake": heard.append})
+        base, self.base = self.base, f"http://127.0.0.1:{srv.server_address[1]}"
+        try:
+            self.assertIn(b"window.RAY_WAKE = true", self.req("/")[2])
+            self.assertEqual(self.req("/api/wake", data=b"\0\0" * 4000, headers={"X-Ray": "1"})[0], 202)
+            self.assertEqual(self.req("/api/wake", data=b"\0", headers={"X-Ray": "1"})[0], 400)
+            self.assertEqual(self.req("/api/wake", data=b"\0\0", headers={"X-Ray": "1"}, cookie=False)[0], 401)
+            self.assertEqual([len(x) for x in heard], [8000])
+        finally:
+            self.base = base
+            srv.shutdown()
+            srv.server_close()
+        self.assertIn(b"window.RAY_WAKE = false", self.req("/")[2])  # 呼び名を使えないサーバー
+        self.assertEqual(self.req("/api/wake", data=b"\0\0", headers={"X-Ray": "1"})[0], 404)
+
     def setUp(self):
         self.asked, self.stopped = [], []
         self.srv = serve(StateHub(), 0, remote={"token": TOKEN, "ask": self.asked.append, "stop": lambda: self.stopped.append(1)})

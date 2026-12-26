@@ -871,6 +871,94 @@
   /* 画像をドラッグしている間の目印 */
   body.dragging::after { content: "ここに画像をドロップ"; position: fixed; inset: 16px; z-index: 30; display: grid; place-items: center;
     border: 2px dashed var(--fg); border-radius: 16px; background: color-mix(in srgb, var(--bg) 88%, transparent); color: var(--fg); font: 400 20px/24px var(--font); pointer-events: none; }
+
+  /* ================= プレゼンの画面（設計図風のとき）：Workstation の型（Cmd の Design/Workstation の型.md）に寄せる（2026-12-15）
+     モノトーン（黒とグレー）、白いカードは角丸 24px・影はひかえめ、選んでいるもの（今の手順・光らせる行）は黒いツヤ。
+     円の画面と円のまわりの注記は、設計図風のまま ================= */
+  [data-theme="blueprint"] body.stage-on {
+    background: radial-gradient(600px 420px at 0% 0%, rgba(63, 219, 237, .12), transparent 70%),
+      radial-gradient(600px 500px at 100% 100%, rgba(214, 217, 221, .3), transparent 70%), #f3f4f5; }
+  [data-theme="blueprint"] #stagewrap {
+    --panel: #ffffff; --panel2: #f3f4f5; --line: #ebecef; --fg: #181818; --muted: #717680;
+    --hi: #181818; --good: #00c230; --bad: #f2280d; --warn: #cc8b00;
+    --shadow: 0 1px 3px rgba(24, 24, 24, .04); --shadow-lg: 0 8px 24px rgba(24, 24, 24, .10);
+    --gloss: radial-gradient(111% 112% at 23% 0%, rgba(255, 255, 255, .28) 0%, rgba(255, 255, 255, 0) 100%);
+    --gloss-line: inset 0 0 0 1px rgba(255, 255, 255, .3);
+    --c1: #181818; --c2: #9ba3ae; --c3: #00c230; --c4: #ff5a00;  /* グラフの線：黒・グレー・緑・オレンジの順 */
+    color: var(--fg); }
+  [data-theme="blueprint"] header.bar { border-bottom: 0; padding: 14px 24px 6px; }
+  [data-theme="blueprint"] header.bar .say { font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
+  [data-theme="blueprint"] header.bar .meta { font-size: 12px; font-weight: 600; color: var(--muted); background: #fff;
+    border-radius: 999px; padding: 6px 12px; box-shadow: var(--shadow); }
+  [data-theme="blueprint"] #stage { padding-top: 18px; font-size: 16px; }
+  [data-theme="blueprint"] #stage h2.ttl { font-family: var(--font); font-size: 26px; font-weight: 700; letter-spacing: -.03em; line-height: 1.15; margin: 0 0 16px; }
+  [data-theme="blueprint"] #stage h2.ttl .pill { vertical-align: 4px; }
+  [data-theme="blueprint"] #stage :is(.card, .day, .row, .step, .hour, .kpi, .cal-month, .hb-panel) {
+    background: var(--panel); border: 0; box-shadow: var(--shadow); }
+  [data-theme="blueprint"] #stage :is(.card, .cal-month, .hb-panel, .kpi) { border-radius: 24px; padding: 20px 24px; }
+  [data-theme="blueprint"] #stage :is(.day, .hour) { border-radius: 18px; }
+  [data-theme="blueprint"] #stage .hour.wday { flex: 1; min-width: 120px; padding: 16px; }
+  [data-theme="blueprint"] #stage :is(.row, .step) { border-radius: 14px; }
+  [data-theme="blueprint"] #stage .pill { background: var(--panel2); color: var(--muted); font-size: 12px; font-weight: 600; padding: 3px 10px; }
+  /* 光らせるもの：銅色の枠ではなく、うすいグレーの地と、左の黒い線 */
+  [data-theme="blueprint"] #stage .hl { outline: 0; background: var(--panel2) !important; box-shadow: inset 3px 0 0 var(--fg); border-radius: 14px; }
+  /* 表：見出しは小さく薄く、名前の列は太め、数はそろえる */
+  [data-theme="blueprint"] #stage table { font-variant-numeric: tabular-nums; }
+  [data-theme="blueprint"] #stage th { font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 14px 10px; }
+  [data-theme="blueprint"] #stage td { font-size: 17px; font-weight: 500; padding: 14px; vertical-align: middle; }
+  [data-theme="blueprint"] #stage td:first-child { font-weight: 700; }
+  [data-theme="blueprint"] #stage tr:last-child td { border-bottom: 0; }
+  [data-theme="blueprint"] #stage tr.hl td { background: var(--panel2); }
+  [data-theme="blueprint"] #stage tr.hl td:first-child { box-shadow: inset 3px 0 0 var(--fg); }
+  [data-theme="blueprint"] #stage tr.hl { box-shadow: none; }
+  /* 手順：白い行を並べ、今の手順だけ黒いツヤ。済んだ手順は番号の代わりにチェックの印 */
+  [data-theme="blueprint"] #stage .steps { gap: 10px; }
+  [data-theme="blueprint"] #stage .step { align-items: center; padding: 16px 20px; font-size: 18px; font-weight: 600; opacity: 1; color: var(--muted); }
+  [data-theme="blueprint"] #stage .step .no { width: 32px; height: 32px; background: var(--panel2); color: var(--muted); font-size: 14px; font-weight: 700; }
+  [data-theme="blueprint"] #stage .step.past { color: var(--fg); }
+  [data-theme="blueprint"] #stage .step.past .no { background: color-mix(in srgb, var(--good) 14%, #fff); color: #009b26; font-size: 0; }
+  [data-theme="blueprint"] #stage .step.past .no::before { content: ""; width: 14px; height: 8px; border: solid currentColor; border-width: 0 0 2.5px 2.5px; transform: translateY(-2px) rotate(-45deg); }
+  [data-theme="blueprint"] #stage .step.now { outline: 0; background: var(--gloss), #181818; color: #fff; box-shadow: var(--gloss-line), var(--shadow-lg); transform: scale(1.01); }
+  [data-theme="blueprint"] #stage .step.now .no { background: #fff; color: #181818; }
+  /* 数の札・計算 */
+  [data-theme="blueprint"] #stage .calc { font-family: var(--font); }
+  [data-theme="blueprint"] #stage .calc .res { color: var(--fg); font-size: 46px; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  [data-theme="blueprint"] #stage .big { font-size: 46px; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+  [data-theme="blueprint"] #stage svg:not(.ws-svg) text { fill: var(--muted); font-size: 13px; }
+  /* グラフのカード：いくつもあるときは2列。上に名前と、いまの数を大きく */
+  .cgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 16px; }
+  .chead { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+  .chead .nm { font-size: 15px; font-weight: 700; }
+  .chead .nm small { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 2px; }
+  .chead .now { font-size: 34px; font-weight: 700; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .chead .now small { font-size: 14px; font-weight: 600; color: var(--muted); margin-left: 3px; letter-spacing: 0; }
+  .chead .chg { display: block; text-align: right; font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 4px; }
+  .cgrid .card.hl { box-shadow: inset 0 0 0 2px var(--fg) !important; background: var(--panel) !important; }
+  [data-theme="blueprint"] #stage .cal-day.today .cal-dnum { background: var(--gloss), #181818; color: #fff; }
+  [data-theme="blueprint"] #stage .card > svg:not(.ws-svg) { max-width: none !important; display: block; }
+  [data-theme="blueprint"] #stage .cgrid .card > svg:not(.ws-svg) { margin-top: 4px; }
+  /* 図：箱は角丸のうすいグレー、線は黒に近いグレー（Workstation の図解と同じ） */
+  [data-theme="blueprint"] #stage .diagram { --mm-accent: #181818; background: var(--panel); }
+  [data-theme="blueprint"] #stage .diagram g.node :is(rect, polygon, circle, ellipse, path) { fill: #f3f4f5 !important; stroke: #d6d9dd !important; stroke-width: 1.2px; }
+  [data-theme="blueprint"] #stage .diagram g.node rect { rx: 14px; ry: 14px; }
+  [data-theme="blueprint"] #stage .diagram .flowchart-link { stroke: #9ba3ae !important; }
+  [data-theme="blueprint"] #stage .diagram marker path { fill: #9ba3ae !important; stroke: #9ba3ae !important; }
+  [data-theme="blueprint"] #stage .diagram .hl-node :is(rect, polygon, circle, ellipse, path) { fill: #181818 !important; stroke: #181818 !important; }
+  [data-theme="blueprint"] #stage .diagram .hl-node .nodeLabel { color: #fff !important; }
+  /* 狭い画面（iPhone など）：カードの余白と字を小さく、状態の札は隠す */
+  @media (max-width: 600px) {
+    [data-theme="blueprint"] #stage { padding-left: 14px; padding-right: 14px; }
+    [data-theme="blueprint"] #stage :is(.card, .cal-month, .hb-panel, .kpi) { border-radius: 20px; padding: 14px 16px; }
+    [data-theme="blueprint"] #stage td { font-size: 15px; padding: 10px 6px; }
+    [data-theme="blueprint"] #stage th { padding: 0 6px 8px; }
+    [data-theme="blueprint"] #stage h2.ttl { font-size: 22px; }
+    [data-theme="blueprint"] #stage .step { font-size: 16px; padding: 12px 14px; }
+    [data-theme="blueprint"] header.bar .meta { display: none; }
+    .chead .now { font-size: 28px; }
+  }
+  /* 下の入力欄とボタン：白いピル・白い角丸の四角（影はひかえめ、枠はつけない） */
+  [data-theme="blueprint"] body.stage-on :is(#homebtn, #powerbar button, #remote button) { background: #fff; border: 0; box-shadow: 0 1px 3px rgba(24, 24, 24, .06); color: #181818; }
+  [data-theme="blueprint"] body.stage-on #remote input#ask { background: #fff; border: 0; box-shadow: 0 1px 3px rgba(24, 24, 24, .06); border-radius: 999px; }
 </style>
 </head>
 <body>
@@ -1092,8 +1180,8 @@ function lineChart(series, opt = {}) {
   const x = cat ? (i) => P + (W - 2 * P) * (cat.length > 1 ? i / (cat.length - 1) : .5)
     : (d) => P + (W - 2 * P) * ((new Date(d).getTime() - t0) / Math.max(1, t1 - t0));
   const y = (v) => H - P - (H - 2 * P) * ((v - lo) / (hi - lo));
-  const colors = ["#ff5ab4", "#00d1b2", "#ffae00", "#9fb1ff"];
-  let g = `<line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="#283044"/>`;
+  const colors = ["var(--c1, #ff5ab4)", "var(--c2, #00d1b2)", "var(--c3, #ffae00)", "var(--c4, #9fb1ff)"];
+  let g = `<line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="var(--line, #283044)"/>`;
   [lo, (lo + hi) / 2, hi].forEach((v) => (g += `<text x="${P - 8}" y="${y(v) + 4}" text-anchor="end">${Math.round(v * 10) / 10}</text>`));
   if (cat) {
     const every = Math.ceil(cat.length / 8);
@@ -1104,10 +1192,14 @@ function lineChart(series, opt = {}) {
   if (opt.target != null) g += `<line x1="${P}" x2="${W - P}" y1="${y(opt.target)}" y2="${y(opt.target)}" stroke="#ffd54a" stroke-dasharray="6 6"/><text x="${W - P}" y="${y(opt.target) - 6}" text-anchor="end" style="fill:#ffd54a">目標 ${opt.target}</text>`;
   series.forEach((s, i) => {
     const c = colors[i % colors.length];
-    g += `<polyline fill="none" stroke="${c}" stroke-width="2.5" points="${s.points.map((p) => `${x(p.date)},${y(p.value)}`).join(" ")}"/>`;
-    s.points.forEach((p) => (g += `<circle cx="${x(p.date)}" cy="${y(p.value)}" r="3.5" fill="${c}"/>`));
+    const line = s.points.map((p) => `${x(p.date)},${y(p.value)}`).join(" ");
+    // 線が1本のときは、線の下をうすく塗る（量の見え方。Workstation の統計と同じ）
+    if (series.length === 1 && s.points.length > 1) g += `<polygon fill="${c}" opacity=".06" points="${x(s.points[0].date)},${H - P} ${line} ${x(s.points[s.points.length - 1].date)},${H - P}"/>`;
+    g += `<polyline fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${line}"/>`;
+    s.points.forEach((p, k) => (g += k === s.points.length - 1 ? "" : `<circle cx="${x(p.date)}" cy="${y(p.value)}" r="3" fill="${c}"/>`));
     const last = s.points[s.points.length - 1];
-    if (last) g += `<text x="${x(last.date) - 6}" y="${y(last.value) - 12}" text-anchor="end" style="fill:${c};font-size:15px">${last.value}${s.unit || ""}</text>`;
+    if (last) g += `<circle cx="${x(last.date)}" cy="${y(last.value)}" r="6" fill="var(--panel, #fff)" stroke="${c}" stroke-width="3"/>`
+      + (opt.noLast ? "" : `<text x="${x(last.date) - 12}" y="${y(last.value) - 18}" text-anchor="end" style="fill:${c};font-size:15px">${last.value}${s.unit || ""}</text>`);
   });
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:1000px">${g}</svg>`;
 }
@@ -1121,14 +1213,24 @@ R.kakei = (d) => `<h2 class="ttl">${esc(d.title)}</h2><div class="ws">
   <div class="kpis"><div class="kpi"><div class="label">支出</div><div class="value">${yen(d.expense)}</div></div>
     <div class="kpi"><div class="label">収入</div><div class="value" style="color:var(--good)">${yen(d.income)}</div></div>
     ${d.budget ? `<div class="kpi"><div class="label">予算の残り</div><div class="value" style="color:${d.remaining < 0 ? "var(--bad)" : "var(--hi)"}">${yen(d.remaining)}</div><div class="note">あと${d.days_left}日</div></div>` : ""}</div>
-  <div class="card">${wsHBars(d.categories.map((c) => ({ name: c.name, value: c.amount, hl: hits(d.highlight, c.name) })), yen)}</div></div>`;
+  <div class="card">${wsHBars(d.categories.map((c) => ({ name: c.name, value: c.amount, hl: hits(d.highlight, c.name) })), yen)}</div>
+  ${d.prev ? `<div class="card" style="margin-top:14px"><div class="muted" style="margin-bottom:8px">${esc(d.prev.month.slice(5).replace(/^0/, ""))}月との比べ</div><table>
+    <tr><th>項目</th><th>前の月</th><th>この月</th><th>差</th></tr>
+    <tr><td>支出</td><td>${yen(d.prev.expense)}</td><td>${yen(d.expense)}</td><td>${d.expense - d.prev.expense > 0 ? "+" : d.expense < d.prev.expense ? "−" : ""}${yen(Math.abs(d.expense - d.prev.expense))}</td></tr>
+    ${d.categories.slice(0, 6).map((c) => { const b = d.prev.by[c.name] || 0, x = c.amount - b;
+      return `<tr class="${hits(d.highlight, c.name) ? "hl" : ""}"><td>${esc(c.name)}</td><td>${yen(b)}</td><td>${yen(c.amount)}</td><td>${x > 0 ? "+" : x < 0 ? "−" : ""}${yen(Math.abs(x))}</td></tr>`; }).join("")}</table></div>` : ""}</div>`;
 
 R.workout = (d) => `<h2 class="ttl">${esc(d.title)}</h2>
   ${d.menu && d.menu.length ? `<div class="card" style="margin-bottom:14px"><div class="muted">今日のメニュー</div><div class="list" style="margin-top:8px">${d.menu.map((m) => `<div class="row ${hits(d.highlight, m) ? "hl" : ""}"><span class="box"></span>${esc(m)}</div>`).join("")}</div></div>` : ""}
-  ${d.series.map((s) => `<div class="card ${hits(d.highlight, s.name) ? "hl" : ""}" style="margin-bottom:14px"><div>${esc(s.name)} <span class="pill">いちばん重い重さ（kg）</span></div>
-    ${lineChart([{ name: s.name, unit: "kg", points: s.points.map((p) => ({ date: p.date, value: p.weight })) }])}</div>`).join("")}`;
+  <div class="cgrid">${d.series.map((s) => { const pts = s.points, last = pts[pts.length - 1], first = pts[0];
+    const chg = last && first && pts.length > 1 ? Math.round((last.weight - first.weight) * 10) / 10 : null;
+    return `<div class="card ${hits(d.highlight, s.name) ? "hl" : ""}"><div class="chead"><div class="nm">${esc(s.name)}<small>いちばん重い重さ・${pts.length}回</small></div>
+      ${last ? `<div><div class="now">${last.weight}<small>kg</small></div>${chg != null ? `<span class="chg">${md(first.date)}から ${chg > 0 ? "+" : ""}${chg}kg</span>` : ""}</div>` : ""}</div>
+      ${lineChart([{ name: s.name, unit: "kg", points: pts.map((p) => ({ date: p.date, value: p.weight })) }], { noLast: true })}</div>`; }).join("")}</div>`;
 
-R.weather = (d) => d.error ? `<div class="err">${esc(d.error)}</div>` : `<h2 class="ttl">${esc(d.title)}</h2>
+R.weather = (d) => d.error ? `<div class="err">${esc(d.error)}</div>` : d.days ? `<h2 class="ttl">${esc(d.title)}</h2>
+  <div class="hours">${d.days.map((x) => `<div class="hour wday"><div class="muted">${md(x.date)}（${esc(x.dow)}）</div><div>${esc(x.sky)}</div>
+    <div class="tp">${x.max}° <span class="muted" style="font-size:.6em">/ ${x.min}°</span></div><div class="muted" style="color:${x.pop >= 50 ? "#2f7bff" : ""}">☂ ${x.pop}%</div></div>`).join("")}</div>` : `<h2 class="ttl">${esc(d.title)}</h2>
   <div style="display:flex;gap:28px;margin-bottom:18px"><div><div class="muted">最高 / 最低</div><div class="big">${d.max}° <span class="muted" style="font-size:.6em">/ ${d.min}°</span></div></div>
   <div><div class="muted">雨の確率</div><div class="big" style="color:${d.pop >= 50 ? "#7fb2ff" : "inherit"}">${d.pop}%</div></div></div>
   <div class="hours">${d.hours.map((h) => `<div class="hour"><div class="muted">${esc(h.time)}</div><div class="tp">${h.temp}°</div><div>${esc(h.sky)}</div><div class="muted">☂ ${h.pop}%</div></div>`).join("")}</div>`;
@@ -2071,6 +2173,9 @@ const REMOTE = !!window.RAY_REMOTE;
 let latest = null, lastUtter = null, lastCut = 0, nowUtter = null, pumping = false, listening = false;
 let micState = "off", heard = "", micError = "", micErrorT = 0, linked = true;
 const utterQ = [];
+/* 呼び名で呼ぶ（2026-12-21）：画面を開いている間、マイクの音を Mac に送り、Mac が呼び名を聞き分ける（phonewake.py）。
+   Ray が話している・考えている間、押して話している間、カメラモードの間は送らない。stream があれば聞いている */
+const WAKE = { want: !!window.RAY_WAKE, stream: null, live: false, start() {}, stop() {} };
 function show(quiet) {
   if (!latest) return;
   // 次の文の声を待つ間は、サーバーが先に進めた場面を出さない
@@ -2078,6 +2183,7 @@ function show(quiet) {
     : pumping || utterQ.length ? { ...latest, state: "thinking", scene: shownScene } : latest;
   // 「聞いている」は、この iPhone のマイクが動いている間だけ。サーバー側の listening（割り込みの印）は出さない
   if (micState === "on" || micState === "prep") s = { ...s, state: micState === "on" ? "listening" : s.state, text: micState === "on" ? heard || "話してください" : s.text };
+  else if (s.state === "listening" && WAKE.stream) s = { ...s, text: "話してください" };  // 呼び名で呼ばれて、続きを聞いている
   else if (s.state === "listening") s = { ...s, state: "thinking" };
   shownScene = s.scene;
   const kind = s.scene ? s.scene.kind : null;
@@ -2086,7 +2192,12 @@ function show(quiet) {
   micLine(s);
 }
 function onState(s) {
+  const was = latest ? latest.state : "idle";
   latest = s;
+  if (WAKE.live && micState === "off") {  // 呼び名で呼ばれた・聞き終えた合図は、この iPhone で鳴らす
+    if (s.state === "listening" && was !== "listening") sfx("listen");
+    else if (was === "listening" && s.state === "thinking") sfx("ack");
+  }
   if (lastUtter !== null) {  // Ray が起動し直すと番号が1から始まる。前の番号のままだと、しばらく話さなくなる
     if ((s.utter ? s.utter.id : 0) < lastUtter) lastUtter = 0;
     if ((s.cut || 0) < lastCut) lastCut = s.cut || 0;
@@ -2107,7 +2218,7 @@ const AC = window.AudioContext || window.webkitAudioContext;
 let actx = null, source = null, turn = 0, booted = false, shownKind = null, shownScene = null;
 const sounds = {};
 let granted = false;  // マイクが一度でも許可されたか。それまでは音の種類を変えない（変えると、許可の画面が出ずに断られることがある）
-function session(type) { if (!granted) return; try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) { /* 古い iOS */ } }
+function session(type) { if (!granted) return; if (type === "playback" && WAKE.stream) type = "auto"; try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) { /* 古い iOS */ } }
 async function running() {
   if (!actx) return false;
   if (actx.state !== "running") {  // 電話・マイク・ほかのアプリで止められたあと
@@ -2277,8 +2388,10 @@ function micLine(s) {
     : micState === "on" ? ["on", "mic", "聞いています"]
     : micError ? ["ng", "bad", micError]
     : s.state === "confirm" ? ["act", "ask", "確認待ち：はい／いいえ"]
+    : s.state === "listening" ? ["on", "mic", "聞いています"]
     : s.state === "speaking" ? ["act", "talk", "話しています（マイクはオフ）"]
     : s.state === "thinking" ? ["act", "wait", "考えています（マイクはオフ）"]
+    : WAKE.stream ? ["", "mic", "待機中：呼ぶか、押して話す"]
     : ["", "off", "待機中：押して話す"];
   document.body.dataset.mic = micState;
   document.body.classList.toggle("working", s.state === "thinking" || s.state === "speaking");
@@ -2295,7 +2408,7 @@ function setMic(state, error = "") {
   micState = state; listening = state !== "off";
   micError = error; clearTimeout(micErrorT);
   if (error) micErrorT = setTimeout(() => { micError = ""; show(); }, 6000);
-  if (state === "off") { heard = ""; micLevel(0); session("playback"); }
+  if (state === "off") { heard = ""; micLevel(0); session("playback"); setTimeout(() => WAKE.start(), 400); }
   if (latest) show(true); else micLine({ state: "idle" });
 }
 const MIC_WHY = { "not-allowed": "マイクが許可されていません", "audio-capture": "マイクが見つかりません", "no-speech": "聞き取れませんでした", network: "音声認識につながりません" };
@@ -2336,7 +2449,9 @@ async function record(asked, onEnd) {
 }
 function setupRemote() {
   document.body.classList.add("remote");
-  for (const ev of ["touchend", "click"]) document.addEventListener(ev, (e) => { if (!listening && !LIVE.on && !e.target.closest("#mic, #camerabtn")) unlock(); });  // 最初に触れたとき、起動の音（話すボタンなら鳴らさない）
+  for (const ev of ["touchend", "click"]) document.addEventListener(ev, (e) => {
+    if (!listening && !LIVE.on && !e.target.closest("#mic, #camerabtn")) { unlock(); WAKE.start(); }  // 最初に触れたとき、起動の音（話すボタンなら鳴らさない）。呼び名も聞き始める
+  });
   $("remote").addEventListener("submit", (e) => { e.preventDefault(); unlock(true); send($("ask").value); });
   $("stopbtn").addEventListener("click", () => { stopVoice(); post("/api/stop"); });
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -2349,6 +2464,61 @@ function setupRemote() {
     const t = `mic ${what}: ${(e && (e.name || e)) || ""} ${String((e && e.message) || "").slice(0, 60)} app=${inApp} sr=${!!SR} rec=${canRecord} perm=${perm} active=${navigator.userActivation ? navigator.userActivation.isActive : "-"} secure=${isSecureContext} top=${window === window.top} ctx=${actx ? actx.state : "-"} ses=${navigator.audioSession ? navigator.audioSession.type : "-"} ua=${navigator.userAgent}`;
     fetch("/api/diag", { method: "POST", credentials: "same-origin", headers: { "X-Ray": "1" }, body: t }).catch(() => {});
   };
+  // 呼び名を聞く：画面に触れたあと（音を鳴らせるようになってから）マイクを開き、0.25秒ずつ Mac に送る
+  let wakeStarting = false, wakeNode = null, wakeSrc = null, wakeOut = [], wakeN = 0, wakeInFlight = 0;
+  const wakeQuiet = () => {
+    const st = latest ? latest.state : "idle";
+    return micState !== "off" || !linked || nowUtter || pumping || utterQ.length > 0 || !(st === "idle" || st === "listening");
+  };
+  function wakeSend() {
+    const pcm = new Int16Array(wakeN); let at = 0;
+    for (const p of wakeOut) { pcm.set(p, at); at += p.length; }
+    wakeOut = []; wakeN = 0;
+    if (wakeInFlight > 8) return;  // 届かないときは、たまった分を捨てる
+    wakeInFlight++;
+    fetch("/api/wake", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream", "X-Ray": "1" }, body: pcm.buffer })
+      .then((r) => { if (r.status === 404) { WAKE.want = false; WAKE.stop(); } })
+      .catch(() => {}).finally(() => { wakeInFlight--; });
+  }
+  WAKE.stop = () => {
+    const had = !!WAKE.stream;
+    try { if (wakeSrc) wakeSrc.disconnect(); if (wakeNode) wakeNode.disconnect(); } catch (e) { /* つなぐ前 */ }
+    if (WAKE.stream) WAKE.stream.getTracks().forEach((t) => t.stop());
+    WAKE.stream = wakeSrc = wakeNode = null; WAKE.live = false; wakeOut = []; wakeN = 0;
+    if (had) show(true);
+  };
+  WAKE.start = async () => {
+    if (!WAKE.want || WAKE.stream || wakeStarting || document.hidden || !canRecord || !actx || micState !== "off" || LIVE.on) return;
+    wakeStarting = true;
+    try {
+      const stream = await askMic();
+      if (document.hidden || micState !== "off" || LIVE.on || !(await running())) { stream.getTracks().forEach((t) => t.stop()); return; }
+      granted = true;
+      WAKE.stream = stream;
+      stream.getTracks().forEach((t) => { t.onended = () => { if (WAKE.stream === stream) WAKE.stop(); }; });
+      wakeSrc = actx.createMediaStreamSource(stream); wakeNode = actx.createScriptProcessor(4096, 1, 1);
+      wakeNode.onaudioprocess = (e) => {
+        if (WAKE.stream !== stream) return;
+        if (LIVE.on) { WAKE.stop(); return; }  // カメラモードがマイクを使う
+        if (wakeQuiet()) { WAKE.live = false; wakeOut = []; wakeN = 0; return; }
+        WAKE.live = true;
+        const d = e.inputBuffer.getChannelData(0), k = actx.sampleRate / 16000, out = new Int16Array(Math.floor(d.length / k));
+        for (let i = 0; i < out.length; i++) {  // 16kHz に落とす（間の平均）
+          const from = Math.floor(i * k), to = Math.max(from + 1, Math.floor((i + 1) * k));
+          let sum = 0; for (let j = from; j < to; j++) sum += d[j] || 0;
+          out[i] = Math.max(-1, Math.min(1, sum / (to - from))) * 32767;
+        }
+        wakeOut.push(out); wakeN += out.length;
+        if (wakeN >= 4000) wakeSend();
+      };
+      wakeSrc.connect(wakeNode); wakeNode.connect(actx.destination);
+      session("auto");
+      show(true);
+    } catch (e) {
+      diag("wake", e);  // 断られた・使えない：次に画面に触れたときに、もう一度試す
+    } finally { wakeStarting = false; }
+  };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) WAKE.stop(); else WAKE.start(); });
   // 押した瞬間に呼ぶこと（iOS は、押した直後でないマイクの頼みを、聞かずに断ることがある）
   async function byWhisper(asked) {
     if (!canRecord || !actx) { diag("unavailable"); setMic("off", "マイクが使えません。文字で書いてください"); return; }
@@ -2419,6 +2589,7 @@ function setupRemote() {
       return;
     }
     stopVoice();
+    WAKE.stop();  // 呼び名を聞くマイクは閉じてから、押して話すマイクを開く（終わったら、また開く）
     session("auto");
     const asked = noSR && canRecord ? askMic() : null;  // 何よりも先に頼む（音を鳴らし始める前・押した直後）
     if (asked) asked.catch(() => {});
