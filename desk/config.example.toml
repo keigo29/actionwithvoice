@@ -317,7 +317,18 @@ enabled = true
 key = "cmd_r"                 # 右 ⌘。ほかのキーと一緒に押したとき（⌘C など）は書き取らない
 polish = true                 # 句読点・言い直しを、学習に使わない無料枠（no_training = true）で仕上げる。false なら文字は Mac の外に出ない（書き直しは除く）
 max_sec = 120                 # 1回に話せる長さ
+style = "light"               # 仕上げ：raw（そのまま）/ light（軽め）/ strong（しっかり。メール・チャットなど書く先に合わせる）。声や窓からも変えられる
+language = ""                 # "" は [stt] と同じ。"auto" で話した言葉を自動で見分ける
+free_max_sec = 1200           # キーを2回押して、両手をあけて話すときの長さ（終わる1分前に知らせる）
 # words = { "クロードコード" = "Claude Code" }   # 辞書：聞こえた言葉 = 書く言葉
+
+[drive]                       # 操作モード：声で Mac をその場で動かす（右 Option を2回・「操作モードにして」。RayScreen.app を使う）
+enabled = true
+speed = "normal"              # slow / normal / fast（「ゆっくり動いて」「速く動いて」でも変わる）
+instructions = ""             # いつもの決まり（例："メールは Gmail を使う"）
+idle_minutes = 3              # 頼みがないまま、この分たつと終わる
+# 画面の部品の名前を送る先。学習に使わない段（no_training = true）と codex・claude だけ
+candidates = ["tier:cloudflare:@cf/openai/gpt-oss-20b", "tier:cloudflare:@cf/openai/gpt-oss-120b", "codex"]
 
 [listen]                      # 聞き取りモード（「ずっと聞いて」で入る・「聞き取り終わり」で終わる）
 enabled = true

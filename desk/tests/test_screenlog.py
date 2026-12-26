@@ -229,9 +229,9 @@ class ScreenLogTest(unittest.TestCase):
         self.assertTrue(self.sl.launch())
         self.assertEqual(self.calls[-1][:2], ["open", "-g"])
         (Path(self.tmp.name) / "status.json").write_text(json.dumps({"ts": self.now[0], "state": "rec"}))
-        n = len(self.calls)
+        self.calls.clear()
         self.sl.launch()
-        self.assertEqual(len(self.calls), n)
+        self.assertEqual([c for c in self.calls if c[0] != "ps"], [])  # ps は、作り直す前の古いものがないかを見るだけ
 
     def add_row(self, app, title, text):
         self.sl.store.add(self.now[0] - 60, app, title, "", text)

@@ -6,6 +6,8 @@
 // - ほかのアプリのフォーカスを取らない（キーを受けるのは、入力欄を押したときだけ）。カーソルが離れたら引っこむ。Esc でも閉じる
 // - Ray が動いている間・確認・終わった直後の答えだけ、自分から出る。押すものが無い形と、黒い所の外は、クリックを素通りする
 // - 画面共有・スクリーンショット・画面の記録（RayScreen）には写らない
+// 操作モード（ray/drive.py）：いまの頼み・手・確認をここに出し、画面の上に丸と説明・Ray のカーソルを重ねる（OverlayView）
+//   Option を押しながらカーソルで囲むと、その中が「ここ」「これ」になる
 // できること：書いて頼む・声で頼む・声で書く・いまの画面について聞く・確認の実行／やめる・答えのコピー・最近の頼み・使える残り
 //
 // Ray（127.0.0.1:<port>）の /events で様子を受け、頼みは X-Ray: 1 を付けて送る（Ray の画面と同じ決まり）。
@@ -14,6 +16,8 @@
 import AppKit
 import SwiftUI
 import Combine
+import Carbon.HIToolbox
+import UniformTypeIdentifiers
 
 // ---------------------------------------------------------------- Ray とのやり取り
 
@@ -29,8 +33,48 @@ struct Job: Identifiable, Equatable {  // 頼みごとの記録（ray/tasks.py�
     let id: String, title: String, state: String, result: String, when: String
 }
 
+struct Mark: Identifiable, Equatable {  // 画面の上に出す印（座標は左上が原点）
+    let id: Int, rect: CGRect, text: String
+}
+
+struct Drive: Equatable {  // 操作モードの様子（ray/drive.py の state）
+    var on = false, state = "off", note = "", heard = "", order = "", speed = "normal"
+    var steps: [String] = [], marks: [Mark] = []
+    var cursor: CGPoint?
+    var what = "", why = "", place = "", text = ""  // 確認の中身
+    init() {}
+    init(_ d: [String: Any]) {
+        func s(_ k: String) -> String { d[k] as? String ?? "" }
+        on = d["on"] as? Bool ?? false
+        (state, note, heard, order, speed) = (s("state"), s("note"), s("heard"), s("order"), s("speed"))
+        steps = d["steps"] as? [String] ?? []
+        marks = (d["marks"] as? [[String: Any]] ?? []).enumerated().map { i, m in
+            func n(_ k: String) -> Double { (m[k] as? NSNumber)?.doubleValue ?? 0 }
+            return Mark(id: i, rect: CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h")), text: m["text"] as? String ?? "")
+        }
+        if let c = d["cursor"] as? [NSNumber], c.count == 2 { cursor = CGPoint(x: c[0].doubleValue, y: c[1].doubleValue) }
+        if let c = d["confirm"] as? [String: Any] {
+            (what, why, place, text) = (c["what"] as? String ?? "", c["why"] as? String ?? "", c["where"] as? String ?? "", c["text"] as? String ?? "")
+        }
+    }
+}
+
+struct Wrote: Identifiable, Equatable { let id: Int, text: String, at: String }  // 声で書いた、直前の文
+
 @MainActor
 final class Model: ObservableObject {
+    @Published var drive = Drive()
+    @Published var driveUntil = Date.distantPast  // 操作モードに入らずに動かした結果を、少しの間だけ残す
+    @Published var fixed = ""                     // 確認のカードで直した文
+    @Published var trail: [CGPoint] = []          // Option を押しながらカーソルで描いた線
+    @Published var wrote: [Wrote] = []
+    @Published var wroteNote = ""
+    @Published var style = "light"
+    @Published var canRetry = false
+    @Published var photo = ""                     // 添える写真（Ray に預けた場所）
+    @Published var openJob = ""                   // 結果を開いている頼み
+    @Published var pick: Int? = nil               // Option+Tab で選んでいる頼み
+    @Published var frontIcon: NSImage?            // 声で書く先のアプリ
     @Published var connected = false
     @Published var rayState = "idle"
     @Published var answer = ""
@@ -55,18 +99,21 @@ final class Model: ObservableObject {
     var cardSize = CGSize.zero
     var onLeave: () -> Void = {}
 
-    enum Mode { case hidden, write, live, answer, confirm, panel }
+    enum Mode { case hidden, write, live, answer, confirm, panel, drive }
     var mode: Mode {
         if opened { return .panel }
         if write != "off" { return .write }
+        if drive.state == "confirm" || drive.state != "off" && (drive.on || driveUntil > Date() || driveBusy) { return .drive }
         if rayState == "confirm" && !waiting { return .confirm }
         if active || waiting { return .live }
         return answerUntil > .distantPast && !answer.isEmpty ? .answer : .hidden
     }
-    var touchable: Bool { mode == .panel || mode == .confirm || mode == .answer || (mode == .write && byButton && write == "listening") }
-    var moving: Bool { write == "listening" || write == "working" || (write == "off" && active) }
+    var driveBusy: Bool { ["working", "paused", "confirm"].contains(drive.state) }
+    var touchable: Bool { mode == .panel || mode == .drive || (mode == .write && write == "error" && canRetry) || mode == .confirm || mode == .answer || (mode == .write && byButton && write == "listening") }
+    var moving: Bool { mode == .drive ? ["working", "listening"].contains(drive.state) : write == "listening" || write == "working" || (write == "off" && active) }
     var look: RayState {
         if write != "off" { return RayState(write: write, note: writeNote) }
+        if mode == .drive { return RayState(drive: drive) }
         if mode == .answer { return RayState(answered: true) }
         return RayState(rayState, connected: connected)
     }
@@ -91,6 +138,7 @@ final class Model: ObservableObject {
             } catch {}
             connected = false
             write = "off"
+            drive = Drive()
             try? await Task.sleep(for: .seconds(3))
         }
     }
@@ -113,6 +161,15 @@ final class Model: ObservableObject {
             write = w["state"] as? String ?? "off"
             writeNote = w["note"] as? String ?? ""
             if write != "listening" && write != "off" { byButton = false }
+            if write == "error" { loadWrote() }
+        }
+        if let x = d["drive"] as? [String: Any] {
+            let new = Drive(x)
+            if new != drive {
+                if new.state == "confirm" && drive.state != "confirm" { fixed = new.text }
+                drive = new
+                driveUntil = Date().addingTimeInterval(8)
+            }
         }
         if let u = d["usage"] as? [String: Any] { rings = Model.rings(u) }
         if let s = d["screen"] as? [String: Any], let st = s["state"] as? String {
@@ -186,7 +243,52 @@ final class Model: ObservableObject {
         byTalk = on
         Task { if await post("api/dictate", ["on": on, "ask": true]) == nil { byTalk = false } }
     }
-    func sendDraft() { let t = draft; draft = ""; ask(t, screen: true) }
+    func sendDraft() {
+        let t = draft, p = photo
+        guard !t.isEmpty || !p.isEmpty else { return }
+        draft = ""; photo = ""
+        if p.isEmpty { ask(t, screen: true) } else {
+            ask("添付画像を確認して、質問に答えてください。画像の場所：\(p)。質問：\(t.isEmpty ? "この画像は何？" : t)")
+            question = t.isEmpty ? "この画像は何？" : t
+        }
+    }
+
+    func driveDo(_ body: [String: Any]) { Task { await post("api/drive", body) } }
+
+    /// 写真を Ray に預けて、次の頼みに添える（この Mac の中のフォルダに置くだけ）
+    func attach(_ img: NSImage) {
+        guard let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else { return }
+        Task {
+            if let r = await post("api/image", ["data": "data:image/jpeg;base64," + jpg.base64EncodedString()]), let p = r["path"] as? String { photo = p }
+        }
+    }
+    func drop(_ items: [NSItemProvider]) -> Bool {
+        guard let it = items.first(where: { $0.canLoadObject(ofClass: NSImage.self) || $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else { return false }
+        if it.canLoadObject(ofClass: NSImage.self) {
+            _ = it.loadObject(ofClass: NSImage.self) { o, _ in if let i = o as? NSImage { let d = i.tiffRepresentation; Task { @MainActor in if let d, let n = NSImage(data: d) { self.attach(n) } } } }
+        } else {
+            _ = it.loadObject(ofClass: URL.self) { u, _ in if let u { Task { @MainActor in if let n = NSImage(contentsOf: u) { self.attach(n) } } } }
+        }
+        return true
+    }
+
+    /// 声で書いた、直前の文（Ray のメモリの中だけにある）
+    func loadWrote() {
+        Task {
+            guard let r = await post("api/dictate", ["recent": true]) else { return }
+            wrote = (r["items"] as? [[String: Any]] ?? []).prefix(3).enumerated().map { Wrote(id: $0, text: $1["text"] as? String ?? "", at: $1["at"] as? String ?? "") }
+            canRetry = r["failed"] as? Bool ?? false
+            if let s = r["stats"] as? [String: Any] {
+                style = s["style"] as? String ?? "light"
+                let t = s["today"] as? [String: Any] ?? [:], a = s["all"] as? [String: Any] ?? [:]
+                func n(_ d: [String: Any], _ k: String) -> Int { (d[k] as? NSNumber)?.intValue ?? 0 }
+                wroteNote = "今日 \(n(t, "chars"))字・これまで \(n(a, "chars"))字（約\(n(a, "saved_min"))分短く）"
+            }
+        }
+    }
+    func again(_ i: Int) { onLeave(); Task { try? await Task.sleep(for: .milliseconds(250)); await post("api/dictate", ["again": i]) } }
+    func setStyle(_ s: String) { style = s; Task { await post("api/dictate", ["style": s]) } }
 
     func loadTasks() {
         Task {
@@ -242,6 +344,19 @@ struct RayState {
         case "done": (label, short, icon, color) = (note, "完了", "checkmark.circle.fill", .sListen)
         case "copied": (label, short, icon, color) = (note, "コピー", "doc.on.clipboard", .sThink)
         default: (label, short, icon, color) = (note, "エラー", "exclamationmark.triangle.fill", .low)
+        }
+    }
+    init(drive d: Drive) {  // 操作モード
+        switch d.state {
+        case "working": (label, short, icon, color) = ("操作しています", "操作中", "cursorarrow.rays", .sThink)
+        case "paused": (label, short, icon, color) = (d.note, "待っています", "pause.fill", .sIdle)
+        case "confirm": (label, short, icon, color) = ("確認待ち", "確認", "questionmark.circle.fill", .sConfirm)
+        case "asking": (label, short, icon, color) = (d.note, "質問", "questionmark.bubble.fill", .sSpeak)
+        case "said": (label, short, icon, color) = (d.note, "答え", "text.bubble.fill", .sSpeak)
+        case "done": (label, short, icon, color) = (d.note, "できました", "checkmark.circle.fill", .sListen)
+        case "stopped": (label, short, icon, color) = (d.note, "止めました", "stop.fill", .sIdle)
+        case "error": (label, short, icon, color) = (d.note, "できません", "exclamationmark.triangle.fill", .low)
+        default: (label, short, icon, color) = ("操作モード。話してください", "操作モード", "waveform", .sListen)
         }
     }
     init(_ s: String, connected: Bool) {
@@ -448,17 +563,114 @@ struct ConfirmBody: View {
     }
 }
 
+/// 操作モード：聞こえた言葉・いまの頼み・した手・確認。声の返事のかわりに、ここに字で出す
+struct DriveBody: View {
+    @ObservedObject var m: Model
+    var body: some View {
+        let d = m.drive
+        VStack(alignment: .leading, spacing: 12) {
+            if d.state == "confirm" { confirm(d) } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    let small = d.order.isEmpty || d.state == "listening" ? d.heard : d.order
+                    if !small.isEmpty { Text(small).font(.system(size: 12)).foregroundStyle(Color.sub).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
+                    Text(d.note.isEmpty ? (d.state == "working" ? "画面を見ています…" : "「〇〇を押して」「下にスクロール」のように話してください") : d.note)
+                        .font(.system(size: 14, weight: .medium)).foregroundStyle(Color.fg).lineLimit(8).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+                if d.steps.count > 1 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(d.steps.suffix(4).enumerated()), id: \.offset) { _, s in
+                            Label(s, systemImage: "checkmark").font(.system(size: 12)).foregroundStyle(Color.sub).lineLimit(1)
+                        }
+                    }
+                }
+                HStack(spacing: 8) {
+                    if m.driveBusy { Pill(label: "止める", icon: "stop.fill", fill: .fg, ink: .ink) { m.driveDo(["stop": true]) } }
+                    if !d.marks.isEmpty { Pill(label: "印を消す", icon: "eraser") { m.driveDo(["clear": true]) } }
+                    if d.on {
+                        let next = ["slow": "normal", "normal": "fast"][d.speed] ?? "slow"
+                        Pill(label: ["slow": "ゆっくり", "fast": "速い"][d.speed] ?? "ふつう", icon: "speedometer") { m.driveDo(["speed": next]) }.help("動きの速さ")
+                    }
+                    Spacer(minLength: 0)
+                    if d.on { Pill(label: "終わる", icon: "xmark") { m.driveDo(["on": false]) } }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    @ViewBuilder func confirm(_ d: Drive) -> some View {
+        Text("実行する前に").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.sConfirm)
+        VStack(alignment: .leading, spacing: 8) {
+            row("すること", d.what)
+            row("理由", d.why)
+            if !d.place.isEmpty { row("場所", d.place) }
+            if !d.text.isEmpty {
+                HStack(alignment: .top, spacing: 12) {
+                    Text("中身").font(.system(size: 12)).foregroundStyle(Color.sub).frame(width: 52, alignment: .leading)
+                    TextField("", text: $m.fixed, axis: .vertical).textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(Color.fg).lineLimit(1...6)
+                        .padding(8).background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.1))).help("直してから実行できます")
+                }
+            }
+        }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
+        HStack(spacing: 8) {
+            Spacer()
+            Pill(label: "やめる", icon: "xmark") { m.driveDo(["answer": false]) }
+            Pill(label: d.text.isEmpty || m.fixed == d.text ? "実行する" : "直して実行", icon: "checkmark", fill: .go, ink: .white) { m.onLeave(); m.driveDo(["answer": true, "text": m.fixed]) }
+        }
+    }
+    func row(_ k: String, _ v: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(k).font(.system(size: 12)).foregroundStyle(Color.sub).frame(width: 52, alignment: .leading)
+            Text(v).font(.system(size: 14)).foregroundStyle(Color.fg).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// 声で書いた、直前の文。押すと、使っているアプリにもう一度入る。仕上げの強さもここで変える
+struct WroteView: View {
+    @ObservedObject var m: Model
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text("声で書く").font(.system(size: 12)).foregroundStyle(Color.sub)
+                Text(m.wroteNote).font(.system(size: 11)).monospacedDigit().foregroundStyle(Color.sub).lineLimit(1)
+                Spacer(minLength: 8)
+                ForEach([("raw", "そのまま"), ("light", "軽め"), ("strong", "しっかり")], id: \.0) { k, t in
+                    Button { m.setStyle(k) } label: {
+                        Text(t).font(.system(size: 11, weight: m.style == k ? .semibold : .regular)).padding(.horizontal, 8).frame(height: 24)
+                            .background(Capsule().fill(m.style == k ? Color.fg : Color.white.opacity(0.06))).contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(m.style == k ? Color.ink : Color.fg).accessibilityLabel("仕上げ \(t)").accessibilityAddTraits(m.style == k ? .isSelected : [])
+                }
+            }
+            ForEach(m.wrote) { w in
+                HStack(spacing: 8) {
+                    Button { m.again(w.id) } label: {
+                        HStack { Text(w.text).font(.system(size: 13)).lineLimit(1); Spacer(minLength: 8); Text(w.at).font(.system(size: 11)).monospacedDigit().foregroundStyle(Color.sub) }.contentShape(Rectangle())
+                    }
+                    .help("使っているアプリに、もう一度入れる")
+                    Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(w.text, forType: .string) } label: { Image(systemName: "doc.on.doc").font(.system(size: 11)).frame(width: 24, height: 24).contentShape(Rectangle()) }
+                        .help("コピー").accessibilityLabel("コピー")
+                }
+                .buttonStyle(.plain).foregroundStyle(Color.fg).padding(.leading, 8)
+            }
+        }
+    }
+}
+
 /// 声で書いている間。窓のボタンから始めたときだけ、終わりのボタンを出す
 struct WriteBody: View {
     @ObservedObject var m: Model
     var body: some View {
         HStack(spacing: 8) {
-            Text(m.look.label).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.fg).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            if let i = m.frontIcon { Image(nsImage: i).resizable().frame(width: 20, height: 20).accessibilityHidden(true) }  // 書く先のアプリ
+            Text(m.write == "listening" && !m.writeNote.isEmpty ? m.writeNote : m.look.label).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.fg).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if m.write == "listening" && m.byButton {
                 Pill(label: "やめる", icon: "xmark") { m.cancelDictate() }
                 Pill(label: "入れる", icon: "checkmark", fill: .go, ink: .white) { m.dictate(false) }
             }
+            if m.write == "error" && m.canRetry { Pill(label: "もう一度", icon: "arrow.clockwise") { Task { await m.post("api/dictate", ["retry": true]) } }.help("いま話した声を、もう一度文字にする") }
         }
     }
 }
@@ -466,12 +678,12 @@ struct WriteBody: View {
 /// 動いている頼みと、最近の頼み（押すと結果）
 struct HistoryView: View {
     @ObservedObject var m: Model
-    @State var opened = ""
     var body: some View {
+        let opened = m.openJob
         VStack(alignment: .leading, spacing: 4) {
-            Text("最近の頼み").font(.system(size: 12)).foregroundStyle(Color.sub)
+            Text("最近の頼み").font(.system(size: 12)).foregroundStyle(Color.sub).help("Option+Tab で選べます")
             ForEach(m.tasks) { t in
-                Button { opened = opened == t.id ? "" : t.id } label: {
+                Button { m.openJob = opened == t.id ? "" : t.id } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 8) {
                             Group {
@@ -512,8 +724,12 @@ struct PanelBody: View {
             HStack(spacing: 8) {
                 TextField("", text: $m.draft, prompt: Text(m.screenUsable ? "Ray に頼む・いまの画面について聞く" : "Ray に頼む").foregroundStyle(Color.sub))
                     .textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(Color.fg).focused($focused).onSubmit { m.sendDraft() }
+                if !m.photo.isEmpty {
+                    Button { m.photo = "" } label: { Label("写真", systemImage: "xmark").font(.system(size: 12)).padding(.horizontal, 8).frame(height: 24).background(Capsule().fill(Color.track)) }
+                        .buttonStyle(.plain).foregroundStyle(Color.fg).help("写真を外す").accessibilityLabel("写真を外す")
+                }
                 Button { m.sendDraft() } label: { Image(systemName: "arrow.up.circle.fill").font(.system(size: 22)) }
-                    .buttonStyle(.plain).foregroundStyle(m.draft.isEmpty ? Color.sub : Color.acc).disabled(m.draft.isEmpty).help("送る").accessibilityLabel("送る")
+                    .buttonStyle(.plain).foregroundStyle(m.draft.isEmpty && m.photo.isEmpty ? Color.sub : Color.acc).disabled(m.draft.isEmpty && m.photo.isEmpty).help("送る").accessibilityLabel("送る")
             }
             .padding(.leading, 12).padding(.trailing, 8).frame(height: 40)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.1)))
@@ -524,8 +740,10 @@ struct PanelBody: View {
                     Pill(label: m.byTalk ? "話し終わり" : "話す", icon: m.byTalk ? "checkmark" : "mic.fill", fill: m.byTalk ? .go : .track, ink: m.byTalk ? .white : .fg, wide: true) { m.talk(!m.byTalk) }
                         .help("Ray に声で頼む（右 Option を押している間でも）")
                 }
+                Pill(label: "操作", icon: "cursorarrow.rays", fill: m.drive.on ? .acc : .track, ink: m.drive.on ? .ink : .fg, wide: true) { m.onLeave(); m.driveDo(["on": !m.drive.on]) }
+                    .help("声で、いま使っているアプリを動かす（右 Option を2回押しても）").disabled(!m.screenUsable)
                 Pill(label: "声で書く", icon: "character.cursor.ibeam", wide: true) { m.dictate(true) }.help("使っているアプリに書き込む（右 ⌘ を押している間でも）").disabled(m.active)
-                Pill(label: "画面 \(sw.short)", icon: "display", fill: sw.on ? .acc : .track, ink: sw.on ? .ink : .fg, wide: true) { m.setScreen(!sw.on) }
+                Pill(label: sw.short, icon: "display", fill: sw.on ? .acc : .track, ink: sw.on ? .ink : .fg, wide: true) { m.setScreen(!sw.on) }
                     .help(m.screenState == nil ? "共同操作モードは使っていません" : "\(m.screenNote)。押すと\(sw.on ? "止めます" : "始めます")").disabled(m.screenState == nil)
             }
             .disabled(!m.connected)
@@ -543,6 +761,7 @@ struct PanelBody: View {
             if m.rayState == "confirm" && !m.waiting { line; ConfirmBody(m: m) }
             else if m.active || m.waiting { line; LiveBody(m: m) }
             else if !m.answer.isEmpty { line; AnswerBody(m: m, lines: 6) }
+            if !m.wrote.isEmpty { line; WroteView(m: m) }
             if !m.tasks.isEmpty { line; HistoryView(m: m) }
             if !m.rings.isEmpty {
                 line
@@ -575,17 +794,19 @@ struct IslandView: View {
                         case .answer: AnswerBody(m: m)
                         case .confirm: ConfirmBody(m: m)
                         case .panel: PanelBody(m: m)
+                        case .drive: DriveBody(m: m)
                         case .hidden: EmptyView()
                         }
                     }
                     .padding(.top, 8).padding(.bottom, 16)
                 }
                 .padding(.horizontal, 26)
-                .frame(width: max(m.notchWidth + 232, mode == .panel ? 480 : mode == .write || mode == .live ? 400 : 440))  // 本物のノッチの両わきに、波と状態が入る幅
+                .frame(width: max(m.notchWidth + 232, mode == .panel ? 520 : mode == .write || mode == .live ? 400 : 440))  // 本物のノッチの両わきに、波と状態が入る幅
                 .background(NotchShape(bottom: mode == .panel ? 28 : 24).fill(Color.black)
                     .overlay(NotchShape(bottom: mode == .panel ? 28 : 24)  // 下のほうに、状態の色をうっすら
                         .fill(LinearGradient(stops: [.init(color: .clear, location: 0.45), .init(color: m.look.color.opacity(m.moving || mode == .confirm ? 0.4 : 0.12), location: 1)], startPoint: .top, endPoint: .bottom))))
                 .background(GeometryReader { g in Color.clear.preference(key: SizeKey.self, value: g.size) })
+                .onDrop(of: [.fileURL, .image], isTargeted: nil) { m.drop($0) }  // 写真を落とすと、次の頼みに添える
                 .transition(calm ? .opacity : .scale(scale: 0.4, anchor: .top).combined(with: .opacity))
             }
             Spacer(minLength: 0)
@@ -598,10 +819,83 @@ struct IslandView: View {
     }
 }
 
+// ---------------------------------------------------------------- 画面の上に重ねる印（操作モード）
+
+/// 画面1枚ぶん。座標は、主画面の左上が原点（AX と同じ）
+struct OverlayView: View {
+    @ObservedObject var m: Model
+    let origin: CGPoint
+    @Environment(\.accessibilityReduceMotion) var calm
+    func at(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                if m.trail.count > 1 {
+                    Path { p in p.addLines(m.trail.map(at)) }.stroke(Color.acc, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                }
+                ForEach(m.drive.marks) { k in
+                    let r = k.rect.insetBy(dx: -8, dy: -8).offsetBy(dx: -origin.x, dy: -origin.y)
+                    if CGRect(origin: .zero, size: g.size).intersects(r) { mark(k, r, g.size) }
+                }
+                if m.driveBusy, let c = m.drive.cursor, CGRect(origin: .zero, size: g.size).contains(at(c)) {
+                    Image(systemName: "cursorarrow").font(.system(size: 26, weight: .bold)).foregroundStyle(Color.acc).shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+                        .position(x: at(c).x + 7, y: at(c).y + 10).animation(calm ? nil : .easeOut(duration: 0.18), value: c)
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(true)
+    }
+    func mark(_ k: Mark, _ r: CGRect, _ size: CGSize) -> some View {
+        let below = r.maxY + 96 < size.height, y = below ? r.maxY + 44 : r.minY - 44
+        let x = min(max(r.midX, 160), size.width - 160)
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: min(r.height / 2, 28)).stroke(Color.acc, lineWidth: 4).frame(width: r.width, height: r.height).position(x: r.midX, y: r.midY)
+            Path { p in  // 説明から部品へ向く矢印
+                let tip = CGPoint(x: r.midX, y: below ? r.maxY + 4 : r.minY - 4), d: CGFloat = below ? 1 : -1
+                p.move(to: CGPoint(x: r.midX, y: tip.y + 22 * d)); p.addLine(to: tip)
+                p.move(to: CGPoint(x: tip.x - 7, y: tip.y + 9 * d)); p.addLine(to: tip); p.addLine(to: CGPoint(x: tip.x + 7, y: tip.y + 9 * d))
+            }
+            .stroke(Color.acc, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+            HStack(spacing: 8) {
+                Text(k.text).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.fg).lineLimit(2)
+                Button { m.driveDo(["clear": k.id]) } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).frame(width: 24, height: 24).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).foregroundStyle(Color.sub).accessibilityLabel("この印を消す")
+            }
+            .padding(.leading, 12).padding(.trailing, 4).frame(minHeight: 32).background(RoundedRectangle(cornerRadius: 12).fill(Color.ink)).frame(maxWidth: 300).fixedSize(horizontal: true, vertical: true)
+            .position(x: x, y: y)
+        }
+    }
+    /// 説明の札の場所（この上にカーソルがあるときだけ、クリックを受ける）
+    static func tag(_ k: Mark, _ origin: CGPoint, _ size: CGSize) -> CGRect {
+        let r = k.rect.insetBy(dx: -8, dy: -8).offsetBy(dx: -origin.x, dy: -origin.y)
+        let y = r.maxY + 96 < size.height ? r.maxY + 44 : r.minY - 44, x = min(max(r.midX, 160), size.width - 160)
+        return CGRect(x: x - 150, y: y - 24, width: 300, height: 48)
+    }
+}
+
+/// Option を押しながら描いた線が、囲んだ形になっているか。なっていれば、その四角
+func loop(_ t: [CGPoint]) -> CGRect? {
+    guard t.count > 8, let a = t.first, let b = t.last else { return nil }
+    let len = zip(t, t.dropFirst()).reduce(0) { $0 + hypot($1.0.x - $1.1.x, $1.0.y - $1.1.y) }
+    let xs = t.map(\.x), ys = t.map(\.y)
+    let r = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+    return len > 120 && hypot(a.x - b.x, a.y - b.y) < len * 0.25 && r.width > 20 && r.height > 12 ? r : nil
+}
+
 // ---------------------------------------------------------------- 窓（ほかのアプリのフォーカスを取らない）
 
 final class Panel: NSPanel {
     var onEscape: () -> Void = {}
+    var onPasteImage: (NSImage) -> Void = { _ in }
+    /// 入力欄で ⌘V：クリップボードが画像だけなら、写真として添える
+    override func performKeyEquivalent(with e: NSEvent) -> Bool {
+        let pb = NSPasteboard.general
+        if e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, e.charactersIgnoringModifiers == "v",
+           pb.string(forType: .string) == nil, let i = NSImage(pasteboard: pb) { onPasteImage(i); return true }
+        return super.performKeyEquivalent(with: e)
+    }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { onEscape() }
@@ -633,13 +927,66 @@ final class Controller {
     var on: NSScreen?
     var goneSince: Date?
     var lastTasks = Date.distantPast
+    var overlays: [(NSPanel, NSScreen, CGPoint)] = []
+    var holdUntil = Date.distantPast  // Option+Tab で開いたとき、カーソルが無くても残す時間
+    var dragCount = NSPasteboard(name: .drag).changeCount
+    var hotKey: EventHotKeyRef?
+    static weak var shared: Controller?
 
     init(m: Model) {
         self.m = m
         win.contentView = NSHostingView(rootView: IslandView(m: m))
         win.onEscape = { [weak self] in self?.close() }
+        win.onPasteImage = { m.attach($0) }
+        Controller.shared = self
+        // Option+Tab：最近の頼みを選ぶ（この組み合わせだけを受ける。許可は要らない）
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in MainActor.assumeIsolated { Controller.shared?.nextJob() }; return noErr }, 1, &spec, nil, nil)
+        RegisterEventHotKey(UInt32(kVK_Tab), UInt32(optionKey), EventHotKeyID(signature: 0x52415949, id: 1), GetApplicationEventTarget(), 0, &hotKey)
         m.onLeave = { [weak self] in self?.close() }
         Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+    }
+
+    /// Option+Tab：押すたびに次の頼みへ。Option を離すと、その結果を開いたままにする
+    func nextJob() {
+        if !m.opened { if let s = NSScreen.main { place(on: s) }; m.opened = true; m.pick = nil }
+        m.loadTasks(); lastTasks = Date()
+        holdUntil = Date().addingTimeInterval(8)
+        let i = ((m.pick ?? -1) + 1) % max(1, m.tasks.count)
+        m.pick = i
+        if let t = m.tasks[safe: i] { m.openJob = t.id }
+    }
+
+    /// 印・Ray のカーソル・囲む線を、全部の画面に重ねる。出すものが無ければ片づける
+    func overlay(_ p: NSPoint) {
+        let top = NSScreen.screens.first?.frame.maxY ?? 0, here = CGPoint(x: p.x, y: top - p.y)
+        // 囲む：頼みを話している間か操作モードの間に、Option を押しながらカーソルを動かす
+        if NSEvent.modifierFlags.contains(.option) && (m.rayState == "listening" || m.drive.on) {
+            if m.trail.isEmpty || hypot(m.trail.last!.x - here.x, m.trail.last!.y - here.y) > 3 { m.trail.append(here); if m.trail.count > 600 { m.trail.removeFirst() } }
+        } else if !m.trail.isEmpty {
+            if let r = loop(m.trail) { m.driveDo(["region": [r.minX, r.minY, r.width, r.height]]) }
+            m.trail = []
+        }
+        guard !m.drive.marks.isEmpty || m.trail.count > 1 || (m.driveBusy && m.drive.cursor != nil) else {
+            overlays.forEach { $0.0.orderOut(nil) }; overlays = []
+            return
+        }
+        if overlays.map({ $0.1.frame }) != NSScreen.screens.map(\.frame) {
+            overlays.forEach { $0.0.orderOut(nil) }
+            overlays = NSScreen.screens.map { s in
+                let w = makePanel(), o = CGPoint(x: s.frame.minX, y: top - s.frame.maxY)
+                w.level = .floating
+                w.contentView = NSHostingView(rootView: OverlayView(m: m, origin: o))
+                w.setFrame(s.frame, display: true)
+                w.orderFrontRegardless()
+                return (w, s, o)
+            }
+        }
+        for (w, s, o) in overlays {  // 説明の札の上だけ、クリックを受ける（ほかは下のアプリへ素通り）
+            let q = CGPoint(x: here.x - o.x, y: here.y - o.y)
+            let pass = !m.drive.marks.contains { OverlayView.tag($0, o, s.frame.size).contains(q) }
+            if w.ignoresMouseEvents != pass { w.ignoresMouseEvents = pass }
+        }
     }
 
     /// カーソルのある画面の、上のふちのまん中にいるか（上にほかの画面があるときは、つなぎ目なので出さない）
@@ -668,16 +1015,26 @@ final class Controller {
 
     func tick() {
         let p = NSEvent.mouseLocation, now = Date()
+        overlay(p)
+        if m.write == "listening" || m.write == "off" {  // 書く先のアプリのアイコン
+            let i = m.write == "off" ? nil : NSWorkspace.shared.frontmostApplication?.icon
+            if (i == nil) != (m.frontIcon == nil) { m.frontIcon = i }
+        }
+        // 写真を引っぱってきたときは、ボタンを押したままでも開く
+        let drag = NSPasteboard(name: .drag)
+        if NSEvent.pressedMouseButtons == 0 { dragCount = drag.changeCount }
+        let bringing = drag.changeCount != dragCount && drag.canReadObject(forClasses: [NSImage.self, NSURL.self])
         let inside = win.isVisible && m.mode != .hidden && card.insetBy(dx: -4, dy: -4).contains(p)
         if !m.opened {
-            if NSEvent.pressedMouseButtons == 0, m.write == "off", let s = edgeScreen(p) {
+            if NSEvent.pressedMouseButtons == 0 || bringing, m.write == "off", let s = edgeScreen(p) {
                 edgeSince = edgeSince ?? now
-                if now.timeIntervalSince(edgeSince!) > 0.25 { place(on: s); m.opened = true; awaySince = nil; edgeSince = nil; m.loadTasks(); lastTasks = now }
+                if now.timeIntervalSince(edgeSince!) > 0.25 { place(on: s); m.opened = true; awaySince = nil; edgeSince = nil; m.loadTasks(); m.loadWrote(); lastTasks = now }
             } else { edgeSince = nil }
         } else {
             if now.timeIntervalSince(lastTasks) > 3 { lastTasks = now; m.loadTasks() }
             // 書きかけ・声で頼んでいる途中は、カーソルが離れても閉じない
-            if inside || card.insetBy(dx: -24, dy: -24).contains(p) || (m.typing && !m.draft.isEmpty) || m.byTalk { awaySince = nil } else {
+            if m.pick != nil && !NSEvent.modifierFlags.contains(.option) { m.pick = nil }
+            if inside || now < holdUntil || !m.photo.isEmpty || card.insetBy(dx: -24, dy: -24).contains(p) || (m.typing && !m.draft.isEmpty) || m.byTalk { awaySince = nil } else {
                 awaySince = awaySince ?? now
                 if now.timeIntervalSince(awaySince!) > 0.6 { close() }
             }
@@ -700,6 +1057,8 @@ final class Controller {
     /// 閉じて、キーの入力を使っていたアプリに返す
     func close() {
         m.opened = false
+        m.pick = nil
+        holdUntil = .distantPast
         m.answerUntil = .distantPast
         awaySince = nil
         win.makeFirstResponder(nil)
@@ -729,12 +1088,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let x = Model(port: 1)
                     x.connected = true; x.question = m.question; x.speaking = m.speaking; x.answer = m.speaking; x.screenState = "rec"; x.rings = m.rings; x.tasks = m.tasks
                     f(x)
-                    return IslandView(m: x).frame(width: 520, height: x.mode == .panel ? 620 : 220)
+                    return IslandView(m: x).frame(width: 520, height: x.mode == .panel ? 760 : x.drive.state == "confirm" ? 330 : 220)
                 }
                 let r = ImageRenderer(content: HStack(alignment: .top, spacing: 16) {
-                    shot { $0.opened = true }
+                    shot { $0.opened = true; $0.wrote = [Wrote(id: 0, text: "明日の会議は10時からでお願いします。", at: "17:32")]; $0.wroteNote = "今日 420字・これまで 1830字（約12分短く）" }
                     VStack(spacing: 8) { shot { $0.rayState = "listening" }; shot { $0.rayState = "thinking"; $0.step = "いまの画面を読みました：Code" }; shot { $0.rayState = "speaking" } }
                     VStack(spacing: 8) { shot { $0.rayState = "confirm"; $0.question = "田中さんに遅れるって送って"; $0.answer = "「10分ほど遅れます」と田中さんに送ります。よろしいですか？" }; shot { $0.answerUntil = Date() }; shot { $0.write = "listening"; $0.byButton = true } }
+                    VStack(spacing: 8) {
+                        shot { $0.drive = Drive(["on": true, "state": "listening", "speed": "normal"]) }
+                        shot { $0.drive = Drive(["on": true, "state": "working", "order": "外観をダークにして", "note": "「ダーク」を押す", "steps": ["システム設定 を開く", "「外観」を押す"], "speed": "normal"]) }
+                        shot { $0.drive = Drive(["on": true, "state": "confirm", "speed": "normal", "confirm": ["what": "「送信」を押す", "why": "送信", "where": "Safari　お問い合わせ", "text": "10分ほど遅れます。"]]); $0.fixed = "10分ほど遅れます。" }
+                    }
                     VStack(spacing: 8) { shot { $0.write = "working" }; shot { $0.write = "done"; $0.writeNote = "42字を入れました" }; shot { $0.rayState = "listening"; $0.notchWidth = 180; $0.topHeight = 37 } }
                 }.background(LinearGradient(colors: [Color(red: 0.1, green: 0.3, blue: 0.6), Color(red: 0.5, green: 0.7, blue: 0.9)], startPoint: .top, endPoint: .bottom)))
                 r.scale = 2
@@ -742,6 +1106,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                    let png = rep.representation(using: .png, properties: [:]) { try? png.write(to: URL(fileURLWithPath: out)) }
             }
             exit(0)
+        }
+        if args.contains("--selftest") {  // 囲む線・様子の読み取りを確かめて終わる
+            func ring(_ n: Int, _ part: Double) -> [CGPoint] { (0...n).map { let t = Double($0) / Double(n) * 2 * .pi * part; return CGPoint(x: 300 + 80 * cos(t), y: 200 + 50 * sin(t)) } }
+            let d = Drive(["on": true, "state": "confirm", "cursor": [10, 20], "marks": [["x": 1, "y": 2, "w": 3, "h": 4, "text": "ここ"]], "confirm": ["what": "押す", "text": "本文"]])
+            let far = Mark(id: 0, rect: CGRect(x: 10, y: 1040, width: 40, height: 20), text: "")
+            let checks: [(String, Bool)] = [
+                ("囲むと四角になる", loop(ring(40, 1)).map { abs($0.width - 160) < 2 && abs($0.height - 100) < 2 } ?? false),
+                ("まっすぐの線は囲みでない", loop((0...40).map { CGPoint(x: Double($0) * 8, y: 5) }) == nil),
+                ("半分の線は囲みでない", loop(ring(40, 0.5)) == nil),
+                ("様子を読む", d.on && d.text == "本文" && d.cursor == CGPoint(x: 10, y: 20) && d.marks.first?.rect == CGRect(x: 1, y: 2, width: 3, height: 4)),
+                ("画面の下の印は、札を上に出す", OverlayView.tag(far, .zero, CGSize(width: 1920, height: 1080)).maxY < 1040 && OverlayView.tag(far, .zero, CGSize(width: 1920, height: 1080)).minX >= 0),
+            ]
+            for (n, ok) in checks { print(ok ? "○" : "×", n) }
+            exit(checks.allSatisfy { $0.1 } ? 0 : 1)
         }
         let port = args.firstIndex(of: "--port").flatMap { Int(args[safe: $0 + 1] ?? "") } ?? 8765
         MainActor.assumeIsolated {

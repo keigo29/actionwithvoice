@@ -70,7 +70,56 @@ class LaunchTest(unittest.TestCase):
             (app / "Contents/MacOS").mkdir(parents=True)
             (app / "Contents/MacOS/RayIsland").write_text("")
             self.assertTrue(start_island(cfg, run=lambda a, **k: calls.append(a)))
-            self.assertEqual(calls, [["open", "-g", str(app), "--args", "--port", "8765"]])
+            self.assertEqual([c for c in calls if c[0] != "ps"], [["open", "-g", str(app), "--args", "--port", "8765"]])
+
+    def test_old_island_is_replaced_after_a_rebuild(self):
+        import types
+        from ray.screenlog import _age_sec
+        self.assertEqual([_age_sec(x) for x in ("00:05", "01:02:03", "2-01:00:00")], [5, 3723, 176400])
+        with tempfile.TemporaryDirectory() as d:
+            app = Path(d) / "RayIsland.app"
+            exe = app / "Contents/MacOS/RayIsland"
+            exe.parent.mkdir(parents=True)
+            exe.write_text("")
+            for age, killed in (("01:00", True), ("00:00", False)):  # 作り直す前から動いている窓だけを閉じる
+                calls = []
+                out = f"  42 {age} {exe} --port 8765\n  43 05:00 /usr/bin/other {exe}\n"
+                start_island({"ui": {"port": 8765, "island_app": str(app)}}, run=lambda a, **k: calls.append(a) or types.SimpleNamespace(stdout=out))
+                self.assertEqual([c for c in calls if c[0] == "kill"], [["kill", "42"]] if killed else [])
+
+
+class ScreenHelperTest(unittest.TestCase):
+    def test_running_but_old_screen_app_is_replaced(self):
+        import time
+        import types
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d) / "RayScreen.app/Contents/MacOS/RayScreen"
+            exe.parent.mkdir(parents=True)
+            exe.write_text("")
+            for age, opened in (("05:00", True), ("00:00", False)):  # 動いていても、作り直す前のものなら開き直す
+                calls = []
+                out = f"  42 {age} {exe} --dir x\n"
+                sl = screenlog.ScreenLog({"screen": {"dir": d + "/s", "app": d + "/RayScreen.app"}}, None,
+                                         run=lambda a, **k: calls.append(a) or types.SimpleNamespace(stdout=out))
+                (Path(d) / "s/status.json").write_text(json.dumps({"ts": time.time(), "state": "rec"}))
+                sl.launch()
+                self.assertEqual([c[0] for c in calls if c[0] != "ps"], ["kill", "open"] if opened else [])
+
+
+class PhotoTest(unittest.TestCase):
+    swift = (Path(__file__).resolve().parents[1] / "island/RayIsland.swift").read_text(encoding="utf-8")
+
+    def test_island_sends_what_ray_reads(self):
+        """窓に落とした写真の頼みの文を、Ray の写真の係が読める形で送る"""
+        import re
+        from ray.local import _PHOTO_RE
+        m = re.search(r'ask\("(添付画像.+?)\\\((?:p)\)(.+?)\\\(t\.isEmpty', self.swift)
+        self.assertIsNotNone(m)
+        got = _PHOTO_RE.match(f"{m[1]}/tmp/a.jpg{m[2]}これは何？")
+        self.assertEqual((got["paths"], got["q"]), ("/tmp/a.jpg", "これは何？"))
+
+    def test_option_tab_is_registered(self):
+        self.assertIn("RegisterEventHotKey(UInt32(kVK_Tab), UInt32(optionKey)", self.swift)
 
 
 if __name__ == "__main__":

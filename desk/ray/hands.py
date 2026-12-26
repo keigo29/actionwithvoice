@@ -113,6 +113,10 @@ def clean(raw) -> dict:
         items.append(it)
     out["elements"] = items
     out["truncated"] = raw.get("truncated") is True
+    if re.fullmatch(r"[0-9a-f]{32}", str(raw.get("id", ""))):  # 操作モード：この一覧の番号で押すための印
+        out["id"] = raw["id"]
+    if isinstance(raw.get("mouse"), dict):
+        out["mouse"] = [_i(raw["mouse"].get("x")), _i(raw["mouse"].get("y"))]
     ocr = raw.get("ocr")
     if isinstance(ocr, list):
         out["ocr"] = [{"text": _s(b.get("text", ""), 120), **{k: _i(b.get(k)) for k in ("x", "y", "w", "h")}}
@@ -141,7 +145,7 @@ def look(cfg: dict, ocr: bool | None = None, timeout: float = 4.0,
     tmp.replace(d / REQ)
     end = clock() + timeout
     while clock() < end:
-        sleep(0.1)
+        sleep(0.03)
         try:
             raw = json.loads((d / LOOK).read_text())
         except (OSError, ValueError):
@@ -330,7 +334,7 @@ def _ask_tier(cfg: dict, c: dict, prompt: str, env=os.environ, urlopen=urllib.re
     if not key:
         raise RuntimeError(f"鍵がありません（{t.get('key_env')}）")
     body = {"model": c["model"], "messages": [{"role": "user", "content": prompt}], "temperature": 0,
-            "max_tokens": int(hands_cfg(cfg).get("max_tokens", 2000))}
+            "max_tokens": int(hands_cfg(cfg).get("max_tokens", 2000)), **c.get("body", {})}
     req = urllib.request.Request(url, json.dumps(body).encode(), headers={
         "Content-Type": "application/json", "Authorization": f"Bearer {key}", "User-Agent": USER_AGENT})
     try:

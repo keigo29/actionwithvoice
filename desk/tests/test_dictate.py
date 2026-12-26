@@ -50,6 +50,9 @@ class FakeTypist:
 class DictatorTest(unittest.TestCase):
     def run_it(self, heard, answer=None, typist=None, tiers=None):
         cfg = config.load("/nonexistent.toml")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        cfg["dictate"].update(file=str(Path(tmp.name) / "d.json"), **getattr(self, "opts", {}))  # 本物の ~/.ray に書かない
         cfg["free"] = {"enabled": True, "tiers": tiers if tiers is not None else [
             {"name": "learns", "url": "http://learns", "model": "a", "api_key": "k"},
             {"name": "safe", "url": "http://safe", "model": "b", "api_key": "k", "no_training": True}]}
@@ -66,6 +69,7 @@ class DictatorTest(unittest.TestCase):
         hub.set = lambda **k: (self.states.append(k.get("dictate")), plain(**k))
         d = Dictator(cfg, hub, free=FreeTierBrain(cfg, env={}), transcribe=lambda w, c: heard, typist=self.t,
                      copy_fn=lambda s: self.copied.append(s) or True, urlopen=urlopen)
+        self.d = d
         self.out = io.StringIO()
         with contextlib.redirect_stdout(self.out):
             d.begin()
@@ -114,6 +118,86 @@ class DictatorTest(unittest.TestCase):
         self.assertNotIn("ひみつ", self.out.getvalue() + json.dumps(self.states, ensure_ascii=False))
 
 
+class MoreTest(DictatorTest):
+    """VoiceOS に並べるために足した分（2026-12-26）"""
+
+    def test_styles(self):
+        said = "えっとあの明日の会議なんですけど10時からでお願いしたいんですよね"
+        self.opts = {"style": "raw"}
+        self.run_it(said, "x")
+        self.assertEqual(self.urls, [])  # そのまま：どこにも送らない
+        self.opts = {"style": "strong"}
+        self.assertEqual(self.run_it(said, "明日の会議は、10時からでお願いします。"), "明日の会議は、10時からでお願いします。")
+        self.assertIn("10時", self.run_it(said, "明日の会議は、11時からでお願いします。"))  # 時刻が変わったら使わない
+        self.assertFalse(dictate.kept("明日の会議には行けません", "明日の会議に行けます。"))
+        self.assertFalse(dictate.kept("明日よろしく", "明日よろしくお願いします。なお資料は後ほどお送りしますのでご確認ください。"))
+
+    def test_tone_follows_the_app(self):
+        self.opts = {"style": "strong"}
+        for bundle, kind in (("com.apple.mail", "mail"), ("com.tinyspeck.slackmacgap", "chat"), ("com.googlecode.iterm2", "code"), ("com.apple.Notes", "note"), ("com.google.Chrome", "")):
+            self.assertEqual(dictate.kind_of(bundle), kind)
+            self.run_it("明日の3時に会議がありますのでよろしく", "明日の3時に会議があります。")
+            sent = []
+            self.d.chat = lambda p, n: sent.append(p) or ""
+            self.d.polish("明日の3時に会議がありますのでよろしく", kind)
+            self.assertIn(dictate.TONES[kind], sent[0])
+            self.assertNotIn(bundle, sent[0])
+
+    def test_dictionary_by_voice(self):
+        self.run_it("短い", None)
+        self.assertIn("Claude Code", self.d.command("「クロードコード」は「Claude Code」と書いてと覚えて"))
+        self.assertEqual(tidy("クロードコードで直した", self.d.words()), "Claude Codeで直した")
+        self.assertIn("2個", self.d.command("クリップボードの言葉を辞書に入れて", clip=lambda: "せとこうじ=瀬戸弘司\nれいあいらんど → RayIsland\nあ=い\nただの文"))
+        self.assertIn("3個", self.d.command("辞書を見せて"))
+        self.assertIn("消しました", self.d.command("辞書からRayIslandを消して"))
+        again = Dictator(self.d.cfg, StateHub(), typist=self.t)  # 起動し直しても残る
+        self.assertEqual(set(again.words()), {"クロードコード", "せとこうじ"})
+        for t in ("明日の天気は", "この単語の意味を教えて", "辞書を買いたい", "これを丁寧に書いて"):
+            self.assertIsNone(self.d.command(t), t)
+
+    def test_recent_undo_and_again(self):
+        self.t = FakeTypist()
+        self.t.ask = lambda op, timeout=2.5, _a=self.t.ask, **m: (self.t.calls.append((op, m)) or {"ok": True}) if op == "undo" else _a(op, **m)
+        self.run_it("短い文です", typist=self.t)
+        self.assertEqual([x["text"] for x in self.d.switch({"recent": True})["items"]], ["短い文です"])
+        self.assertTrue(self.d.switch({"again": 0})["ok"])
+        self.assertEqual([m["text"] for op, m in self.t.calls if op == "paste"], ["短い文です"] * 2)
+        self.assertTrue(self.d.undo())
+        self.assertFalse(self.d.undo())  # 2回続けては取り消さない
+        self.assertNotIn("短い文です", self.d.file.read_text())  # ファイルには残さない
+
+    def test_secure_field_is_not_kept(self):
+        self.run_it("ひみつの言葉", typist=FakeTypist(paste={"error": "secure"}))
+        self.assertEqual(list(self.d.recent), [])
+
+    def test_failed_voice_can_be_retried(self):
+        self.run_it("", None)
+        self.assertEqual(self.states[-1]["state"], "error")
+        self.d.failed = VOICE * 2
+        self.d.transcribe = lambda w, c: "聞き取れた"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(self.d.retry())
+            for _ in range(200):
+                if any(op == "paste" for op, _m in self.t.calls):
+                    break
+                time.sleep(0.01)
+        self.assertEqual([m["text"] for op, m in self.t.calls if op == "paste"], ["聞き取れた"])
+
+    def test_stats_count_only(self):
+        self.run_it("明日の3時に会議がありますのでよろしく", None)
+        s = self.d.stats()
+        self.assertEqual(s["today"]["chars"], 19)
+        self.assertIn("19字", self.d.command("声で今日はどれくらい書いた？"))
+
+    def test_language(self):
+        self.run_it("短い", None)
+        self.assertEqual(self.d._stt_cfg()["stt"]["language"], "ja")
+        self.d.command("書き取りの言葉を自動にして")
+        self.assertIsNone(self.d._stt_cfg()["stt"]["language"])
+        self.d.command("書き取りの言葉を英語にして")
+        self.assertEqual((self.d._stt_cfg()["stt"]["language"], self.d._stt_cfg()["stt"]["prompt"]), ("en", ""))
+
+
 class TypistTest(unittest.TestCase):
     def test_round_trip_leaves_no_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -155,6 +239,7 @@ class KeyTest(unittest.TestCase):
             def begin(self): ev.append("begin")
             def cancel(self): ev.append("cancel")
             def finish(self, f): ev.append("finish")
+            def show(self, state, note=""): pass
         p = PushToTalk(A(), R())
         p.dictate = D()
         return p, ev
@@ -184,6 +269,48 @@ class KeyTest(unittest.TestCase):
         p, ev = self.make()
         p.write_switch({"on": True}); p.write_switch({"on": False})
         self.wait(ev, ["start", "begin", "stop", "finish"])
+
+    def test_double_tap_is_hands_free(self):
+        p, ev = self.make()
+        p.write_press(); p.write_release(); p.write_press(); p.write_release()
+        self.wait(ev, ["start", "begin", "stop", "finish", "start", "begin"])
+        time.sleep(0.05)
+        self.assertTrue(p.recording)      # 手を離しても、録り続ける
+        p.other_key()                     # ほかのキーを打っても、やめない
+        p.write_press(); p.write_release()  # もう一度押すと終わり
+        self.wait(ev, ["start", "begin", "stop", "finish", "start", "begin", "stop", "finish"])
+
+    def test_hands_free_warns_then_puts(self):
+        p, ev = self.make()
+        shown = []
+        p.dictate.show = lambda s, n="": shown.append(n)
+        p.max_free = 60.3  # 0.3秒後に知らせ、そのあと区切る
+        p.write_press(); p.write_release(); p.write_press(); p.write_release()
+        for _ in range(100):
+            if any("あと1分" in n for n in shown):
+                break
+            time.sleep(0.01)
+        self.assertTrue(any("あと1分" in n for n in shown))
+        self.assertTrue(p.recording)
+        p.max_free = 0.1
+        p.q.put("nothing")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.wait(ev, ["start", "begin", "stop", "finish", "start", "begin", "stop", "finish"])
+
+    def test_escape_drops(self):
+        p, ev = self.make()
+        p.write_press(); p.escape(); p.write_release()
+        self.wait(ev, ["start", "begin", "stop", "cancel"])
+
+    def test_talk_key_twice_toggles_drive(self):
+        p, ev = self.make()
+        p.on_twice = lambda: ev.append("twice")
+        p.press(); p.release(); p.press(); p.release()
+        for _ in range(100):
+            if "twice" in ev:
+                break
+            time.sleep(0.01)
+        self.assertEqual(ev.count("twice"), 1)
 
     def test_island_talk_button_asks_ray(self):
         p, ev = self.make()

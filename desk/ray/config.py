@@ -24,7 +24,15 @@ DEFAULTS: dict = {
     # 声で書く（dictate.py）：key を押している間に話すと、整えた文を、いま使っているアプリのカーソルの所に入れる
     # polish：学習に使わない無料枠（no_training = true）で句読点などを仕上げる。words：聞き違いを直す辞書（聞こえた言葉 = 書く言葉）
     "dictate": {"enabled": True, "key": "cmd_r", "polish": True, "min_chars": 12, "max_chars": 1500, "timeout": 6,
-                "max_sec": 120, "words": {}},
+                "max_sec": 120, "words": {},
+                # style：raw（そのまま）/ light（軽め）/ strong（しっかり・書く先のアプリに合わせる）。language："" は [stt] と同じ・"auto" は自動
+                # free_max_sec：キーを2回押して両手をあけて話すときの長さ（終わる1分前に知らせ、切れるときは自動で入れる）
+                "style": "light", "language": "", "free_max_sec": 1200, "file": "~/.ray/dictate.json"},
+    # 操作モード（drive.py）：声で Mac をその場で動かす。右 Option を2回押すか「操作モードにして」で入る
+    # candidates：画面の部品の名前を送ってよい先だけ（学習に使わない段・Codex）。speed：slow / normal / fast。instructions：いつもの決まり
+    "drive": {"enabled": True, "candidates": ["tier:cloudflare:@cf/openai/gpt-oss-20b", "tier:cloudflare:@cf/openai/gpt-oss-120b", "codex"],
+              "speed": "normal", "instructions": "", "max_steps": 25, "max_sec": 180, "timeout": 12, "confirm_sec": 60, "idle_minutes": 3,
+              "file": "~/.ray/drive.json"},
     # 頭（Groq・Gemini・Claude・Codex など）が切り替わっても話を引き継ぐ：Claude と Cmd の Codex の答えも、
     # 問いと答えのどちらにも持ち主のデータらしいもの（予定・お金・体・人の名前など）がなければ、外の無料枠に渡す（2026-12-14）
     "share_answers": True,

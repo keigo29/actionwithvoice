@@ -402,6 +402,30 @@ class Status:
         return "画面の記録は止まっています"
 
 
+def _age_sec(etime: str) -> int:
+    """ps の etime（[[日-]時:]分:秒）→ 秒"""
+    days, _, rest = etime.rpartition("-")
+    n = 0
+    for part in rest.split(":"):
+        n = n * 60 + int(part)
+    return n + int(days or 0) * 86400
+
+
+def close_stale(exe: Path, run=subprocess.run) -> bool:
+    """アプリを作り直したあとも動いている、古いほうを閉じる（open は、動いているアプリを入れ替えないため）"""
+    closed = False
+    try:
+        for line in (run(["ps", "-axo", "pid=,etime=,command="], capture_output=True, text=True, timeout=5).stdout or "").splitlines():
+            pid, age, cmd = line.split(None, 2)
+            if cmd.startswith(str(exe)) and time.time() - _age_sec(age) < exe.stat().st_mtime - 1:
+                run(["kill", pid], capture_output=True, timeout=5)
+                time.sleep(0.5)
+                closed = True
+    except (OSError, ValueError, AttributeError, TypeError, subprocess.SubprocessError):
+        pass
+    return closed
+
+
 class ScreenLog:
     """RayScreen.app を動かし、届いた文字を伏せ字にしてログに入れる。状態は hub の screen に出す"""
 
@@ -508,7 +532,8 @@ class ScreenLog:
             print(f"共同操作モード：{self.app} がありません。desk/screenlog/build.sh で作ってください")
             return False
         self.control()
-        if self.status().state not in ("dead", "stopped", "no_permission"):
+        fresh = close_stale(exe, self.run)  # 作り直したあとは、動いていても入れ替える
+        if not fresh and self.status().state not in ("dead", "stopped", "no_permission"):
             return True  # もう動いている（Ray を起動し直したときなど）：2つ目は起こさない
         # open で起動する（ターミナルの子にしない。画面収録の許可を、このアプリだけに出すため）
         self.run(["open", "-g", str(self.app), "--args", "--dir", str(self.dir)], capture_output=True, timeout=10)

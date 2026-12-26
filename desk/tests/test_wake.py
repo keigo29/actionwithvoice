@@ -280,6 +280,9 @@ class CameraModeTest(unittest.TestCase):
         self.assertTrue(Assistant.wake_off(a))
         a.live.active = False                                      # 終わったら、また呼べる
         self.assertFalse(Assistant.wake_off(a))
+        a.driver = types.SimpleNamespace(on=True)                  # 操作モードの間も、呼び名を聞かない
+        self.assertTrue(Assistant.wake_off(a))
+        a.driver.on = False
         a.busy.set()
         self.assertTrue(Assistant.wake_off(a))
 

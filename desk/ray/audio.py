@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import math
 import threading
+import time
 import wave
 from pathlib import Path
 
@@ -81,8 +82,9 @@ def duration(frames: bytes) -> float:
 
 
 def listen_once(wait_sec: float = 10, silence_sec: float = 1.2, max_sec: float = 15, should_stop=lambda: False,
-                threshold: float = 500) -> bytes:
-    """ボタンなしで聞く。wait_sec のあいだ話し始めなければ、空を返す。話したら、黙るまで録って返す"""
+                threshold: float = 500, on_part=None, part_sec: float = 0.7) -> bytes:
+    """ボタンなしで聞く。wait_sec のあいだ話し始めなければ、空を返す。話したら、黙るまで録って返す
+    on_part：話している途中の、ここまでの音を part_sec ごとに渡す（操作モードが、話し終わる前から動くため）"""
     import array
 
     import sounddevice as sd
@@ -90,6 +92,7 @@ def listen_once(wait_sec: float = 10, silence_sec: float = 1.2, max_sec: float =
     frame = 1280
     det = SilenceDetector(frame / RATE, threshold=threshold, silence_sec=silence_sec, max_sec=max_sec, wait_sec=wait_sec)
     buf: list[bytes] = []
+    since = 0
     with sd.RawInputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=frame) as stream:
         while not should_stop():
             data, _ = stream.read(frame)
@@ -97,6 +100,10 @@ def listen_once(wait_sec: float = 10, silence_sec: float = 1.2, max_sec: float =
             buf.append(data)
             if det.feed(rms(array.array("h", data))):
                 break
+            since += 1
+            if on_part and det.spoke and since * frame / RATE >= part_sec:
+                since = 0
+                on_part(b"".join(buf))
         else:
             return b""
     return b"".join(buf) if det.spoke else b""
@@ -112,6 +119,15 @@ class Recorder:
         self.chunks: list[bytes] = []
         self.stream = None
         self.lock = threading.Lock()
+
+    def ready(self, timeout: float = 0.6) -> bool:
+        """マイクから音が届き始めるまで待つ"""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self.chunks:
+                return True
+            time.sleep(0.01)
+        return False
 
     def _cb(self, indata, frames, time_info, status):
         with self.lock:
@@ -173,6 +189,9 @@ class TapRecorder:
             return
         self.using_tap = False
         self.fallback.start()
+
+    def ready(self, timeout: float = 0.6) -> bool:
+        return True if self.using_tap or not self.fallback else getattr(self.fallback, "ready", lambda t: True)(timeout)
 
     def stop(self) -> bytes:
         if not self.using_tap:

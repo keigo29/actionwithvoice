@@ -191,6 +191,8 @@ class Assistant:
         self.routine = None                  # Ray から声をかける係（routine.Routine）。「今日は静かに」に使う
         self.restart = None                  # Ray を起動し直す関数。None なら使わない（サーバーの Ray など）
         self.expect: tuple[str, float] | None = None  # Ray から聞いたことへの答えを待っている（mood / sleep, 締め切り）
+        self.driver = None    # 操作モードの係（drive.Driver）。机の Ray だけ
+        self.dictator = None  # 声で書く係（dictate.Dictator）。机の Ray だけ
         self.live = None  # カメラモードの係（live.LiveDesk）。画面があるときだけ
         self.vision = None  # 見つける枠の準備（vision.Vision）。手で操作するモードにも使う
         self.gesture_id = 0
@@ -274,7 +276,7 @@ class Assistant:
     # --- 割り込み（キーを押した・呼ばれた） ---
     def wake_off(self) -> bool:
         """呼び名を聞かないとき：答えている間と、カメラモードの間（周りの声を「レイ」と聞き間違えて、10秒で終わった。2026-12-26）"""
-        return self.busy.is_set() or bool(self.live and self.live.active)
+        return self.busy.is_set() or bool(self.live and self.live.active) or bool(getattr(self, "driver", None) and self.driver.on)
 
     def wake_cue(self) -> None:
         """ウェイクワードの合図（「ポン」と「聞いています」）。止めるのは、呼び名と確かめてから（interrupt(sound=False)）"""
@@ -575,6 +577,16 @@ class Assistant:
             return self._local(question, "わかりました。また声をかけますね")
         if not self.awaiting_confirm and routine.MORNING_RE.match(question):
             return self.morning_brief()  # Claude を呼ばずに、コードでまとめる
+        if self.driver and not self.awaiting_confirm and self.driver.takes(question):
+            # 操作モード：前のアプリをその場で動かす。声では答えず、窓の字と画面の上の印で見せる
+            self.hub.set(state="idle", question=question, answer="", text="")
+            said = self.driver.take(question)
+            self.log(self.cfg, question, said or "（操作しました）", extra={"brain": "drive"})
+            return said or "（操作しています）"
+        if self.dictator and not self.awaiting_confirm:
+            said = self.dictator.command(question)  # 声で書くの設定・辞書
+            if said is not None:
+                return self._local(question, said) if said else "（書きました）"
         if not self.awaiting_confirm and screenlog.CURRENT is not None:
             said = self._screen_command(question)  # 共同操作モード：止める・再開・消す・候補（AI を呼ばない）
             if said is not None:

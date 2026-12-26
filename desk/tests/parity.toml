@@ -1,0 +1,425 @@
+# VoiceOS・Skydive と、Ray の島（RayIsland・声で書く・操作モード）を比べる表（2026-12-26）
+# before：この日の作り直しの前（○ あった・△ 一部・× なかった）。tests：この項目を確かめるテスト（test_parity.py が、全部あることを確かめる）
+#   tests.～ はふだんのテスト。tests/mac/～#名前 は、本物の Mac で動かす試し（python tests/mac/run.py・island.py・voice.py）の項目
+# out：作らないと決めたものと、その理由
+
+[[item]]
+id = "S01"
+of = "Skydive"
+what = "ほかのアプリを、押す・打つ・送る"
+before = "×"
+tests = ["tests.test_drive.RunTest.test_quick_needs_no_ai", "tests/mac/run.py#押す（すぐ）", "tests/mac/run.py#続けて2つ", "tests/mac/run.py#その場所を下へ送る"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "S02"
+of = "Skydive"
+what = "どのアプリからもキーで入り、同じキーで出る（Skydive は Control+Space。日本語の入力切替と重なるので、右 Option を2回）"
+before = "×"
+tests = ["tests.test_dictate.KeyTest.test_talk_key_twice_toggles_drive", "tests.test_drive.ModeTest.test_on_off_and_speed"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "S03"
+of = "Skydive"
+what = "話し終わる前から動き始める"
+before = "×"
+tests = ["tests.test_drive.EarsTest.test_starts_before_the_end", "tests/mac/voice.py#話し終わりから"]
+source = "https://openai.com/index/meet-skydive/"
+
+[[item]]
+id = "S04"
+of = "Skydive"
+what = "声でも字でも頼める"
+before = "×"
+tests = ["tests.test_drive.AssistantTest.test_routes_to_drive", "tests.test_drive.ModeTest.test_listens_and_ends_when_idle"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "S05"
+of = "Skydive"
+what = "動いている途中で、頼みを変えられる・足せる"
+before = "×"
+tests = ["tests.test_drive.InterruptTest.test_change_midway", "tests.test_drive.InterruptTest.test_added_order_waits_its_turn"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "S06"
+of = "Skydive"
+what = "止めるボタン・Esc 2回・「止まって」ですぐ止まる"
+before = "×"
+tests = ["tests.test_drive.InterruptTest.test_stop_drops_the_step", "tests.test_drive.EarsTest.test_stop_does_not_wait", "tests/mac/run.py#止めるとすぐ止まる"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "S07"
+of = "Skydive"
+what = "マウスを動かすと譲り、止まると続ける"
+before = "×"
+tests = ["tests.test_drive.InterruptTest.test_yields_to_the_mouse"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "S08"
+of = "Skydive"
+what = "アプリをまたいで続けて動く"
+before = "×"
+tests = ["tests.test_drive.RunTest.test_chain_across_apps", "tests/mac/run.py#AI：2つの画面をまたいで"]
+source = "https://openai.com/index/meet-skydive/"
+
+[[item]]
+id = "S09"
+of = "Skydive"
+what = "「どこ？」には押さずに、画面の上の丸・矢印・説明で示す"
+before = "×"
+tests = ["tests.test_drive.RunTest.test_point_instead_of_press", "tests.test_drive.WordsTest.test_questions_never_press", "tests/mac/run.py#AI：場所を示すだけ", "tests/mac/island.py#印を重ねる"]
+source = "https://openai.com/index/meet-skydive/"
+
+[[item]]
+id = "S10"
+of = "Skydive"
+what = "印は声か × で消せる"
+before = "×"
+tests = ["tests.test_drive.RunTest.test_point_instead_of_press", "tests/mac/island.py#印を消すと、重ねた窓も片づく"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "S11"
+of = "Skydive"
+what = "返事は声ではなく、画面の字で出る"
+before = "×"
+tests = ["tests.test_drive.AssistantTest.test_routes_to_drive", "tests/mac/island.py#操作モードに入ると出る"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "S12"
+of = "Skydive"
+what = "Ray のカーソルが見える"
+before = "×"
+tests = ["tests/mac/island.py#動いている間は、Ray のカーソルを重ねる"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "S13"
+of = "Skydive"
+what = "送信・削除などの前は、止まって確認する"
+before = "△"
+tests = ["tests.test_drive.ConfirmTest.test_waits_for_yes", "tests.test_drive.ConfirmTest.test_no_and_stop", "tests.test_drive.ConfirmTest.test_timeout_means_no", "tests.test_drive.WordsTest.test_risk", "tests/mac/run.py#送信は、確認してから押す"]
+source = "https://openai.com/index/meet-skydive/"
+
+[[item]]
+id = "S14"
+of = "Skydive"
+what = "動きの速さを3段で変えられる"
+before = "×"
+tests = ["tests.test_drive.ModeTest.test_on_off_and_speed"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "S15"
+of = "Skydive"
+what = "いつもの決まりを書いておける"
+before = "×"
+tests = ["tests.test_drive.RunTest.test_custom_instructions"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "S16"
+of = "Skydive"
+what = "メニューの項目を選べる・引っぱって運べる"
+before = "×"
+tests = ["tests.test_drive.RunTest.test_menu_miss_tells_ai_the_names", "tests/mac/run.py#メニューを開かずに選ぶ", "tests/mac/run.py#引っぱって運ぶ"]
+source = "https://openai.com/index/meet-skydive/"
+
+[[item]]
+id = "S17"
+of = "Skydive"
+what = "部品として読めない絵の中のボタンも押せる"
+before = "×"
+tests = ["tests/mac/run.py#絵の中のボタン（文字の位置）"]
+source = "https://openai.com/index/meet-skydive/"
+
+[[item]]
+id = "S18"
+of = "Skydive"
+what = "頼みでない話（ひとりごと）には動かない"
+before = "×"
+tests = ["tests.test_drive.ModeTest.test_chatter_is_ignored"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "S19"
+of = "Skydive"
+what = "堂々めぐりしたら止まり、できたふりをしない"
+before = "×"
+tests = ["tests.test_drive.RunTest.test_loop_is_stopped", "tests.test_drive.RunTest.test_done_is_not_believed_when_nothing_changed"]
+source = "https://openai.com/index/meet-skydive/"
+
+[[item]]
+id = "S20"
+of = "Skydive"
+what = "見せたくない所は見ない（パスワード・除外のアプリ・学習に使う AI）"
+before = "△"
+tests = ["tests.test_drive.RunTest.test_password_and_excluded", "tests.test_drive.RunTest.test_unsafe_ai_is_refused", "tests/mac/run.py#パスワードの欄には打たない"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "S21"
+of = "Skydive"
+what = "ほかのサイトからは動かせない"
+before = "△"
+tests = ["tests.test_drive.SwitchTest.test_http_needs_the_local_mark"]
+source = "https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac"
+
+[[item]]
+id = "V01"
+of = "VoiceOS"
+what = "どのアプリでも、話した言葉を整えて書く"
+before = "○"
+tests = ["tests.test_dictate.DictatorTest.test_polishes_only_with_no_training_tier", "tests.test_dictate.TextTest.test_tidy"]
+source = "https://www.voiceos.com/ja/features/dictation"
+
+[[item]]
+id = "V02"
+of = "VoiceOS"
+what = "言い直しは、直したあとだけを書く（数字・日付は変えない）"
+before = "○"
+tests = ["tests.test_dictate.TextTest.test_faithful"]
+source = "https://www.voiceos.com/ja/features/dictation"
+
+[[item]]
+id = "V03"
+of = "VoiceOS"
+what = "選んだ文を、声で書き直す"
+before = "○"
+tests = ["tests.test_dictate.DictatorTest.test_edits_the_selection", "tests.test_dictate.DictatorTest.test_unreadable_selection_is_not_overwritten"]
+source = "https://www.voiceos.com/ja/features"
+
+[[item]]
+id = "V04"
+of = "VoiceOS"
+what = "キーを2回押すと、手を離して話せる。もう一度で終わり"
+before = "×"
+tests = ["tests.test_dictate.KeyTest.test_double_tap_is_hands_free"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V05"
+of = "VoiceOS"
+what = "長く話せる（20分）。終わる1分前に知らせ、自動で入れる"
+before = "×"
+tests = ["tests.test_dictate.KeyTest.test_hands_free_warns_then_puts"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V06"
+of = "VoiceOS"
+what = "Esc で書き取りを捨てる"
+before = "×"
+tests = ["tests.test_dictate.KeyTest.test_escape_drops"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V07"
+of = "VoiceOS"
+what = "仕上げを「そのまま・軽め・しっかり」から選ぶ"
+before = "×"
+tests = ["tests.test_dictate.MoreTest.test_styles"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V08"
+of = "VoiceOS"
+what = "書く先のアプリ（メール・チャット・メモ・コード）に合わせる"
+before = "×"
+tests = ["tests.test_dictate.MoreTest.test_tone_follows_the_app"]
+source = "https://www.voiceos.com/ja/features/dictation"
+
+[[item]]
+id = "V09"
+of = "VoiceOS"
+what = "辞書：声で足す・消す・見る・まとめて入れる"
+before = "△"
+tests = ["tests.test_dictate.MoreTest.test_dictionary_by_voice"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V10"
+of = "VoiceOS"
+what = "直前に書いた文を取り出して、もう一度入れる・取り消す"
+before = "×"
+tests = ["tests.test_dictate.MoreTest.test_recent_undo_and_again", "tests.test_dictate.MoreTest.test_secure_field_is_not_kept"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V11"
+of = "VoiceOS"
+what = "文字にできなかった声を、もう一度試せる"
+before = "×"
+tests = ["tests.test_dictate.MoreTest.test_failed_voice_can_be_retried"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V12"
+of = "VoiceOS"
+what = "どれくらい書いたか・節約した時間"
+before = "×"
+tests = ["tests.test_dictate.MoreTest.test_stats_count_only"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V13"
+of = "VoiceOS"
+what = "話す言葉の切り替え・自動の見分け"
+before = "×"
+tests = ["tests.test_dictate.MoreTest.test_language"]
+source = "https://www.voiceos.com/ja/features/dictation"
+
+[[item]]
+id = "V14"
+of = "VoiceOS"
+what = "入れられないときは、クリップボードに置く"
+before = "○"
+tests = ["tests.test_dictate.DictatorTest.test_falls_back_to_clipboard"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V15"
+of = "VoiceOS"
+what = "話した中身を、ログにも画面の様子にも残さない"
+before = "○"
+tests = ["tests.test_dictate.DictatorTest.test_words_are_not_in_log_or_state"]
+source = "https://www.voiceos.com/security"
+
+[[item]]
+id = "V16"
+of = "VoiceOS"
+what = "窓に、書く先のアプリのアイコンと状態が出る"
+before = "△"
+tests = ["tests/mac/island.py#声で書く間は出る"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V17"
+of = "VoiceOS"
+what = "カーソルの下・囲んだ所が「ここ」「これ」になる"
+before = "×"
+tests = ["tests.test_drive.RunTest.test_region_and_cursor", "tests/mac/island.py#中の計算（囲む線・印の場所）"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V18"
+of = "VoiceOS"
+what = "確認のカードで、中身を直してから実行できる"
+before = "×"
+tests = ["tests.test_drive.ConfirmTest.test_edit_on_the_card"]
+source = "https://www.voiceos.com/ja/features/agent"
+
+[[item]]
+id = "V19"
+of = "VoiceOS"
+what = "写真を窓に落として・貼って聞ける"
+before = "×"
+tests = ["tests.test_island.PhotoTest.test_island_sends_what_ray_reads"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V20"
+of = "VoiceOS"
+what = "Option+Tab で、最近の頼みを切り替える"
+before = "×"
+tests = ["tests.test_island.PhotoTest.test_option_tab_is_registered"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V21"
+of = "VoiceOS"
+what = "ふだんは引っこみ、フォーカスを取らない"
+before = "○"
+tests = ["tests/mac/island.py#ふだんは何も出さない", "tests/mac/island.py#使っていたアプリのフォーカスを取らない"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V22"
+of = "VoiceOS"
+what = "裏で動いている頼みと、終わった結果が見える"
+before = "○"
+tests = ["tests.test_tasks.TasksTest.test_start_update_finish"]
+source = "https://www.voiceos.com/ja/features/agent"
+
+[[item]]
+id = "V23"
+of = "VoiceOS"
+what = "時刻に知らせる・10分前に声をかける"
+before = "○"
+tests = ["tests.test_routine"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[item]]
+id = "V24"
+of = "VoiceOS"
+what = "ウェブを調べ、公式のページを確かめて答える"
+before = "○"
+tests = ["tests.test_search"]
+source = "https://www.voiceos.com/ja/features"
+
+[[item]]
+id = "V25"
+of = "VoiceOS"
+what = "メールは宛先を確かめ、聞いてから下書きを開く"
+before = "○"
+tests = ["tests.test_mail"]
+source = "https://www.voiceos.com/ja/features/agent"
+
+[[item]]
+id = "V26"
+of = "VoiceOS"
+what = "前の話や記録を覚えていて使う"
+before = "○"
+tests = ["tests.test_recall"]
+source = "https://www.voiceos.com/ja/changelog"
+
+[[out]]
+what = "Slack・Notion・Linear・Outlook などと、アプリを開かずにつなぐ"
+of = "VoiceOS"
+why = "サービスごとに、けいごさんのログインと許可が要る。使うものを決めてから1つずつ足す"
+
+[[out]]
+what = "Slack・LINE・メール・銀行などの中を操作する"
+of = "Skydive"
+why = "画面の記録と同じ「見ないアプリ・サイト」の決まりを守っている。外したいものがあれば設定で外せる"
+
+[[out]]
+what = "Safari の中を操作する"
+of = "Skydive"
+why = "プライベートウィンドウかどうかを確かめられないので、いまは見ない決まり（Chrome は使える）"
+
+[[out]]
+what = "画面の映像を、ずっと AI に送って見せる"
+of = "Skydive"
+why = "画像は外に送らない決まりなので、部品の名前と、Mac の中で読んだ字だけで動かす。写真やアイコンだけの所は弱い"
+
+[[out]]
+what = "Windows・iPhone での操作"
+of = "VoiceOS・Skydive"
+why = "机の Mac の機能。iPhone は RayChat が別にある"
+
+[[out]]
+what = "明るい見た目への切り替え"
+of = "VoiceOS"
+why = "本物のノッチ（黒）となじませる形なので、黒のまま"
+
+[[out]]
+what = "料金・利用の枠・チーム・ログインの管理"
+of = "VoiceOS・Skydive"
+why = "Ray は自分用なので要らない"
+
+[[out]]
+what = "辞書の候補を、直した文から自動で覚える"
+of = "VoiceOS"
+why = "入れたあとの文を見張る必要があるので、作らない。声で足せる"
+
+[[out]]
+what = "順位・声の診断などの遊びの画面"
+of = "VoiceOS"
+why = "自分だけで使うので要らない"

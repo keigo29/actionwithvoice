@@ -178,28 +178,56 @@ class PushToTalk:
         self.dictate = None       # dictate.Dictator。使わなければ None
         self.held = False         # 声で書くキーを押している間（キーの側）
         self.max_dictate = 120.0
+        self.free = False         # 2回押して、手を離したまま話している
+        self.max_free = 1200.0
+        self.since = 0.0          # 録り始めた時刻
+        self.warned = False
+        self.tap = {"press": (0.0, 0.0), "write": (0.0, 0.0)}  # キーごとの（押した時刻, 前に短く押して離した時刻）
+        self.on_twice = None      # 話すキーを2回押した：操作モードの入り切り
         threading.Thread(target=self._loop, daemon=True).start()
 
     def press(self) -> None:
         if not self.pressed:
             self.pressed = True
+            self.tap["press"] = (time.monotonic(), self.tap["press"][1])
             self.q.put("press")
 
     def release(self) -> None:
         if self.pressed:
             self.pressed = False
+            twice = self._twice("press")
             self.q.put("release")
+            if twice and self.on_twice:
+                self.q.put("twice")
+
+    def _twice(self, key: str) -> bool:
+        """短く2回続けて押したか（1回目を離してから、2回目を離すまで 0.6 秒以内）"""
+        now = time.monotonic()
+        down, before = self.tap[key]
+        short = now - down < 0.3
+        hit = short and now - before < 0.6
+        self.tap[key] = (down, now if short and not hit else 0.0)
+        return hit
 
     # 声で書く（右 ⌘ を押している間）。録音は「頼む」と同じ糸・同じマイクで順に片づける
     def write_press(self) -> None:
         if self.dictate and not self.held:
             self.held = True
-            self.q.put("write")
+            self.tap["write"] = (time.monotonic(), self.tap["write"][1])
+            if self.free:  # 両手をあけて話していた：もう一度押すと終わり
+                self.free = False
+                self.q.put("write_end")
+            else:
+                self.q.put("write")
 
     def write_release(self) -> None:
         if self.held:
             self.held = False
-            self.q.put("write_end")
+            if self._twice("write"):  # 2回押し：離しても録り続ける
+                self.free = True
+                self.q.put("write_free")
+            else:
+                self.q.put("write_end")
 
     def other_key(self) -> None:
         """押している間に、ほかのキーが来た（⌘C など）：書き取りではないので捨てる"""
@@ -207,8 +235,18 @@ class PushToTalk:
             self.held = False
             self.q.put("write_cancel")
 
+    def escape(self) -> None:
+        """Esc：声で書いているのを捨てる"""
+        if self.free or self.held or (self.recording and self.mode == "dictate"):
+            self.free = self.held = False
+            self.q.put("write_cancel")
+
     def write_switch(self, d: dict) -> dict:
         """上のまん中の窓の「声で書く」：{"on": true} で始め、false で終えて入れる。{"cancel": true} で捨てる"""
+        if hasattr(self.dictate, "switch"):
+            res = self.dictate.switch(d)
+            if res is not None:
+                return res
         on = d.get("on") is True
         if d.get("ask") is True:  # 窓の「話す」：Ray に頼む（話すキーと同じ）
             self.press() if on else self.release()
@@ -216,8 +254,17 @@ class PushToTalk:
         self.q.put("write" if on else "write_cancel" if d.get("cancel") is True else "write_end")
         return {"ok": True, "on": on}
 
+    def _left(self) -> float:
+        """区切るまでの秒数。両手をあけて話しているときは、終わる1分前にいちど起きて知らせる"""
+        if self.mode != "dictate":
+            return self.max_hold
+        if not self.free:
+            return self.max_dictate
+        left = self.since + self.max_free - time.monotonic()
+        return max(0.01, left if self.warned else left - 60)
+
     def _drop(self) -> None:
-        self.recording = False
+        self.recording = self.free = False
         self.recorder.stop()
         self.dictate.cancel()
 
@@ -225,13 +272,17 @@ class PushToTalk:
         import queue
 
         while True:
-            hold = self.max_dictate if self.mode == "dictate" else self.max_hold
+            hold = self._left()
             try:
                 ev = self.q.get(timeout=hold if self.recording else None)
             except queue.Empty:
+                if self.mode == "dictate" and self.free and not self.warned:
+                    self.warned = True
+                    self.dictate.show("listening", "あと1分で区切って、そこまでを入れます")
+                    continue
                 print(f"キーを離したのが届かないので、{hold:.0f}秒で区切りました")
                 if self.mode == "dictate":
-                    self.held, ev = False, "write_end"
+                    self.held, self.free, ev = False, False, "write_end"
                 else:
                     self.pressed, ev = False, "release"
             if self.stuck_file is not None:
@@ -256,8 +307,13 @@ class PushToTalk:
                         self.assistant.interrupt(sound=False)
                         self.assistant.hub.set(state="idle", text="")
                     self.recorder.start()
-                    self.recording, self.mode = True, "dictate"
+                    self.recording, self.mode, self.since, self.warned = True, "dictate", time.monotonic(), False
+                    getattr(self.recorder, "ready", lambda: True)()  # 音が届き始めてから、合図を鳴らす（出だしが切れないように）
                     self.dictate.begin()
+                elif ev == "write_free" and writing:
+                    self.dictate.show("listening", "手を離して話せます。もう一度押すと入ります")
+                elif ev == "twice":
+                    self.on_twice()
                 elif ev == "write_end" and writing:
                     self.recording = False
                     self.dictate.finish(self.recorder.stop())
@@ -540,9 +596,35 @@ def run(cfg: dict, use_ui: bool) -> None:
         is_write = key_matcher(dc["key"])
         if show:
             local["dictate"] = ptt.write_switch
-        print(f"「{dc['key']}」キーを押している間に話すと、いま使っているアプリに書き込みます")
+        ptt.max_free = float(dc.get("free_max_sec", 1200))
+        print(f"「{dc['key']}」キーを押している間に話すと、いま使っているアプリに書き込みます（2回押すと、手を離して話せます）")
+    drv = None
+    if show and cfg["screen"].get("enabled", False) and cfg.get("drive", {}).get("enabled", True):  # 声で Mac をその場で動かす
+        from .audio import listen_once
+        from .drive import Driver
+        drv = assistant.driver = Driver(
+            cfg, hub, transcribe=stt.transcribe, sfx=sfx,
+            listen=lambda wait, stop, part: listen_once(wait_sec=wait, silence_sec=0.9, max_sec=lc.get("max_sec", 30), should_stop=stop,
+                                                        threshold=lc.get("threshold", 500), on_part=part))
+        drv.busy_mic = lambda: ptt.recording or assistant.busy.is_set() or bool(assistant.live and assistant.live.active)
+        ptt.on_twice = lambda: drv.set_on(not drv.on)
+        local["drive"] = drv.switch
+        threading.Thread(target=drv.app_names, daemon=True).start()
+        stop_talk = local["stop"]
+        local["stop"] = lambda: (drv.stop(), stop_talk())[-1]
+        print(f"「{cfg['hotkey']}」キーを2回押すと、操作モードです（声で、前のアプリを動かします。Esc を2回押すと止まります）")
 
     listener = None
+    last_esc = [0.0]
+
+    def on_escape() -> None:
+        ptt.escape()
+        if drv is None or time.monotonic() < drv.acting:  # 操作モードが自分で押した Esc
+            return
+        now = time.monotonic()
+        if now - last_esc[0] < 1.0:
+            threading.Thread(target=drv.stop, daemon=True).start()
+        last_esc[0] = now
 
     def feed(key, down: bool) -> None:
         if not hotkeys or listener is None:
@@ -559,6 +641,8 @@ def run(cfg: dict, use_ui: bool) -> None:
             ptt.write_press()
         else:
             ptt.other_key()
+        if key == keyboard.Key.esc:
+            on_escape()
         if is_hotkey(key):
             ptt.press()
         feed(key, True)
@@ -628,7 +712,9 @@ def start_island(cfg: dict, run=subprocess.run) -> bool:
     app = Path(cfg["ui"].get("island_app", "~/.ray/RayIsland.app")).expanduser()
     if not (app / "Contents" / "MacOS" / "RayIsland").exists():
         return False
-    # すでに動いていれば open は何もしない（Ray を起動し直しても2つにならない）
+    # すでに動いていれば open は何もしない（Ray を起動し直しても2つにならない）。作り直したあとなら、古い窓を閉じてから開く
+    from .screenlog import close_stale
+    close_stale(app / "Contents" / "MacOS" / "RayIsland", run)
     run(["open", "-g", str(app), "--args", "--port", str(cfg["ui"]["port"])], capture_output=True, timeout=10)
     print("画面の上のまん中にカーソルを置くと、Ray の小さな窓が出ます（RayIsland）")
     return True
