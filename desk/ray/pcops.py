@@ -70,8 +70,7 @@ def extension_mode(cfg: dict) -> bool:
 def mcp_args(cfg: dict) -> list[str]:
     """Playwright MCP の起動の引数。Ray 専用の Chrome か、ふだんの Chrome（拡張機能）か"""
     b = cfg["browser"]
-    # 写真や記録の置き場。決めないと作業フォルダ（Cmd）に .playwright-mcp/ を作り、Ray がそれをコミットしていた（2026-12-15）
-    out = ["--output-dir", str(Path(b.get("output_dir") or "~/.ray/playwright").expanduser())]
+    out = output_args(cfg)
     if not extension_mode(cfg):
         return ["-y", b["package"], "--cdp-endpoint", f"http://127.0.0.1:{b['port']}"] + out
     token = b.get("extension_token", "")
@@ -95,6 +94,12 @@ CODEX_BROWSER_NOTE = """
 def codex_wanted(cfg: dict, ops: set[str]) -> bool:
     """この操作を、Claude の前に Codex で試すか（[browser] codex = false で Claude だけ）"""
     return "browser" in ops and cfg.get("browser", {}).get("codex", True)
+
+
+def output_args(cfg: dict) -> list[str]:
+    """Playwright の写真・記録の置き場。決めないと作業フォルダ（Cmd）に .playwright-mcp/ を作り、
+    Ray がそれをコミットしていた（2026-12-15）"""
+    return ["--output-dir", str(Path(cfg["browser"].get("output_dir") or "~/.ray/playwright").expanduser())]
 
 
 def codex_args(cfg: dict, ops: set[str]) -> tuple[str, list[str]]:
