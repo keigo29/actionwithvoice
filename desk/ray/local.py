@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import intent, news, pcops, progress, quickweb, recall, screenlog, visuals, waiting
+from . import hours, intent, news, pcops, progress, quickweb, recall, screenlog, visuals, waiting
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .aider import AiderBrain
@@ -53,7 +53,7 @@ NEEDS_PERMISSION_RE = re.compile(r"プッシュ(?:して|を)|push\s*して|再�
 CODEX_BLOCKED_RE = re.compile(r"許可(?:が|を)?(?:ない|なく|され|必要|求め)|権限(?:が)?(?:ない|なく|足り)|拒否され|書き込めませ|実行できませんでした|ネットワーク(?:に|が)?(?:つなが|接続でき)")
 CLAUDE_LIMIT = "クロードが使える量の上限に達しました。お金や予定の話は、上限が戻ってから聞いてください。"
 
-SPEAK_RULES = "話し方：言葉づかいは「です・ます」の丁寧語。タメ口や「〜わ」「〜のよ」「〜だね」のようなくだけた語尾は使わない。日本語だけ。全部で3文まで。1文は40字くらいまで。記号は「、」「。」「？」だけ。アルファベット、箇条書き、Markdown は使わない。"
+SPEAK_RULES = "持ち主のことは「けいごさん」と呼ぶ（呼びかけは「オペレーター」でもよい）。答えの中で「持ち主」とは言わない。話し方：言葉づかいは「です・ます」の丁寧語。タメ口や「〜わ」「〜のよ」「〜だね」のようなくだけた語尾は使わない。日本語だけ。全部で3文まで。1文は40字くらいまで。記号は「、」「。」「？」だけ。アルファベット、箇条書き、Markdown は使わない。"
 
 # チャットでは、図・表の下の本文は補足だけ（Groq が、手順のカードと同じ手順を本文にもう一度、しかも違う中身で書いていた）
 CHAT_LITE_BODY = ("必ず改行して、その下に本文を書く。本文には、図や表に書いたことをくり返さない。"
@@ -64,7 +64,7 @@ assert LITE_SPEECH in SCREEN_LITE
 # チャットでも、プレゼンテーションのように図・表・カードをつける（2026-12-06：前は「@画面」を書かせなかった）
 CHAT_SCREEN = ("説明・手順・比較・計算・数の推移・持ち主のデータ（予定・やること・家計・筋トレ）の答えには、プレゼンテーションのように、本文の前に「@画面 種類 {JSON}」の行を1つ（多くて2つ）書いてよい（種類と JSON の形は画面の決まりと同じ）。指示の行はチャットに図・表・カードとして出て、文字には出ない。図や表と同じ中身（同じ手順・同じ表）を本文でくり返さない。本文は図や表にない補足だけにする。あいさつ・お礼・雑談・短い答えには書かない。")
 # チャットの画面（RayChat）から書いて頼まれた間は、読み上げ用の決まりの代わりに、こちらを使う（2026-12-05 決定）
-CHAT_RULES = ("書き方：言葉づかいは「です・ます」の丁寧語。日本語で、チャットの画面で読みやすく答える。"
+CHAT_RULES = ("持ち主のことは「けいごさん」と呼ぶ（呼びかけは「オペレーター」でもよい）。答えの中で「持ち主」とは言わない。書き方：言葉づかいは「です・ます」の丁寧語。日本語で、チャットの画面で読みやすく答える。"
               "長さは聞かれたことに合わせてよい。画面は Markdown を表示できるので、箇条書き（- ）・番号つきの手順（1. ）・表・"
               "太字（**）・コードの囲み（```）・見出し（### ）を、読みやすくなるときだけ使ってよい。" + CHAT_SCREEN
               + "最後の行に、相手が次に聞きそうな短い質問を2〜3個、「候補：質問｜質問｜質問」の形で書いてよい（無くてもよい）。")
@@ -81,6 +81,31 @@ CHAT_NOTE = ("（この頼みはチャットの画面から書かれました。
              "持ち主の予定・やることが関わる話は、今日のデイリー（{daily}）と Inbox.md を読んでから答える。"
              "持ち主の好みや決めたことは Notes/Rayの覚え書き.md にある（関わる話なら読む）。「覚えて」と頼まれたら、"
              "そこの「## 覚えていること」の下に「- {date} 内容」で書き足す）\n")
+
+
+UPLOADS = Path(__file__).resolve().parent / "uploads"  # iPhone・チャットから届いた写真（ui.IMAGE_DIR と同じ）
+_PHOTO_RE = re.compile(r"^添付画像を確認して、質問に答えてください。画像の場所：(?P<paths>.+?)。質問：(?P<q>.*)$", re.S)
+
+
+PHOTO_BUY_RE = re.compile(r"買(?:う|お|い|っ)|お得|安い|高い|どれ(?:が|に)(?:いい|する)|いる[？?]?$")
+PHOTO_BUY_REFS = ("Projects/減量.md", "Projects/引越し貯金.md", "Notes/資産目標.md")
+PHOTO_PROMPT = ("添付の写真を見て答える。文字（値札・ラベル）は1枚ずつ読み、商品名と値段の組を取り違えない。読めないものは読めないと書く。"
+                "買い物などの判断は、レイが先に読んだ持ち主の記録（減量・貯金の目標など）に照らして、理由をつけて答える。"
+                "ほかの記録が要れば Cmd のファイルを探して読む。")
+
+
+def photo_ask(text: str, uploads: Path | None = None) -> tuple[list[str], str] | None:
+    """「添付画像を確認して…画像の場所：…。質問：…」から（写真のパス, 質問）。届いた写真のフォルダの外のパスは渡さない"""
+    m = _PHOTO_RE.match(text.strip())
+    if not m:
+        return None
+    root = (uploads or UPLOADS).resolve()
+    paths = []
+    for raw in re.split(r"[、,]\s*", m.group("paths")):
+        p = Path(raw.strip()).expanduser().resolve()
+        if root in p.parents and p.is_file():
+            paths.append(str(p))
+    return (paths, m.group("q").strip()) if paths else None
 
 
 def chat_note(now: datetime | None = None) -> str:
@@ -154,7 +179,8 @@ GEMINI_PROMPT = """あなたは、机の前にいる持ち主の音声アシス�
 あなたには、レイの設定・モード・表示・話し方を変える力はありません。「変えました」「以後そうします」「〇〇モードにします」と言わないこと。そうした頼みは「@クロード」とだけ書いてください。
 レイ自身の仕組み（タイマー、アラーム、画面、振り分けなどがどう作られているか）は、あなたは知りません。一般論で作らず「@クロード」とだけ書いてください。
 聞き取りの間違いで、つながらない言葉が並んでいる（「カレー、ヤホー」など）ときは、別々の話として両方に答えないこと。いちばんありそうな意味を1つ選び「〇〇のことですか？」と短く聞き返してください。
-「喋って」「話していい？」のように、持ち主が話し始める合図には「どうぞ、お話しください」と答える。
+持ち主が、自分の出来事・気持ち・ひとりごとを話したとき（「今日は〇〇を作ったよ」「疲れたな」「いい天気だったな」）は、雑談です。その中身に触れて、ひとことの感想か共感を返し、話が続くように軽い質問を1つ添えてください（全部で2文まで）。「何についてですか」と聞き返したり、「画面に出しました」と言ったりしないこと。
+「どうぞ、お話しください」は、「喋っていい？」「話していい？」「ちょっと聞いて」のように、中身の話がまだ何も無い合図だけのときに使う。何か出来事や気持ちが入っている話には、決して使わないこと。
 ただし「ブロッコリーの栄養を表にして」「カレーの作り方を図で」のように、答えを表や図で見せてほしいという頼みは、レイを変える頼みではありません。一般知識なら自分で答えてください。
 {rules}{data}"""
 
@@ -164,6 +190,29 @@ GEMINI_SEARCH_PROMPT = """あなたは、机の前にいる持ち主の音声ア
 公式サイト・運営元・メーカー・役所など、その事の持ち主のページで確かめてから答えてください。金額・期限・日付・営業時間・条件は、公式のページにあるときだけ言い切り、無ければ「公式のページでは確かめられませんでした」と添えてください。ページどうしで食い違うときは、公式と日付の新しいほうを正とします。
 持ち主の予定、メモ、ファイル、お金などのデータが必要なとき、ファイルの編集などの作業が必要なときは、答えずに「@クロード」とだけ書いてください。
 {rules}"""
+
+SCENE_WAIT_MAX = 6000  # 閉じない JSON を待つのはここまで（それより長ければ1行目で切る）
+
+
+def _scene_cut(lead: str, final: bool = False) -> int | None:
+    """「@画面 種類 {…」の指示がどこ（改行の位置）で終わるか。JSON が次の行に続くときは、閉じた行の終わりまで。
+    何行にも分けた JSON は1行につなぐ（呼んだ側は lead[:返した位置] を指示の行として使う）。まだ閉じていなければ None"""
+    first = lead.index("\n")
+    brace = lead.find("{", 0, first + 1)
+    if brace < 0:
+        return first
+    pos = first
+    while True:
+        try:
+            json.JSONDecoder().raw_decode(lead[brace:pos].replace("\n", " "))
+            return pos
+        except json.JSONDecodeError:
+            pass
+        nxt = lead.find("\n", pos + 1)
+        if nxt < 0:
+            return first if (final or len(lead) > SCENE_WAIT_MAX) else None
+        pos = nxt
+
 
 class _Sentences:
     """流れてくる文字を文に区切って話す。最初の文の前に「@クロード」が来たら、他に回す合図"""
@@ -196,7 +245,10 @@ class _Sentences:
                 # 画面の指示の行：JSON の中の「。」で切らないよう、行の終わりまで待つ
                 if "\n" not in lead:
                     return "go"
-                line, self.buf = lead.split("\n", 1)
+                cut = _scene_cut(lead)
+                if cut is None:
+                    return "go"  # JSON を何行にも分けて書いた（Gemini）：閉じるまで待つ（2026-12-22：残りが声に出ていた）
+                line, self.buf = lead[:cut].replace("\n", " "), lead[cut + 1:]
                 self._flush_scene()
                 self.scene = line.strip()
                 continue
@@ -215,8 +267,9 @@ class _Sentences:
         if m:
             lead = f"{SCENE_MARK} {m.group(1)} " + lead[m.end():]
         if lead.startswith(SCENE_MARK):
+            cut = _scene_cut(lead + "\n", final=True)
             self._flush_scene()
-            self.scene, lead = lead.strip(), ""
+            self.scene, lead = lead[:cut].replace("\n", " ").strip(), lead[cut + 1:]
         r = self._emit(lead)
         self.buf = ""
         if r == "go" and not self.spoken and self.scene:
@@ -626,9 +679,21 @@ class Turn:
     search_log: dict | None = None  # 調べものなら、使った検索の経路（ログ用）
     pick_intent: dict = field(default_factory=dict)  # 段階2：ルールで決まらず、モデルの当てで振り分けた（intent.pickup）
     cut_by: str = "local"   # 止められたときに、だれの番だったか
+    reading: tuple | None = None  # Ray が Cmd から先に読んだもの（_cmd_reading）。学習に使わない段と Codex で使い回す
+    heard: str = ""  # 動画の URL：音声を Mac で文字にしたもの（Codex がだめなら Claude にも渡す）
 
 
 SEARCH_LATER = "調べておきますね。わかったら知らせます。"
+
+
+class _Job:
+    """裏の調べもの1件：待っている間に終わったか（done）、待つのをやめて知らせに回したか（late）"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.done = threading.Event()
+        self.late = False
+        self.result: tuple = (None, "", [], {})
 
 
 class HybridBrain:
@@ -833,6 +898,10 @@ class HybridBrain:
     # 裏で調べ終わったら知らせる（Assistant が、会話が途切れたときに効果音と声で読み、iPhone にも知らせる）。
     # 裏では、割り込み（キー・呼び名）で止まらないように、検索・Gemini・Claude を別に作って使う
 
+    def _research(self, text: str) -> bool:
+        """比べる・お得を探す調べものを、はじめから Claude（WebSearch）に頼むか（[search] research = false で切る）"""
+        return self.cfg.get("search", {}).get("research", True) and needs_research(text)
+
     def _later_ok(self, text: str) -> bool:
         if self.on_report is None or chatting() or not self.cfg.get("search", {}).get("background", True):
             return False  # チャットは進み具合が見えるので、その場で調べる
@@ -840,11 +909,26 @@ class HybridBrain:
             return False  # 「ニュース教えて」は RSS ですぐ読める
         return True
 
-    def _search_later(self, t: "Turn") -> Result:
+    def _search_later(self, t: "Turn") -> Result | None:
+        """まず wait_sec だけ待つ。そのうちに調べ終われば、ふつうに答える（2026-12-21：たいてい2〜4秒で終わり、
+        「調べておきますね」のすぐあとに知らせが来て回りくどかった）。間に合わなければ「調べておきますね」と返し、裏で続ける"""
+        job = _Job()
+        conv = self.conv
+        threading.Thread(target=self._search_job, args=(t.text, list(t.outside_ok), conv, job), daemon=True).start()
+        job.done.wait(self.cfg.get("search", {}).get("wait_sec", 8))
+        with job.lock:
+            if not job.done.is_set():
+                job.late = True  # ここから先は、調べ終わったら知らせる
+        if not job.late:
+            answer, by, pieces, log = job.result
+            t.search_log = log
+            if not answer:
+                return None  # 見つからなかった：いつもの流れ（Codex・Claude）へ
+            for p in pieces:
+                t.on_text(p)
+            return self._done(t.text, answer, by, search=log)
         t.on_text(SEARCH_LATER)
         self.history.append((t.text, SEARCH_LATER, "search_later"))
-        conv = self.conv
-        threading.Thread(target=self._search_job, args=(t.text, list(t.outside_ok), conv), daemon=True).start()
         log = {"route": "later"}
         t.search_log = log
         return Result(answer=SEARCH_LATER, spoken=[SEARCH_LATER], session_id=self.conv, by="search_later", search=log)
@@ -863,19 +947,26 @@ class HybridBrain:
         claude = type(self.claude)(self.cfg) if type(self.claude).__name__ == "Brain" else None
         return search, gemini, claude
 
-    def _search_job(self, text: str, history: list[tuple[str, str]], conv: str | None) -> None:
+    def _search_job(self, text: str, history: list[tuple[str, str]], conv: str | None, job: "_Job | None" = None) -> None:
         pieces: list[str] = []
         answer, by = None, ""
+        log: dict = {}
         progress.mute()  # 裏の進み具合を、いまの会話の画面に混ぜない
         try:
             with self.bg_lock:
                 search, gemini, claude = self._make_bg_brains()
                 go_gemini = True  # 深い検索も、まず検索 API から（2026-12-21）
-                found = search.ask(text, history, pieces.append)
-                if found.answer:
-                    answer, by = found.answer, found.by
-                elif found.to_claude:
-                    go_gemini = False
+                if self._research(text):
+                    # 比べる・お得を探す調べもの：検索 API の1回では浅い。はじめから Claude（2026-12-22）
+                    found, go_gemini, log = None, False, {"route": "claude", "research": True}
+                else:
+                    found = search.ask(text, history, pieces.append)
+                    log = found.log
+                if found is not None:
+                    if found.answer:
+                        answer, by = found.answer, found.by
+                    elif found.to_claude:
+                        go_gemini = False
                 for k in ("count_month", "count", "exhausted_month", "previous", "bad_key"):
                     if hasattr(search, k) and hasattr(self.search, k):
                         setattr(self.search, k, getattr(search, k))
@@ -883,16 +974,26 @@ class HybridBrain:
                     pieces.clear()
                     answer = gemini.ask(history, text, pieces.append, search=True)
                     by = "gemini" if answer else ""
+                    if answer:
+                        log["route"] = "gemini_search"
                 if answer is None and claude is not None:
                     # 最後は Claude（WebSearch）。新しいセッションで、この頼みだけを渡す
                     pieces.clear()
-                    res = claude.ask(text, pieces.append)
+                    res = claude.ask(text + (RESEARCH_NOTE if self._research(text) else "") + hours.note(text, _now(None)), pieces.append)
                     if not res.is_error and res.answer.strip():
                         answer, by = res.answer, "claude"
+                        log["route"] = "claude"
         except Exception as e:  # noqa: BLE001 裏の失敗で Ray を止めない
             print(f"裏の調べもののエラー：{e}")
         finally:
             progress.mute(False)
+        if job is not None:
+            with job.lock:
+                job.result = (answer, by, list(pieces), log)
+                job.done.set()
+                late = job.late
+            if not late:
+                return  # 待っているうちに終わった：その場の答えとして、呼んだ側が話す
         report = "\n".join(p for p in pieces if p.strip()) if answer else ""
         if answer and conv == self.conv:
             self.history.append((text, answer, by))  # 「詳しく」などの続きに使えるように
@@ -924,8 +1025,8 @@ class HybridBrain:
     # ------------------------------------------------------------ 振り分け（段の表）
     # ask() は、下の STAGES を上から順に試すだけ。段は答え（Result）か None（次の段へ）を返す。
     # 段ごとに「受ける条件・渡してよいやり取り・だめなら次」を、その段の関数の先頭に書く（2026-12-12 に ask() を分けた）
-    STAGES = ("_stage_screen", "_stage_browser", "_stage_pick", "_stage_money_report", "_stage_code", "_stage_codex_continue", "_stage_light",
-              "_stage_opencode", "_stage_aider", "_stage_codex_cmd", "_stage_claude_resting")
+    STAGES = ("_stage_screen", "_stage_browser", "_stage_photo", "_stage_pick", "_stage_money_report", "_stage_code", "_stage_codex_continue", "_stage_light",
+              "_stage_opencode", "_stage_aider", "_stage_safe_cmd", "_stage_codex_cmd", "_stage_claude_resting")
 
     def ask(self, text: str, on_text: Callable[[str], None], session_id: str | None = None,
             confirmed: bool = False) -> Result:
@@ -968,7 +1069,7 @@ class HybridBrain:
         t.past = recall.recent(self.cfg) if recall.wants(text) and not t.screen_asked else []
         # Claude に回すもの：添付画像・Claude との話の続き・「Claudeに接続して」・レイ自身の話・チャットで Claude を選んだ・
         # VS Code やブラウザの操作（道具を持つ Claude）
-        t.reply = bool(t.past or text.startswith("添付画像") or continues_claude(self.history, text)
+        t.reply = bool(t.past or text.startswith("添付画像") or URL_RE.search(text) or continues_claude(self.history, text)
                        or is_followup(self.history, text, "claude")
                        or CLAUDE_CUE_RE.search(text) or RAY_SELF_RE.search(text) or t.pick == "claude"
                        or pcops.wanted(self.cfg, text))
@@ -1035,7 +1136,16 @@ class HybridBrain:
             return None
         ops = pcops.wanted(self.cfg, t.text) & {"browser"}
         text = t.text
-        if quickweb.enabled(self.cfg) and not (t.private or t.mine) and (ops or quickweb.may_be_web(text)):
+        login_url = bool(pcops.LOGIN_URL_RE.search(text))
+        if login_url:
+            text = f"{pcops.LOGIN_URL_NOTE}\n{text}{URL_NOTE}"  # ブラウザで開いて、中身を読んで答える（手順を先に。quickweb の「開きました」にしない）
+            from . import reel
+            heard = reel.transcript(self.cfg, reel.video_url(t.text))
+            if heard:
+                t.heard = reel.note(heard)
+                text += "\n" + t.heard  # 動画の音声を先に文字にして渡す（画面を撮るより速く、全部わかる）
+                print(f"（動画の音声を文字にして渡します：{len(heard['text'])}字）")
+        elif quickweb.enabled(self.cfg) and not (t.private or t.mine) and (ops or quickweb.may_be_web(text)):
             p = quickweb.ask_plan(self.free, text)
             if p and p.web:
                 if not p.act and p.url and quickweb.open_url(self.cfg, p.url):
@@ -1055,6 +1165,24 @@ class HybridBrain:
             return None
         t.tried_cmd, t.cut_by = True, "codex"
         return self._ask_codex(text, t.on_text, t.everything, why="browser", where="cmd", ops=ops)
+
+    def _stage_photo(self, t: "Turn") -> Result | None:
+        """写真つきの頼み（iPhone・チャット）：まず Codex（Cmd・読むだけ）に写真を付けて渡す。だめなら Claude（2026-12-22 決定）
+        前は Claude だけだった（18.8秒・約0.19ドル）。Cloudflare の Llama 4 Scout は 28秒で読み違いも多く、使わない"""
+        if t.confirmed or not self.cfg.get("codex", {}).get("photo", True) or not self._codex_cmd_ready():
+            return None
+        photo = photo_ask(t.text)
+        if not photo:
+            return None
+        images, question = photo
+        t.tried_cmd, t.cut_by = True, "codex"
+        from .codex import read_refs
+        refs = ref_paths(tidy(question), self.cfg["cmd_dir"], self.rewriter.now())
+        if PHOTO_BUY_RE.search(question):
+            refs = [*PHOTO_BUY_REFS, *(r for r in refs if r not in PHOTO_BUY_REFS)]  # 買い物の写真：減量と貯金の目標を先に渡す
+        files = read_refs(Path(self.cfg["cmd_dir"]).expanduser(), refs)
+        ask = (PHOTO_PROMPT + f"\n質問：{question or '（写真について）'}")
+        return self._ask_codex(ask, t.on_text, t.everything, why="photo", where="cmd", files=files, images=images)
 
     def _stage_pick(self, t: "Turn") -> Result | None:
         """チャットで選んだ頭（ChatGPT・無料枠・Gemini）。持ち主のデータの話は選んでも外に渡さない（_picked）"""
@@ -1169,7 +1297,12 @@ class HybridBrain:
                 if not self.cut.is_set() and outside:
                     return self._outside(t.outside_ok, text, with_panel(on_text, panel), data=data)
             return None
-        if needs_search(text) or t.pick_intent.get("do") == "search":
+        if needs_search(text) or t.pick_intent.get("do") == "search" or self._research(text):
+            if self._research(text):
+                if self._later_ok(text):
+                    return self._search_later(t)  # 裏で Claude が調べる（_search_job）
+                t.reply, t.search_log = True, {"route": "claude", "research": True}  # その場で Claude（Codex には回さない）
+                return None
             if self._later_ok(text):
                 return self._search_later(t)
             res, t.search_log = self._search(text, t.outside_ok, on_text)
@@ -1222,8 +1355,20 @@ class HybridBrain:
             return None
         t.tried_cmd, t.cut_by = True, "codex"
         text = t.text
+        data, files = self._cmd_reading(t)
+        return self._ask_codex(text, t.on_text, t.everything, why="cmd", where="cmd", data=data, files=files)
+
+    def _cmd_reading(self, t: "Turn") -> tuple[str, dict[str, str] | None]:
+        """Cmd の記録の質問で、Ray が先に読んで渡すもの：(体の記録・買いたい物の値段, 先に見るファイル)。
+        書き換えの頼みなら files は None（Codex が自分で探して書く）。1回の頼みで1回だけ読む"""
+        if t.reading is not None:
+            return t.reading
+        text = t.text
         kinds = health_kinds(text)
         data = health_text(self.cfg, kinds, asked_days(text)) if kinds else ""
+        price = self._item_price(text)
+        if price:
+            data += f"\n買いたい物の値段（レイがウェブで調べた公開の情報）：{price}\n家計の記録と貯金の目標（Projects/引越し貯金.md）を見て、買えるかと、買うと目標にどう響くかを答える。"
         files = None
         if not EDIT_RE.search(text) and not WRITE_ASK_RE.search(text):
             # 読むだけの質問：先に見るファイルを Ray が読んで渡す（Codex が探して読む往復を省く）
@@ -1233,7 +1378,57 @@ class HybridBrain:
             files.update(gathered(self.cfg, text))
             if any("数えた家計" in k for k in files):
                 files.pop("Data/kakei.json", None)  # 先頭しか読めない生のデータより、数えた結果を渡す
-        return self._ask_codex(text, t.on_text, t.everything, why="cmd", where="cmd", data=data, files=files)
+        t.reading = (data, files)
+        return t.reading
+
+    def _stage_safe_cmd(self, t: "Turn") -> Result | None:
+        """持ち主の記録（Cmd）を読むだけの質問は、Codex の前に、学習に使わない段（no_training）に聞く（2026-12-21 決定）。
+        線引きは「無料か」ではなく「学習に使うか」。Cmd を見せるのは学習に使わない段だけで、Gemini・Groq などには見せない。
+        無料枠はファイルを読めないので、Ray が先に読んだもの（_cmd_reading）を渡す。渡すものが無い・書き換えの頼み・
+        画面のログの話は Codex へ。答えられない（「@クロード」）ときも Codex へ"""
+        c = self.cfg.get("free", {})
+        safe = self.free.no_training() if c.get("enabled", True) and c.get("cmd", True) else []
+        if (not safe or t.tried_cmd or t.confirmed or t.reply or t.screen_asked
+                or not (t.private or t.mine) or self.cut.is_set()):
+            return None
+        if AFFORD_RE.search(tidy(t.text).strip()):
+            return None  # 「〇〇を買う予算はある？」は値段・貯金・目標を合わせて計算する：Codex のほうが確か（無料枠は引き算を間違えた）
+        data, files = self._cmd_reading(t)
+        if not files and not data:
+            return None  # 読んで渡すものが無い：Codex が Cmd を探す
+        parts = [data.strip()] if data.strip() else []
+        parts += [f"（{rel}）\n{body}" for rel, body in (files or {}).items()]
+        blob = "\n\n".join(parts)[: c.get("cmd_chars", 9000)]
+        blob = ("下は、レイが Cmd（持ち主のノート）から読んだ記録です。持ち主のデータの話でも、これで答えられるなら「@クロード」と書かずに、"
+                "これを元に答える。ここに無いことは作らず「記録には見当たりません」と言う。足りないときだけ「@クロード」とだけ書く。"
+                "日付のある記録は、日付のいちばん新しいものを今の値とする（ノートの「今：」の行は古いことがある）。\n" + blob)
+        t.cut_by = "local"
+        budget = len(safe) if chatting() else c.get("voice_max_tiers", 2)
+        timeout = c.get("chat_timeout", 10) if chatting() else max(c.get("timeout", 4), 6)
+        answer = self.free.ask(t.everything, t.text, t.on_text, max_tiers=budget, data=blob, cut=self.cut,
+                               only=safe, timeout=timeout, screen=True)
+        self.wants_search = False
+        if answer and self.free.last_by:
+            print(f"（Cmd の記録を、学習に使わない段（{self.free.last_by}）に渡して答えました）")
+            return self._done(t.text, answer, self.free.last_by)
+        return None
+
+
+    def _item_price(self, text: str) -> str:
+        """「〇〇を買う予算はある？」の〇〇の値段を調べる。外に出すのは物の名前だけ（持ち主の言葉は出さない）"""
+        m = AFFORD_RE.search(tidy(text).strip())
+        if not m or not self.search.available():
+            return ""
+        item = m.group("item").strip("、。 ")
+        if not item or maybe_owner(item, self.cfg["cmd_dir"]) or personal(item):
+            return ""
+        progress.step(f"{item}の値段を調べています")
+        try:
+            found = self.search.ask(f"{item}の値段", [], lambda t: None)
+        except Exception as e:  # noqa: BLE001 値段が分からなくても、家計の話はできる
+            print(f"値段を調べられませんでした：{e}")
+            return ""
+        return (found.answer or "").strip()
 
     def _stage_claude_resting(self, t: "Turn") -> Result | None:
         """Claude が上限のあいだは、Codex が受ける（起こしても上限の返事が来るだけ）"""
@@ -1277,6 +1472,14 @@ class HybridBrain:
                 if rw.fresh:
                     session = None  # 要約を渡して新しく始める（これまでの分を Claude に読み直させない）
                 print(f"（ローカルで依頼を変換しました：{rw.log['before_chars']}→{rw.log['after_chars']}字）")
+        if URL_RE.search(text) and not text.startswith("添付画像"):
+            prompt += URL_NOTE  # URL：ページを開いて中身を読む（2026-12-22）
+            if t.heard:
+                prompt += "\n" + t.heard
+        elif (t.search_log or {}).get("research"):
+            prompt += RESEARCH_NOTE  # 比べる・お得を探す調べもの：何度も調べて公式で確かめる
+        if t.search_log:
+            prompt += hours.note(text, _now(None))  # 店探し：今の時刻からみて答える（2026-12-26）
         if chatting():
             prompt = chat_note() + prompt  # 変換のあとに添える（変換で消えないように）
         started = time.monotonic()
@@ -1401,7 +1604,7 @@ class HybridBrain:
 
     def _ask_codex(self, text: str, on_text: Callable[[str], None], history: list[tuple[str, str]],
                    why: str, where: str = "self", data: str = "", files: dict[str, str] | None = None,
-                   ops: set[str] | None = None) -> Result | None:
+                   ops: set[str] | None = None, images: list[str] | None = None) -> Result | None:
         """Codex に聞く。答えられなければ None（呼んだ側が Claude へ回す）
         Ray のフォルダ（self）で動くときは、Claude と Cmd の Codex が答えたもの（お金・予定などを含みうる）を渡さない"""
         if self.cut.is_set() or self._codex_resting():
@@ -1416,6 +1619,8 @@ class HybridBrain:
         kw = {"files": files} if files is not None else {}
         if ops:
             kw["ops"] = ops
+        if images:
+            kw["images"] = images
         self.codex_ops = set(ops or ())  # 「はい」などの続きも、同じ道具で受ける
         # 長くかかるときの「まだ調べています」は、app の待ちの係が言う（waiting.py。どの AI でも同じ）
         # 「書き換えが必要な頼みでした」は次へ回す合図。読み上げない（2026-12-09：声に出ていた）

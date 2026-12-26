@@ -55,10 +55,40 @@ KNOWN = ("calendar|note|todos|habits|body|kakei|workout|weather|diff|web|sources
 _LOOSE_RE = re.compile(r"^\s*[@＠]\s*(?:画面|screen|クロード|claude)?\s*(" + KNOWN + r")\s*(\{.*)$", re.I)
 
 
+_OPEN_RE = re.compile(r"^\s*[@＠]\s*(?:画面|screen|クロード|claude)?\s*[^\s{]+\s*(\{.*)$", re.I)
+
+
+def _join_split_json(lines: list[str], most: int = 80) -> list[str]:
+    """指示の JSON を何行にも分けて書いたもの（Gemini）を1行につなぐ。閉じなければそのまま（2026-12-22）"""
+    def closed(raw: str) -> bool:
+        try:
+            json.JSONDecoder().raw_decode(raw)
+            return True
+        except json.JSONDecodeError:
+            return False
+
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i]
+        m = _OPEN_RE.match(line)
+        if m and not closed(m.group(1)):
+            raw, j = m.group(1), i + 1
+            while j < len(lines) and j < i + most and not closed(raw):
+                raw += " " + lines[j].strip()
+                j += 1
+            if closed(raw):
+                out.append(line[:m.start(1)] + raw)
+                i = j
+                continue
+        out.append(line)
+        i += 1
+    return out
+
+
 def normalize(text: str) -> str:
     """書き崩れた指示を「@画面 種類 {JSON}」の行に直し、同じ行のうしろに続く話す文は次の行に分ける"""
     out = []
-    for line in (text or "").splitlines():
+    for line in _join_split_json((text or "").splitlines()):
         m = _LOOSE_RE.match(line)
         if m:
             raw = m.group(2)

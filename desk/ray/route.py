@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import visuals
+from . import hours, visuals
 
 JST = timezone(timedelta(hours=9))
 WEEKDAYS = "月火水木金土日"
@@ -25,13 +25,17 @@ WEEKDAYS = "月火水木金土日"
 PRIVATE_RE = re.compile(
     r"予定|カレンダー|やること|タスク|家計|お金|残高|明細|給料|口座|カード|支払|収支|収入|支出|出費|黒字|赤字"
     r"|仕事|会社|職場|クライアント|顧客|機密"
-    r"|デイリー|日記|メモ|ノート|インボックス|inbox",
+    r"|デイリー|日記|メモ|ノート|インボックス|inbox"
+    # 「〇〇を買う予算はある？」：持ち主のお金の話（2026-12-21：検索だけで値段を答え、Cmd の家計を見なかった）
+    r"|予算|買える|買って(?:も)?(?:いい|大丈夫)|買う余裕|余裕(?:が|は)?ある|手が届く|お小遣い"
+    # 家計の項目（「今月の食費は？」が Gemini とウェブ検索に出ていた。2026-12-21）
+    r"|食費|外食費|日用品費|光熱費|水道代|電気代|ガス代|通信費|家賃|生活費|固定費|交際費|小遣い|サブスク",
     re.I,
 )
 # 機微な内容（お金・予定・体調・仕事）：学習や記録の扱いを確かめていない段（Aider＋Groq など）には渡さない
 # PRIVATE_RE より狭い（やること・メモ・インボックスへの書き込みは、機微でない作業として Aider に任せる）
 SENSITIVE_RE = re.compile(
-    r"予定|カレンダー|家計|お金|残高|明細|給料|口座|カード|支払|資産|投資|貯金|収支|収入|支出|出費|黒字|赤字"
+    r"予定|カレンダー|家計|お金|残高|明細|給料|口座|カード|支払|資産|投資|貯金|収支|収入|支出|出費|黒字|赤字|予算|買える|余裕"
     r"|仕事|会社|職場|クライアント|顧客|機密"
     r"|体重|体調|気分|睡眠|寝た|起きた|筋トレ|習慣|病院|薬",
     re.I,
@@ -146,7 +150,9 @@ HEALTH_RES = {
     "workout": re.compile(r"筋トレ|トレーニング|運動|ベンチ|スクワット|デッド"),
 }
 # 天気：Ray が先に取って、画面と読み上げの両方に同じ結果を渡す（天気は公開の情報なので外に出してよい）
-WEATHER_RE = re.compile(r"天気|気温|降水|傘")
+# 「今横浜は雪降ってる？」が検索に回り「分かりませんでした」になった（2026-12-21）。降る・晴れる・曇るも天気
+WEATHER_RE = re.compile(r"天気|気温|降水|傘|雪(?:が|は|って)?(?:降|積も)|雨(?:が|は|って)?(?:降|やむ|止む|上が)|降って(?:る|い|き)|降りそう|降るかな"
+                        r"|晴れ(?:る|て|そう)|曇(?:り|る|って)")
 MORNING_RE = re.compile(r"おはよう|朝のまとめ")
 # ローカルに任せるのは、画面のいらない、あいさつ・お礼・ひとことの雑談・時刻だけ
 # （説明は画面つきで答えるので Claude へ。7B は「@クロード」と返す決まりを守らないことがあるので、言葉で決める）
@@ -167,9 +173,11 @@ REF_RULES: list[tuple[re.Pattern, list[str]]] = [
     (re.compile(r"筋トレ|トレーニング|ベンチ|スクワット|デッド|ジム"),
      ["Notes/筋トレの記録.md", "Notes/筋トレの計画.md", "Data/kintore/sets.csv"]),
     (re.compile(r"習慣|毎日確認|続いて|サボ"), ["Notes/毎日確認.md", "{today}"]),
-    (re.compile(r"家計|残高|明細|支払|口座|カード|お金|使った|出費|支出|収入|収支|給料"),
+    (re.compile(r"家計|残高|明細|支払|口座|カード|お金|使った|出費|支出|収入|収支|給料|食費|光熱費|通信費|生活費|固定費|交際費|サブスク"),
      ["Data/kakei.json", "Notes/家計の配分分析.md"]),
     (re.compile(r"貯金|貯め|引越|引っ越"), ["Projects/引越し貯金.md", "Notes/資産目標.md"]),
+    (re.compile(r"予算|買える|買う余裕|余裕(?:が|は)?ある|買って(?:も)?(?:いい|大丈夫)"),
+     ["Data/kakei.json", "Projects/引越し貯金.md", "Notes/家計の配分分析.md"]),
     (re.compile(r"資産|投資"), ["Notes/資産目標.md"]),
     (re.compile(r"副業|案件|クラウドワークス|ランサーズ"), ["Projects/副業.md"]),
     (re.compile(r"試験|応用情報|勉強"), ["Projects/応用情報技術者試験.md"]),
@@ -385,7 +393,10 @@ SCHEDULE_RE = re.compile(r"予定|カレンダー|スケジュール|今日|明�
 TODO_ASK_RE = re.compile(r"やること|タスク|期限|締め切り|しめきり|TODO", re.I)
 
 
-MONEY_ASK_RE = re.compile(r"収支|家計|支出|収入|出費|内訳|黒字|赤字|使った")
+MONEY_ASK_RE = re.compile(r"収支|家計|支出|収入|出費|内訳|黒字|赤字|使った|予算|買える|買う余裕|余裕(?:が|は)?ある"
+                          r"|食費|外食費|日用品費|光熱費|通信費|生活費|固定費|交際費|小遣い|サブスク")
+# 「〇〇を買う予算はある？」「〇〇買える？」：〇〇（物の名前）だけを外で調べて値段を知る（持ち主の言葉は外に出さない）
+AFFORD_RE = re.compile(r"^(?P<item>.{2,30}?)(?:を|って|は)?(?:買う(?:予算|余裕|お金)|買える|買って(?:も)?(?:いい|大丈夫))")
 
 
 def money_summary(root: Path, text: str) -> str:
@@ -559,7 +570,7 @@ def continues_claude(history: list[tuple[str, str, str]], text: str, by: str = "
 
 
 # 前の答えを広げてほしい言い方（「詳しく教えて」「もっと」「具体的には」）。主語がなく、前の話を知らないと答えられない
-MORE_RE = re.compile(r"詳しく|くわしく|もっと|具体|続き|つづき|他には|ほかには|ほかに|他に|内訳|何に使|やり方|方法|なぜ|どうして|理由|例えば|たとえば")
+MORE_RE = re.compile(r"詳しく|くわしく|もっと|具体|続き|つづき|他には|ほかには|ほかに|他に|他の|ほかの|内訳|何に使|やり方|方法|なぜ|どうして|理由|例えば|たとえば")
 FOLLOWUP_MAX = 20
 
 
@@ -571,12 +582,53 @@ def is_followup(history: list[tuple[str, str, str]], text: str, by: str) -> bool
     t = text.strip().lstrip("、。 ")
     if len(t) > FOLLOWUP_MAX:
         return False
-    return bool(FOLLOW_RE.match(t) or POINT_RE.search(t) or MORE_RE.search(t))
+    if FOLLOW_RE.match(t) or POINT_RE.search(t) or MORE_RE.search(t):
+        return True
+    asked, answer = history[-1][0], history[-1][1]
+    # URL を送ったあとの「投稿の返信は？」「コメントは何て？」：送ったページの続き（2026-12-24：groq に回って噛み合わなかった）
+    if URL_RE.search(asked) and PAGE_RE.search(t):
+        return True
+    # 前の答えに出てきた言葉を、主語にしている（「投稿の返信は？」「ブレンダーは何個？」）
+    return any(w in answer for w in _words(t))
+
+
+# 送ったページ（投稿・記事・動画）の中身を指す言葉
+PAGE_RE = re.compile(r"投稿|動画|リール|記事|ページ|サイト|コメント|返信|リプ|字幕|説明|キャプション|ハッシュタグ|いいね|再生"
+                     r"|作者|投稿者|この人|その人|書いた人")
+# 前の答えと同じ言葉か見るときに、数えない言葉（どの話にも出る）
+_COMMON = {"今日", "明日", "昨日", "今週", "来週", "時間", "天気", "予定", "記録", "持ち主", "自分", "ください", "ありますか",
+           "します", "ます", "です", "でした", "どんな", "なに", "何", "教え", "どう", "いくら", "いくつ"}
+
+
+def _words(text: str) -> list[str]:
+    """漢字・カタカナ・英字の2文字以上のかたまり（よくある言葉は除く）"""
+    return [w for w in re.findall(r"[\u4e00-\u9fff々]{2,}|[\u30a0-\u30ffー]{2,}|[A-Za-z]{3,}", text) if w not in _COMMON]
 
 
 def needs_search(text: str) -> bool:
-    return bool(SEARCH_RE.search(text) or NEAR_RE.search(text)
+    return bool(SEARCH_RE.search(text) or NEAR_RE.search(text) or hours.asks_open(text)
                 or (AI_NAME_RE.search(text) and AI_ASK_RE.search(text)))
+
+
+# URL を送られた（リール・記事など）：検索の言葉にしても見つからない（2026-12-22：Instagram の URL を Tavily に投げて
+# 「分かりませんでした」）。ページを開ける Claude に回し、中身を読んで、持ち主の記録に照らして答えさせる
+URL_RE = re.compile(r"https?://[^\s　）)」]+")
+URL_NOTE = ("\n（送られた URL のページを WebFetch かブラウザで開き、本文・説明文・字幕や書き起こしまで読む。"
+            "だれの何という投稿・記事かと、言っている中身をまとめ、筋が通っている所と弱い所に分けて、"
+            "持ち主の記録（Cmd のノート・課題・読んだ本など）に照らした使い方を答える。必要なら Cmd に残すかたずねる。"
+            "開けない・読めないときは、そう言う）")
+
+# 比べる・お得を探す調べもの：1回の検索では、まとめサイトしか拾えなかった（2026-12-22：横浜のワンデイジム）。
+# 何度も言い換えて調べ、公式で確かめられる Claude（WebSearch）に回す
+RESEARCH_RE = re.compile(r"比べ|比較|徹底|網羅|いろいろ調べ|色々調べ|詳しく調べ|くわしく調べ|まとめて調べ|総合的"
+                         r"|お得|安い順|割引|割安|キャンペーン|クーポン|ランキング|一覧")
+RESEARCH_NOTE = ("\n（調べ方：言い換えた検索を何回か行い、公式のページで料金・条件・期限を確かめる。安い順など比べやすく並べ、"
+                 "期限が過ぎたものは入れない。持ち主の記録（今使っているもの・会員・会社の福利厚生など）に照らして、"
+                 "いちばんのおすすめを1つ言う）")
+
+
+def needs_research(text: str) -> bool:
+    return bool(RESEARCH_RE.search(text)) and not URL_RE.search(text)
 
 
 def needs_deep_search(text: str) -> bool:

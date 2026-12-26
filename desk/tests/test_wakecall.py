@@ -44,9 +44,15 @@ class WakeCallTest(unittest.TestCase):
         a.handle_audio(VOICE)
         self.assertEqual(len(b.calls), 1)
 
-    def test_cue(self):
+    def test_cue_and_cancel(self):
         a, b, hub = self.make("")
         a.wake_cue()
+        self.assertEqual(hub.state["state"], "listening")
+        a.wake_cancel()
+        self.assertEqual(hub.state["state"], "idle")
+        a.wake_cue()
+        a.busy.set()  # もう答え始めている：取り消さない
+        a.wake_cancel()
         self.assertEqual(hub.state["state"], "listening")
 
 if __name__ == "__main__":

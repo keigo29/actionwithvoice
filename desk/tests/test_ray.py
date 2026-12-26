@@ -314,7 +314,7 @@ class AssistantTest(unittest.TestCase):
         a.handle_text("今日のデイリー読んで")
         self.now[0] = 100
         a.handle_text("その中で一番大事なのは？")
-        self.now[0] = 1000
+        self.now[0] = 2000  # Claude が答えたあとは 30 分（work_timeout）まで続き
         a.handle_text("Inbox は？")
         self.assertEqual([c["session_id"] for c in b.calls], [None, "sess", None])
         self.assertEqual(s.said, ["一つ目", "二つ目", "三つ目"])

@@ -2,6 +2,7 @@
 
 import array
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -134,13 +135,16 @@ class LoopTest(unittest.TestCase):
         self.assertEqual([c if c == "wake" else c[0] for c in w.calls], ["wake", "audio"])
         self.assertEqual(w.seen_cfg[0]["stt"]["prompt"], "")  # ヒントの言葉は渡さない
 
-    def test_cue_only_after_check(self):  # 空耳のたびに「ポン」と鳴ったので、確かめてから鳴らす（2026-12-21）
+    def test_cue_first_then_cancel(self):  # 確かめてからだと遅い。すぐ鳴らし、違えば取り消す（2026-12-21）
         before, chunks = self.talk()
-        for said, want in (("オーケーレイ", ["cue", "wake", "audio"]), ("冷蔵庫", [])):
+        for first, said, want in ((True, "オーケーレイ", ["cue", "wake", "audio"]), (True, "冷蔵庫", ["cue", "cancel"]),
+                                  (False, "オーケーレイ", ["cue", "wake", "audio"]), (False, "冷蔵庫", [])):
             w = listener(confirm=True, said=said, fire_at=len(before))
+            w.cfg["cue_first"] = first
             w.on_cue = lambda w=w: w.calls.append("cue")
+            w.on_cancel = lambda w=w: w.calls.append("cancel")
             run(w, chunks)
-            self.assertEqual([c if isinstance(c, str) else c[0] for c in w.calls], want, said)
+            self.assertEqual([c if isinstance(c, str) else c[0] for c in w.calls], want, (first, said))
 
     def test_whisper_says_something_else(self):
         before, chunks = self.talk()
@@ -162,24 +166,94 @@ class LoopTest(unittest.TestCase):
         run(w, chunks)
         return w, seen
 
-    def test_hint_rescues_fast_call(self):  # 早口の「オケレイ」が「お気に入りください」になった（2026-12-17）
+    def checked_frames(self, scores_after):
+        """反応したあとの点数を決めて、聞き直しに渡った音のコマ数を返す"""
+        before, chunks = self.talk()
+        w = listener(confirm=True, said="レイ", fire_at=len(before))
+        n = {"i": 0}
+        fire = len(before)
+
+        def score(data):
+            n["i"] += 1
+            k = n["i"] - fire
+            return 1.0 if k == 0 else (scores_after[k - 1] if 0 < k <= len(scores_after) else 0.0)
+
+        got = []
+
+        def transcribe(path, cfg):
+            import wave
+            with wave.open(str(path)) as f:
+                got.append(f.getnframes() // wake.FRAME)
+            return "レイ"
+
+        w._score, w.transcribe = score, transcribe
+        run(w, chunks)
+        return got[0]
+
+    def test_check_waits_for_end_of_call(self):  # 「オーケー」で反応しても、「レイ」まで入れて聞き直す（2026-12-21）
+        need = round(0.3 / wake.FRAME_SEC)
+        quick = self.checked_frames([0.0] * 20)
+        slow = self.checked_frames([0.9] * (need + 2) + [0.1] * 20)  # 点数が高いあいだは、言い終えていない
+        self.assertEqual(slow - quick, 3)  # 高い2コマのあと、下がったコマまで入れる
+        capped = self.checked_frames([0.9] * 30)
+        self.assertEqual(capped - quick, wake.END_WAIT)
+
+    def test_hint_rescues_fast_call(self):  # 早口の「オケレイ」は、ヒント無しだと「お気に入りください」になる（2026-12-17）
         w, seen = self.hinted("お気に入りください", "オーケーレイ。")
         self.assertEqual([c if c == "wake" else c[0] for c in w.calls], ["wake", "audio"])
-        self.assertEqual(seen, ["", "オーケーレイ。レイ、起きて。"])
+        self.assertEqual(seen, ["オーケーレイ。レイ、起きて。"])  # ヒントつきの1回だけ（2回だと、合図が3秒遅れた）
 
-    def test_hint_not_used_for_noise(self):  # 雑音はヒントがあると「レイ、起きて」に化けるので、1回目が空なら聞かない
-        w, seen = self.hinted("", "レイ、起きて。")
+    def test_repeated_call_is_ok(self):
+        w, _ = self.hinted("", "オーケーレイ。オーケーレイ。")
+        self.assertEqual([c if c == "wake" else c[0] for c in w.calls], ["wake", "audio"])
+
+    def test_noise_copying_hint_is_not_call(self):  # 雑音は、ヒントの全部をそのまま書き写す
+        w, _ = self.hinted("", "オーケーレイ。レイ、起きて。")
         self.assertEqual(w.calls, [])
-        self.assertEqual(seen, [""])
 
-    def test_hint_needs_whole_phrase(self):
-        w, _ = self.hinted("例を挙げて", "レイを挙げて。")
-        self.assertEqual(w.calls, [])
+    def test_loose_check(self):  # 反応をゆるめた（2026-12-21）：「オーケー」で始まる短い声・呼び名が1語で入っている声も通す
+        for said in ("オーケー、アカリ。", "OKで。", "レイ、天気は？"):
+            w, _ = self.hinted("", said)
+            self.assertEqual([c if c == "wake" else c[0] for c in w.calls], ["wake", "audio"], said)
 
-    def test_no_hint_no_second_try(self):
+    def test_hint_needs_call(self):
+        for said in ("ちょっと待って。", "お気に入りの方がいいです。", "オーケー、それで明日の会議の件だけど。", ""):
+            w, _ = self.hinted("", said)
+            self.assertEqual(w.calls, [], said)
+
+    def test_no_hint_plain_check(self):
         w, seen = self.hinted("お気に入りください", "オーケーレイ。", hint="")
         self.assertEqual(w.calls, [])
         self.assertEqual(seen, [""])
+
+    def slow_check(self, said, limit, tap=None):
+        """聞き取りより遅く終わる聞き直し（0.3秒かかる）"""
+        before, chunks = self.talk()
+        w = listener(confirm=True, fire_at=len(before))
+        w.on_cancel = lambda: w.calls.append("cancel")
+        w.on_cue = lambda: w.calls.append("cue")
+        w._keep = lambda hit, kind, *a: w.calls.append(kind)
+
+        def slow(path, cfg):
+            if tap is not None:
+                tap.recording = True
+            time.sleep(0.3)
+            return said
+
+        w.tap, w.transcribe = tap, slow
+        with mock.patch.object(wake, "CHECK_WAIT", limit):
+            run(w, chunks)
+        return [c if isinstance(c, str) else c[0] for c in w.calls]
+
+    def test_slow_check_is_waited(self):  # 遅くても、答えが出てから決める（2026-12-26）
+        self.assertEqual(self.slow_check("オーケーレイ", 10), ["cue", "wake", "pos", "audio"])
+        self.assertEqual(self.slow_check("本回るやつだべ", 10), ["cue", "neg", "cancel"])
+
+    def test_check_never_ends_is_not_called(self):  # 確かめられない声には答えない。空耳としてもためない
+        self.assertEqual(self.slow_check("オーケーレイ", 0.1), ["cue", "cancel"])
+
+    def test_key_during_slow_check(self):  # 待っているあいだにキーを押したら、キーのほうを使う
+        self.assertEqual(self.slow_check("オーケーレイ", 10, mock.Mock(recording=False)), ["cue"])
 
     def test_whisper_fails_counts_as_called(self):
         before, chunks = self.talk()

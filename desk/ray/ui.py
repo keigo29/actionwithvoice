@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
 
-from . import outbox, shots
+from . import guard, outbox, shots
 
 PAGE = Path(__file__).resolve().parent / "ui" / "index.html"
 # チャットの Ray（RayChat リポジトリ。同じ頭・同じ会話を、文字で使う画面）は、[ui] chat_dir のクローンから出す
@@ -455,7 +455,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                     d = {}
                 d = d if isinstance(d, dict) else {}
                 if path == "/api/live/say":  # Gemini の返事の1文を、VOICEVOX の声にして返す
-                    made = to["live_say"](str(d.get("text") or "")) if to.get("live_say") else None
+                    made = to["live_say"](guard.call_name(str(d.get("text") or ""))) if to.get("live_say") else None  # 「持ち主」と言わない
                     self._file(*made) if made else self._json(503, {"ok": False})
                     return
                 res = to["live"](path.rsplit("/", 1)[1], d)

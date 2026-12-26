@@ -25,6 +25,9 @@ class LogFixTest(unittest.TestCase):
         self.assertIn("以後そうします", p)
         self.assertIn("聞き返して", p)
         self.assertIn("どうぞ、お話しください", p)
+        # 2026-12-21：「スンドゥブを作ったよ」「疲れたな」にまで「どうぞ、お話しください」と返していた。合図だけのときに限る
+        self.assertIn("決して使わないこと", p)
+        self.assertIn("軽い質問を1つ", p)
         self.assertIn("安全や注意の一言を足さない", p)
 
     def test_no_chinese(self):

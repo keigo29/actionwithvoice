@@ -97,9 +97,17 @@ class NoTrainingTest(unittest.TestCase):
         self.assertEqual([c[0] for c in http.calls], ["cloudflare"])
         self.assertEqual(claude.calls, [])
 
-    def test_owner_data_still_stays_in(self):
+    def test_owner_data_goes_only_to_no_training_tier(self):
+        # 2026-12-21 決定：持ち主の記録（お金・体）も、学習に使わない段には Ray が読んで渡してよい。学習に使う段には渡さない
+        h, claude, http = self.make({"cloudflare": [["記録には見当たりません。"]] * 4})
+        for q in ["私の今月の出費は？", "私の体重どう？"]:
+            self.assertNotIn(h.ask(q, lambda t: None).by, ("groq", "gemini"), q)
+        self.assertEqual({c[0] for c in http.calls} - {"cloudflare"}, set())
+
+    def test_writes_and_lookups_still_stay_in(self):
+        # 書き換えの頼み・渡す記録が無い頼みは、学習に使わない段にも回さない（Codex・Claude が Cmd で作業する）
         h, claude, http = self.make({"cloudflare": [["来ません。"]]})
-        for q in ["私の今月の出費は？", "私の体重どう？", "母の電話番号 090-1234-5678 を覚えて", "彼女と行くレストランを探して"]:
+        for q in ["母の電話番号 090-1234-5678 を覚えて", "彼女と行くレストランを探して"]:
             self.assertNotIn(h.ask(q, lambda t: None).by, ("cloudflare", "groq", "gemini"), q)
         self.assertEqual(http.calls, [])
 

@@ -23,12 +23,13 @@ import re
 import threading
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 from urllib.parse import urlparse
 
-from . import progress
+from . import hours, progress
 
 JST = timezone(timedelta(hours=9))
 WEEKDAYS = "月火水木金土日"
@@ -242,8 +243,16 @@ class SearchBrain:
         query = build_query(text, self.near(), self.previous)
         log["query"] = query
         self.count += 1
+        # 開いている時間が答えの中心になる店探し：今の時刻からみて答える（2026-12-26。hours.py）
+        now = self.now().astimezone(JST)
+        shop_open = self.c.get("hours", True) and hours.asks_open(text)
+        shop = self.c.get("hours", True) and not shop_open and hours.finds_shop(text)
+        view = hours.when(text, now)
         try:
-            results = self.search_fn(query, self.c, self.key, urlopen=self.urlopen)
+            if shop_open:
+                results = self._shop_results(query, log)
+            else:
+                results = self.search_fn(query, self.c, self.key, urlopen=self.urlopen)
         except SearchError as e:
             print(e)
             if e.exhausted:
@@ -254,37 +263,75 @@ class SearchBrain:
         except Exception as e:  # 検索の失敗で会話は止めない
             log["error"] = f"error: {type(e).__name__}"
             return Found(log=log)
-        if results and self.c.get("verify", True) and not any(r.get("official") for r in results[: self.c["summary_results"]]):
+        if results and not shop_open and self.c.get("verify", True) and not any(r.get("official") for r in results[: self.c["summary_results"]]):
             results = self._official(query, results, log)
         log["results"] = [{"title": r["title"], "url": r["url"], "official": bool(r.get("official"))}
-                          for r in results[: self.c["summary_results"]]]
+                          for r in results[: 12 if shop_open else self.c["summary_results"]]]
         if not results:
             log["error"] = "no_results"
             return Found(log=log)
         self.previous = query
         from .local import for_chat
         verify = VERIFY_RULES if self.c.get("verify", True) else ""
-        system = for_chat(SUMMARY_PROMPT.format(now=_now_text(self.now()), rules=self._rules(), verify=verify,
-                                                results=results_text(results, self.c["summary_results"],
-                                                                     raw_chars=self.c.get("raw_chars", 1200) if verify else 0,
-                                                                     query=query)))
+        if shop_open:
+            verify, body = hours.rules(view), hours.results_text(results, view, place=hours.place_of(query))
+        else:
+            body = results_text(results, self.c["summary_results"],
+                                raw_chars=self.c.get("raw_chars", 1200) if verify else 0, query=query)
+            if shop and hours.has_hours(body):
+                verify, body = f"{verify}\n{hours.light_rule(view)}".strip(), hours.annotate(body, view)
+        system = for_chat(SUMMARY_PROMPT.format(now=_now_text(now), rules=self._rules(), verify=verify, results=body))
+        out, held = on_text, []
+        if shop_open:
+            on_text = held.append  # 「分かりませんでした」なら話さずに Claude へ回すので、答えがそろってから話す
         sources = [{"title": r["title"] or r["site"], "url": r["url"], "site": r["site"], "official": bool(r.get("official"))}
                    for r in results[: self.cfg["gemini"].get("max_sources", 5)]]
         # 要約：Gemini 無料枠。だめなら Claude
         if self.cut.is_set():
             return Found(log=log)
-        answer = self.gemini.summarize(system, history, text, on_text) if gemini_ok else None
+        # 「近く」は検索では場所の名前に置き換えたので、要約にも伝える。伝えないと「位置情報が分からない」と断った（2026-12-21）
+        asked = f"{text}\n（「近く」は{self.near()}のあたり。検索もそこで調べた）" if self.near() and _NEAR.search(text) else text
+        answer = self.gemini.summarize(system, history, asked, on_text) if gemini_ok else None
+        if answer and not (shop_open and hours.UNKNOWN_RE.match(answer)):
+            return self._found(answer, "gemini", log, sources, out, held)
         if answer:
-            return self._found(answer, "gemini", log, sources, on_text)
+            print("（検索結果から開いている店が分からなかったので、Claude に調べ直してもらいます）")
+            log.update(route="claude", error="no_hours")
+            return Found(log=log, to_claude=True)
+        held.clear()
         handoff = gemini_ok and getattr(self.gemini, "last", "") == "handoff"
         tiers = self._backup_tiers()
         if not handoff and tiers and not self.cut.is_set():
             # Gemini が止まっている・失敗した：検索結果は公開の情報なので、学習しない無料枠（Cloudflare）にまとめさせる
-            answer = self.backup.summarize(system, history, text, on_text, only=tiers, cut=self.cut)
-            if answer:
-                return self._found(answer, self.backup.last_by or tiers[0], log, sources, on_text)
+            answer = self.backup.summarize(system, history, asked, on_text, only=tiers, cut=self.cut)
+            if answer and not (shop_open and hours.UNKNOWN_RE.match(answer)):
+                return self._found(answer, self.backup.last_by or tiers[0], log, sources, out, held)
         log.update(route="claude", error="handoff" if handoff else "summary_failed")
         return Found(log=log, to_claude=True)
+
+    def _shop_results(self, query: str, log: dict) -> list[dict]:
+        """開いている店探し：聞かれたままの言葉と、営業時間のページを狙う言葉で同時に探す（2クレジット。「公式」の探し直しはしない）"""
+        c = {**self.c, "max_results": max(10, self.c["max_results"])}
+        asks = hours.queries(query)
+        if not self.available():
+            asks = asks[:1]
+        self.count += len(asks) - 1
+        log["queries"] = asks
+
+        def one(q: str):
+            try:
+                return self.search_fn(q, c, self.key, urlopen=self.urlopen)
+            except Exception as e:  # noqa: BLE001 片方がだめでも、もう片方で答える
+                return e
+        with ThreadPoolExecutor(len(asks)) as ex:
+            got = list(ex.map(one, asks))
+        if all(isinstance(g, Exception) for g in got):
+            raise got[0]
+        rows: dict[str, dict] = {}
+        for g in got:
+            for r in g if isinstance(g, list) else []:
+                rows.setdefault(r["url"], r)
+        return sorted(rows.values(), key=lambda r: not (hours.has_hours(r.get("raw", "")) or hours.has_hours(r["content"])))
 
     def _backup_tiers(self) -> list[str]:
         """要約の予備に使える段の名前（config の search.backup_tiers のうち、今使えるもの）"""
@@ -320,7 +367,11 @@ class SearchBrain:
         from .local import speak_rules
         return speak_rules()
 
-    def _found(self, answer, by, log, sources, on_text) -> Found:
+    def _found(self, answer, by, log, sources, on_text, held=()) -> Found:
+        if held:  # 店探し：そろうまで待っていた答え
+            answer = hours.clean(answer)
+            for piece in held:
+                on_text(hours.clean(piece))
         on_text(_panel(sources))  # 調べたページの一覧を画面に出す（読み上げはしない）
         log.update(route=f"{log['provider']}+{by}", answer=answer)
         return Found(answer=answer, by=by, log=log)

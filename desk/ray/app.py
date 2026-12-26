@@ -20,6 +20,7 @@ from .brain import RESET_RE, Result, classify_reply, describe_denied, is_confirm
 SOURCE_SHOTS = 3  # 調べたページの一覧で写真を撮る数（1件 数秒かかるので上位だけ）
 
 CONFIRMED_PROMPT = "はい、さきほど確認した操作を実行してください。終わったら結果を短く教えてください。"
+WORK_BY = {"claude", "codex", "codex_cmd"}  # 作業や記録の話を受ける頭
 MORE_SCENES = "続きは、次と言ってください。"
 MORE_TEXT = "続きを聞くときは、続きと言ってください。"
 EMPTY_ANSWER = "うまく答えを作れませんでした。言い方を少し変えて、もう一度聞いてください。"
@@ -140,6 +141,21 @@ def chat_scenes(deck: list) -> list[dict]:
         out.append({"kind": v["kind"], "data": data})
     return out[:CHAT_SCENE_MAX]
 
+# 答えの頭が「分からなかった」のときだけ（「公式のページでは確かめられませんでした」は添え書きなので数えない）
+NOT_FOUND_RE = re.compile(r"^(?:調べた範囲では)?(?:分かりませんでした|わかりませんでした|見つかりませんでした)|お伝えできません")
+TOPIC_MAX = 14  # これより長い話題は言わずに「さっきの調べもの」と言う（言いよどみごと読み上げていた）
+_ASK_TAIL_RE = re.compile(r"(?:を|について|のこと)?(?:調べ(?:て(?:おいて|ください|くれる)?)?|教えて(?:ください)?|検索して|探して)?[。？?！!]*$")
+
+
+def report_topic(question: str) -> str:
+    """知らせの頭に言う話題：「近くの家系ラーメンを調べて」→「近くの家系ラーメン」"""
+    from .rewrite import tidy
+    q = tidy(question.strip())
+    q = (_ASK_TAIL_RE.sub("", q) or q).strip("、。 ")
+    q = re.sub(r"の$", "", q)
+    return q if 0 < len(q) <= TOPIC_MAX else "さっきの調べもの"
+
+
 class Assistant:
     def __init__(self, cfg, brain, speaker, hub, log=cmdlog.log_async, transcribe=stt.transcribe,
                  clock=time.monotonic, sfx=None):
@@ -154,6 +170,7 @@ class Assistant:
         self.clock = clock
         self.session_id: str | None = None
         self.last = -1e9
+        self.last_by = ""  # 直前に答えた頭（Claude・Codex のあとは、続きとみなす時間を長くする）
         self.awaiting_confirm = False
         self.worker: threading.Thread | None = None
         self.busy = threading.Event()
@@ -243,7 +260,7 @@ class Assistant:
     def thread(self, state: dict):
         """RayChat のチャット1つの中で答える。終わったら、声の Ray の会話の続きに戻す
         チャットは時間がたっても続きとして扱う（声は conversation_timeout で新しい話になる）。終わった時の続きは thread_state に残す"""
-        saved, last = self.conv_state(), self.last
+        saved, last, last_by = self.conv_state(), self.last, self.last_by
         self.set_conv_state(state or {})
         self.last = self.clock() if (state or {}).get("session_id") else -1e9
         self.thread_state = None
@@ -252,13 +269,18 @@ class Assistant:
         finally:
             self.thread_state = self.conv_state()
             self.set_conv_state(saved)
-            self.last = last
+            self.last, self.last_by = last, last_by
 
     # --- 割り込み（キーを押した・呼ばれた） ---
     def wake_cue(self) -> None:
-        """呼び名と確かめたときの合図（「ポン」と「聞いています」）。このあと interrupt(sound=False) で止める"""
+        """ウェイクワードの合図（「ポン」と「聞いています」）。止めるのは、呼び名と確かめてから（interrupt(sound=False)）"""
         self.sfx.play("listen")
         self.hub.set(state="listening", text="聞いています…")
+
+    def wake_cancel(self) -> None:
+        """聞き直すと呼び名ではなかった：合図を取り消して待ちに戻る（もう答え始めていれば何もしない）"""
+        if not self.busy.is_set() and self.hub.state.get("state") == "listening":
+            self.hub.set(state="idle", text="")
 
     def interrupt(self, sound: bool = True) -> None:
         """話している途中・考えている途中でも、すぐ止めて次を聞く。sound=False は合図を鳴らし済みのとき"""
@@ -282,7 +304,7 @@ class Assistant:
     # --- 外からの知らせ（n8n など） ---
     def notify(self, text: str, title: str = "", source: str = "n8n") -> int:
         """知らせを順番待ちに入れる。待っている数を返す"""
-        self.notices.put((text, title, self.clock(), source))
+        self.notices.put((guard.call_name(text), title, self.clock(), source))
         if not (self.notice_thread and self.notice_thread.is_alive()):
             self.notice_thread = threading.Thread(target=self._notice_loop, daemon=True)
             self.notice_thread.start()
@@ -290,8 +312,13 @@ class Assistant:
 
     def report(self, question: str, report: str, answer: str, by: str = "") -> None:
         """裏の調べものの結果：会話が途切れたら、効果音のあと声で読む（調べたページの一覧も画面に出す）。iPhone にも知らせる"""
-        topic = re.sub(r"[。？?！!]+$", "", question.strip())[:24]
-        if answer:
+        topic = report_topic(question)
+        missed = bool(answer) and NOT_FOUND_RE.search(scenes.strip_directives(answer) or answer) is not None
+        if missed:
+            # 「調べた範囲では分かりませんでした」に「調べがつきました」をつけない（2026-12-21）
+            panels = "\n".join(l for l in (report or "").splitlines() if scenes.has_directive(l))
+            text = f"{topic}は、調べた範囲では分かりませんでした。" + (f"\n{panels}" if panels else "")
+        elif answer:
             text = f"{topic}について、調べがつきました。\n{report or answer}"
         else:
             text = f"{topic}は、調べきれませんでした。もう一度、言い方を変えて頼んでください。"
@@ -299,7 +326,7 @@ class Assistant:
         push = getattr(self, "push", None)
         if push is not None:
             body = (scenes.strip_directives(answer) or answer) if answer else text
-            push.notify_later("調べがつきました" if answer else "調べきれませんでした", f"{topic}：{body}", tag="search")
+            push.notify_later("調べがつきました" if answer and not missed else "調べきれませんでした", f"{topic}：{body}", tag="search")
 
     def idle(self) -> bool:
         """話しかけられていない・答えていない（確認を待っているだけなら、知らせてよい）"""
@@ -565,7 +592,7 @@ class Assistant:
                 confirmed, prompt = True, CONFIRMED_PROMPT
 
         # 聞き取りモードの間は、時間があいても同じ話の続き（だれも話さないとモードごと終わる）
-        fresh = self.listen_on or self.clock() - self.last < self.cfg["conversation_timeout"]
+        fresh = self.listen_on or self.clock() - self.last < self._keep_sec()
         session = self.session_id if (fresh or confirmed) else None
         self.hub.set(state="thinking", question=question, text="考えています…", scene=None, steps=[])
         self.on_screen = None  # 新しい返事の画面は、同じ種類でも開く音を鳴らす
@@ -592,6 +619,7 @@ class Assistant:
         def on_text(t: str) -> None:
             if self.cut.is_set():
                 return
+            t = guard.call_name(t)  # 「持ち主」と言わない（けいごさんと呼ぶ。2026-12-23）
             mark = waiting.split(t)
             if mark is not None:  # AI を起こした印：ここから黙っている時間を数える
                 if chat:
@@ -678,7 +706,7 @@ class Assistant:
                 progress.set_sink(None)
                 if steps:
                     steps.append({"text": "まとめました", "sec": round(time.monotonic() - t0, 1)})
-        raw = res.answer
+        raw = res.answer = guard.call_name(res.answer or "")
         # 許可がなくて操作を断られたのに、頭脳が「確認です。」の形で聞かなかったとき：Ray が代わりに聞いて、確認待ちにする。
         # （「はい」を受けて、次の1回だけ全部のコマンドを許す仕組みは、返事が「確認です。」で始まらないと働かない。どの頭脳でも同じにする 2026-12-08）
         denied = getattr(res, "denied", None)
@@ -703,7 +731,7 @@ class Assistant:
                 self.speaker.say(MORE_TEXT)
         if res.session_id:
             self.session_id = res.session_id
-        self.last = self.clock()
+        self.last, self.last_by = self.clock(), getattr(res, "by", "") or ""
         if res.is_error and not res.spoken:
             on_text(res.answer)
         outside = bool(done) and done.log.get("name") == "n8n"  # 外の返事の「〜しますか？」への「はい」を、Claude への許可にしない
@@ -737,6 +765,11 @@ class Assistant:
         if not res.is_error and not self.cut.is_set() and (asks_more(res.answer) or budget.overflow):
             self._follow_up()
         return res.answer
+
+    def _keep_sec(self) -> float:
+        """前の話の続きとみなす秒数。Claude・Codex が答えたあとは長くする（work_timeout）"""
+        sec = self.cfg["conversation_timeout"]
+        return max(sec, self.cfg.get("work_timeout", 0)) if self.last_by in WORK_BY else sec
 
     def _follow_up(self) -> None:
         """「続きを話しましょうか？」のあと、ボタンなしで少しのあいだ聞く（話さなければ、そのまま待つ）"""

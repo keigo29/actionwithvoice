@@ -42,7 +42,7 @@ class StreamTest(unittest.TestCase):
 class FakeListener:
     made = []
 
-    def __init__(self, c, on_wake, on_audio, is_busy, on_cue=None):
+    def __init__(self, c, on_wake, on_audio, is_busy, on_cue=None, on_cancel=None):
         self.cfg, self.on_wake, self.on_audio, self.on_cue = c, on_wake, on_audio, on_cue
         self.stopped = threading.Event()
         FakeListener.made.append(self)
@@ -67,6 +67,9 @@ class FakeAssistant:
 
     def wake_cue(self):
         self.calls.append("cue")
+
+    def wake_cancel(self):
+        self.calls.append("cancel")
 
 
 class PhoneWakeTest(unittest.TestCase):
