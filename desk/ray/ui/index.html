@@ -601,31 +601,31 @@
      映像と声が Google に届いている間は、まわりの枠の色・アイコン・文字の3つで分かるようにする
      Design/共通ルール.md：文字は 16px、余白は 8 の倍数、カードの丸みは 16px、アイコンは Lucide（video）24px */
   #liveview { display: none; }
-  body.live-on #stage { display: none; }
-  body.live-on #liveview { display: block; position: relative; flex: 1; min-height: 0; margin: 0 16px 16px; border-radius: 16px; overflow: hidden; background: #05080b; }
-  body.typing.live-on #liveview { margin-bottom: 80px; }  /* 入力欄（と止めるボタン）にかからないように */
-  body.live-on::after { content: ""; position: fixed; inset: 0; border: 3px solid #8dff6a; pointer-events: none; z-index: 20; }  /* 届いている印は、映像の線と同じ緑 */
+  :is(body.live-on, body.live-out) #stage { display: none; }
+  :is(body.live-on, body.live-out) #liveview { display: block; position: relative; flex: 1; min-height: 0; margin: 0 16px 16px; border-radius: 16px; overflow: hidden; background: #05080b; }
+  body.typing:is(.live-on, .live-out) #liveview { margin-bottom: 80px; }  /* 入力欄（と止めるボタン）にかからないように */
+  body.live-on::after { content: ""; position: fixed; inset: 0; border: 3px solid #ff8c28; pointer-events: none; z-index: 20; }  /* 届いている印は、オレンジ */
   #liveview video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   #liveview.mirror video { transform: scaleX(-1); }  /* 鏡のように見せる（[live] mirror） */
   #liveview canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   :is(#liveview, #formview) .lvbar { position: absolute; left: 16px; right: 16px; top: 16px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-    padding: 8px 16px; border-radius: 16px; border: 1px solid rgba(141, 255, 106, .45);
+    padding: 8px 16px; border-radius: 16px; border: 1px solid rgba(238, 246, 255, .45);
     /* グラスモーフィズム：すりガラス（後ろの映像と検出の文字をぼかす）＋ふちの光 */
     background: linear-gradient(135deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .04)), rgba(5, 8, 11, .45);
     -webkit-backdrop-filter: blur(20px) saturate(160%); backdrop-filter: blur(20px) saturate(160%);
     box-shadow: 0 8px 32px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .35);
-    color: #8dff6a; font: 16px/24px var(--font); text-shadow: 0 1px 3px rgba(0, 0, 0, .6), 0 0 4px rgba(141, 255, 106, .5); }
+    color: #eef6ff; font: 16px/24px var(--font); text-shadow: 0 1px 3px rgba(0, 0, 0, .6), 0 0 4px rgba(238, 246, 255, .5); }
   :is(#liveview, #formview) .lvbar b { display: flex; align-items: center; gap: 8px; font-weight: 700; }
-  #liveview .lvbar svg { color: #8dff6a; flex: none; animation: lvblink 1.6s steps(1) infinite; }
+  #liveview .lvbar svg { color: #ff8c28; flex: none; animation: lvblink 1.6s steps(1) infinite; }
   :is(#liveview, #formview) .lvbar .lvnote { opacity: .85; }
   #liveview .lvbar #livestat { opacity: .85; }
   #liveview .lvbar #livetime { margin-left: auto; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
   @keyframes lvblink { 50% { opacity: .35; } }
-  #liveview .lvbar #liveflip { display: none; height: 40px; padding: 0 14px; margin-right: 8px; border-radius: 12px; border: 1px solid #8dff6a; background: rgba(255, 255, 255, .08); color: #8dff6a; font: 16px var(--font); cursor: pointer; }
+  #liveview .lvbar #liveflip { display: none; height: 40px; padding: 0 14px; margin-right: 8px; border-radius: 12px; border: 1px solid #eef6ff; background: rgba(255, 255, 255, .08); color: #eef6ff; font: 16px var(--font); cursor: pointer; }
   body.remote #liveview .lvbar #liveflip { display: inline-block; }
   #liveview.multicam .lvbar #liveflip { display: inline-block; }  /* Mac：カメラが2つ以上（連係カメラの iPhone・デスクビューなど）あるときだけ */
-  /* 身だしなみチェック（looks.py）：案内の札・数え・結果のカード・写真の列。緑の計器の見た目に合わせる（Design/アプリ/Ray.md） */
-  :is(#liveview, #formview) .lookglass { border: 1px solid rgba(141, 255, 106, .45); border-radius: 16px; color: #8dff6a;
+  /* 身だしなみチェック（looks.py）：案内の札・数え・結果のカード・写真の列。白い計器の見た目に合わせる（Design/アプリ/Ray.md） */
+  :is(#liveview, #formview) .lookglass { border: 1px solid rgba(238, 246, 255, .45); border-radius: 16px; color: #eef6ff;
     background: linear-gradient(135deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .04)), rgba(5, 8, 11, .55);
     -webkit-backdrop-filter: blur(20px) saturate(160%); backdrop-filter: blur(20px) saturate(160%);
     box-shadow: 0 8px 32px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .35); font: 16px/24px var(--font); text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
@@ -633,7 +633,7 @@
   #lookguide[hidden], #lookcount[hidden], #lookcard[hidden], #lookshots[hidden] { display: none; }
   #lookguide.warn { border-color: #ffb547; color: #ffb547; }
   #lookcount { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; pointer-events: none; }
-  #lookcount b { font: 300 64px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: #8dff6a; text-shadow: 0 0 8px rgba(141, 255, 106, .6), 0 1px 3px rgba(0, 0, 0, .8); }
+  #lookcount b { font: 300 64px/1 var(--font-mono); font-variant-numeric: tabular-nums; color: #eef6ff; text-shadow: 0 0 8px rgba(238, 246, 255, .6), 0 1px 3px rgba(0, 0, 0, .8); }
   #lookcount span { padding: 8px 16px; }
   :is(#lookcard, #fvcard) { position: absolute; right: 16px; top: 96px; width: min(320px, 44%); max-height: calc(100% - 112px); overflow: auto; padding: 16px; }
   :is(#lookcard, #fvcard) h3 { margin: 0 0 8px; font: 700 20px/32px var(--font); display: flex; align-items: center; gap: 8px; }
@@ -646,7 +646,7 @@
   :is(#lookcard, #fvcard) li small { display: block; font-size: 16px; opacity: .85; }
   #lookshots { position: absolute; left: 16px; bottom: 16px; display: flex; gap: 8px; padding: 8px; max-width: calc(100% - 32px); overflow-x: auto; }
   #lookshots figure { margin: 0; display: grid; gap: 8px; justify-items: center; }
-  #lookshots img { height: 136px; width: auto; border-radius: 12px; border: 1px solid rgba(141, 255, 106, .45); display: block; }
+  #lookshots img { height: 136px; width: auto; border-radius: 12px; border: 1px solid rgba(238, 246, 255, .45); display: block; }
   #lookshots figcaption { font-size: 16px; }
   /* 筋トレのフォームチェック（form.py）：いちばん浅かった回をゆっくり見せる枠・動画を見る画面（Design/アプリ/Ray.md） */
   #formreplay { position: absolute; left: 16px; bottom: 16px; margin: 0; padding: 8px; display: grid; gap: 8px; justify-items: center; cursor: pointer; }
@@ -655,22 +655,66 @@
   #formreplay figcaption { font-size: 16px; }
   .fcmp { margin-top: 8px !important; }
   .fchips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-  .fchips button { min-height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid rgba(141, 255, 106, .45); background: rgba(255, 255, 255, .06); color: #8dff6a; font: 16px var(--font); cursor: pointer; }
-  .fchips button[aria-pressed="true"] { background: #8dff6a; color: #05080b; border-color: #8dff6a; }
+  .fchips button { min-height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid rgba(238, 246, 255, .45); background: rgba(255, 255, 255, .06); color: #eef6ff; font: 16px var(--font); cursor: pointer; }
+  .fchips button[aria-pressed="true"] { background: #eef6ff; color: #05080b; border-color: #eef6ff; }
   #formview { position: fixed; inset: 0; z-index: 30; background: #05080b; }
   #formview video, #formview canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   #formview canvas { pointer-events: none; }
   #formview .lvbar #fvstat { opacity: .85; }
-  #formview .lvbar #fvclose { margin-left: auto; min-height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid #8dff6a; background: rgba(255, 255, 255, .08); color: #8dff6a; font: 16px var(--font); cursor: pointer; }
-  #liveview .lvbar #liveend { height: 40px; padding: 0 16px; border-radius: 12px; border: 1px solid #8dff6a; background: rgba(255, 255, 255, .08); color: #8dff6a; font: 16px var(--font); cursor: pointer; }
+  #formview .lvbar #fvclose { margin-left: auto; min-height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid #eef6ff; background: rgba(255, 255, 255, .08); color: #eef6ff; font: 16px var(--font); cursor: pointer; }
+  #liveview .lvbar #liveend { height: 40px; padding: 0 16px; border-radius: 12px; border: 1px solid #eef6ff; background: rgba(255, 255, 255, .08); color: #eef6ff; font: 16px var(--font); cursor: pointer; }
   /* iPhone のカメラモード：映像を画面いっぱいに。入力バーは隠す（話しかけるのは Gemini。マイクを押すと止まってしまう） */
   #camerabtn { display: none; }
   body.remote #remote #camerabtn { display: grid; order: 1; }
   body.typing #remote #camerabtn { display: none; }  /* 机の Ray は「カメラで見て」と言う（Mac のカメラ） */
-  body.remote.live-on #remote { display: none; }
-  body.remote.live-on #liveview { margin: 0 0 calc(8px + env(safe-area-inset-bottom)); border-radius: 0; }
+  body.remote:is(.live-on, .live-out) #remote { display: none; }
+  body.remote:is(.live-on, .live-out) #liveview { margin: 0 0 calc(8px + env(safe-area-inset-bottom)); border-radius: 0; }
   body.remote #liveview .lvbar { left: 8px; right: 8px; top: calc(8px + env(safe-area-inset-top)); gap: 8px; font-size: 14px; line-height: 20px; }
   body.remote #liveview .lvbar .lvnote { display: none; }
+
+  /* カメラモードの動き（2026-12-26）：飾りではなく、今どうなっているかを伝える動きだけ
+     始まる＝まん中の線から開く／準備中＝ひし形の照準が回る→つながると角の枠に開く／聞く・考える・話す＝帯の波と、ふちの光／切替＝映像が横に流れて、次の映像が結ぶ／終わる＝線に閉じる */
+  body.live-on #liveview { animation: lvopen .5s cubic-bezier(.2, .8, .2, 1) backwards; }
+  body.live-out #liveview { animation: lvclose .24s cubic-bezier(.6, 0, .8, .2) forwards; pointer-events: none; }
+  @keyframes lvopen { 0% { clip-path: inset(49.8% 50% round 16px); filter: brightness(3); } 40% { clip-path: inset(49.8% 0 round 16px); filter: brightness(3); } 100% { clip-path: inset(0 round 16px); filter: none; } }
+  @keyframes lvclose { 0% { clip-path: inset(0 round 16px); } 65% { clip-path: inset(49.8% 0 round 16px); filter: brightness(3); } 100% { clip-path: inset(49.8% 50% round 16px); filter: brightness(3); } }
+  @keyframes lvin { from { opacity: 0; translate: 0 8px; } }
+  body.live-on #liveview .lvbar { animation: lvin .3s ease .3s backwards; }
+  #liveview .lookglass { animation: lvin .25s ease; }
+  /* 映像の質感（参考の動画）：少し暗く締めて、左は青・右はオレンジ、こまかい横線。見せ方だけで、AI に送る映像はそのまま */
+  #livegrade { position: absolute; inset: 0; pointer-events: none; }
+  #livegrade::before, #livegrade::after { content: ""; position: absolute; inset: 0; }
+  #livegrade::before { background: linear-gradient(100deg, #1e64c8, #28467a 45%, #d2701e); mix-blend-mode: soft-light; opacity: .7; }
+  #livegrade::after { background: repeating-linear-gradient(0deg, rgba(5, 8, 11, .2) 0 1px, transparent 1px 4px), radial-gradient(ellipse at center, transparent 55%, rgba(5, 8, 11, .6)); }
+  #liveview video { filter: contrast(1.12) saturate(.85) brightness(.9); }
+  /* 身だしなみ・フォームのチェック中は、色を正しく見せる */
+  #liveview:has(#lookguide:not([hidden]), #lookcard:not([hidden]), #lookcount:not([hidden])) #livegrade { display: none; }
+  #liveview:has(#lookguide:not([hidden]), #lookcard:not([hidden]), #lookcount:not([hidden])) video { filter: none; }
+  #liveview video { opacity: 0; transition: opacity .25s ease; }
+  #liveview.cam video { opacity: 1; }
+  #liveview.cam.swap video { opacity: 0; }
+  #liveglow { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; box-shadow: inset 0 0 72px rgba(70, 160, 255, .7); }
+  #liveview.talk #liveglow { box-shadow: inset 0 0 72px rgba(255, 140, 40, .75); }
+  #liveview.talk #livewave i { background: #ff8c28; }  /* 聞いている＝青、話している＝オレンジ（字でも出す） */
+  #livefx { z-index: 0; }
+  #livewave { display: flex; align-items: center; gap: 8px; }
+  #livewave .wv { display: flex; align-items: center; gap: 4px; height: 24px; }
+  #livewave i { width: 4px; height: 24px; border-radius: 2px; background: #5aaaff; transform: scaleY(.17); }
+  #liveview.waiting #livewave { display: none; }
+  /* 帯の高さが状態で変わらないように：長い字は … で切り、ボタンは落とさない */
+  #liveview .lvbar { flex-wrap: nowrap; white-space: nowrap; }
+  #liveview .lvbar > * { flex: none; }
+  #liveview .lvbar :is(.lvnote, #livestat) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #liveview .lvbar #livenote { flex-shrink: 0; }  /* 何が外に届くかは、いつも全部見せる */
+  @media (max-width: 900px) { #liveview .lvbar { flex-wrap: wrap; } }
+  body.remote #liveview .lvbar { flex-wrap: wrap; }
+  body.remote #liveview .lvbar #livestat { order: 9; flex: 0 0 100%; min-height: 20px; }
+  body.remote #liveview .lvbar :is(#liveflip, #liveend) { padding: 0 8px; margin-right: 0; font-size: 14px; }
+  body.remote #livewavet { display: none; }  /* iPhone は帯が狭いので波だけ */
+  @media (prefers-reduced-motion: reduce) {
+    #liveview, #liveview .lvbar, #liveview .lvbar svg, #liveview .lookglass, #livefx { animation: none !important; }
+    #liveview video { transition: none; }
+  }
 
   /* ================= 手で操作するモード（ジェスチャー）。カメラは Mac の中だけ（外に送らない） =================
      Design/共通ルール.md：文字は 16px、余白は 8 の倍数、カードの丸みは 16px、ボタン・帯の丸みは 12px、アイコンは Lucide 24px */
@@ -979,8 +1023,11 @@
       <div class="meta"><div id="label2"></div><div id="page"></div><div class="um" id="usage2"></div></div>
     </header>
     <main id="stage"></main>
-    <div id="liveview" aria-live="polite"><video id="livecam" muted playsinline autoplay></video><canvas id="livehud"></canvas>
+    <div id="liveview" aria-live="polite"><video id="livecam" muted playsinline autoplay></video><div id="livegrade" aria-hidden="true"></div><canvas id="livehud"></canvas>
+      <div id="liveglow" aria-hidden="true"></div>
+      <canvas id="livefx" aria-hidden="true"></canvas>
       <div class="lvbar"><b><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>カメラモード</b>
+        <span id="livewave" aria-hidden="true"><span class="wv"><i></i><i></i><i></i><i></i><i></i></span><span id="livewavet">聞いています</span></span>
         <span class="lvnote" id="livenote">映像と声が Google に届いています</span><span id="livestat"></span><span id="livetime">00:00</span><button type="button" id="liveflip" aria-label="カメラを切りかえる">切替</button><button type="button" id="liveend" aria-label="カメラモードを終わる">終わる</button></div>
       <div id="lookguide" class="lookglass" role="status" hidden></div>
       <div id="lookcount" hidden><b id="lookcountn"></b><span id="lookcountt" class="lookglass"></span></div>
@@ -1655,6 +1702,7 @@ function voiceFrame(now) {
     el.style.setProperty("--voice", voiceLevel.toFixed(3));
     el.classList.toggle("voiced", (!!voice && speaking) || (typeof LIVE !== "undefined" && LIVE.on && liveBusy()));
   }
+  if (typeof LIVE !== "undefined" && LIVE.on) liveWave(now);
   requestAnimationFrame(voiceFrame);
 }
 requestAnimationFrame(voiceFrame);
@@ -2778,6 +2826,8 @@ async function liveAudio() {
     if (n < rate / 10) return;
     const all = new Float32Array(n); let o = 0; for (const a of acc) { all.set(a, o); o += a.length; }
     acc = []; n = 0;
+    let sq = 0; for (const x of all) sq += x * x;
+    LIVE.mic = Math.min(1, Math.sqrt(sq / all.length) * 8);  // 帯の波に使う大きさ
     const pcm = down16k(all, rate);
     if (LIVE.own) { ownMic(pcm); return; }  // 自作：話し終わりまでためて、Mac の Whisper へ
     liveSend({ realtimeInput: { audio: { data: b64(new Uint8Array(pcm.buffer)), mimeType: "audio/pcm;rate=16000" } } });
@@ -2787,6 +2837,25 @@ function liveLevel() {
   LIVE.analyser.getFloatTimeDomainData(LIVE.lvl);
   let s = 0; for (const x of LIVE.lvl) s += x * x;
   return Math.min(1, Math.sqrt(s / LIVE.lvl.length) * 5);
+}
+const WAVE = { mic: 0, mode: "", bars: null };
+function liveWave(now) {
+  // 帯の波とふちの光：聞いている＝持ち主の声、話している＝Ray の声の大きさ。考えている＝左から右へ流れる
+  const bars = WAVE.bars || (WAVE.bars = [...document.querySelectorAll("#livewave i")]);
+  const mode = liveBusy() ? "話しています" : LIVE.own && (OWN.thinking || OWN.hearing) ? "考えています" : "聞いています";
+  if (mode !== WAVE.mode) {
+    if (LIVE.own && LIVE.ready && !LIVE.endAt && WAVE.mode === "話しています" && mode === "聞いています") ownIdle();
+    if (LIVE.own && !LIVE.endAt && mode === "話しています") liveStatus("");  // 「考えています…」を残さない
+    WAVE.mode = mode; $("livewavet").textContent = mode; $("liveview").classList.toggle("talk", mode === "話しています");
+  }
+  WAVE.mic += ((LIVE.mic || 0) - WAVE.mic) * .25;  // マイクは0.1秒ごとなので、なめらかにつなぐ
+  const think = mode === "考えています", lv = think ? 0 : mode === "話しています" ? voiceLevel : WAVE.mic, still = calm();
+  bars.forEach((b, i) => {
+    const h = think ? (still ? .5 : .25 + .55 * Math.max(0, Math.sin(now / 160 - i * .9)))
+      : still ? .3 : .17 + .83 * Math.min(1, lv * [.55, .85, 1, .8, .5][i] * (1 + .3 * Math.sin(now / 90 + i * 1.7)));
+    b.style.transform = `scaleY(${h.toFixed(3)})`;
+  });
+  $("liveglow").style.opacity = still ? 0 : (mode === "話しています" ? lv : lv * .35).toFixed(3);
 }
 function livePlay(data, mime) {
   const rate = +((/rate=(\d+)/.exec(mime || "") || [])[1] || 24000);
@@ -2964,6 +3033,7 @@ async function liveConnect() {
 }
 function liveOn(m) {
   if (m.setupComplete) {
+    if ($("liveview").classList.contains("waiting")) { $("liveview").classList.remove("waiting"); FX.lock = performance.now(); }  // つながった：照準が開く
     LIVE.ready = true; LIVE.last = Date.now(); liveStatus(REMOTE ? "「終わり」と言うか、終わるを押します" : "「終わり」か Esc で終わります");
     if (LIVE.wantForm) { LIVE.wantForm = false; liveText("（持ち主：「フォーム見て」。種目は聞かずに、すぐ form_check を呼んでください）"); }  // 「フォーム見て」で入った
   }
@@ -3098,6 +3168,11 @@ async function camRefresh() {
   $("liveview").classList.toggle("multicam", n > 1);
 }
 async function liveSwapVideo(video) {
+  const box = $("liveview").classList;
+  fxWhip(); box.add("swap");
+  try { await camSwap(video); } finally { box.remove("swap"); fxLand(); }  // 失敗しても映像は必ず戻す
+}
+async function camSwap(video) {
   // マイクはそのまま、映像だけ入れかえる
   // Android（Redmi Pad など）：カメラを開いたまま別のカメラは開けない。先に今のカメラを止めて、失敗したら元のカメラに戻す
   let ns;
@@ -3142,6 +3217,9 @@ async function camPrefer(name) {
 async function liveStart(id, form) {
   if (LIVE.on) return;
   Object.assign(LIVE, { on: true, id, wantForm: !!form, front: false, turns: [], tokens: 0, tokLog: [], peakTpm: 0, lastPrompt: 0, lastBase: 0, usageRaw: [], q: "", a: "", handle: "", error: "", t0: Date.now(), last: Date.now(), endAt: 0, goAway: false });
+  clearTimeout(LIVE.outTimer); document.body.classList.remove("live-out");
+  LIVE.mic = 0; WAVE.mic = 0; fxReset();
+  $("liveview").classList.remove("cam", "swap", "failed"); $("liveview").classList.add("waiting");
   document.body.classList.add("live-on");
   setStage(true);
   liveShow(); liveStatus("カメラとマイクを準備しています…");
@@ -3157,6 +3235,7 @@ async function liveStart(id, form) {
     if (REMOTE) { granted = true; session("play-and-record"); }  // iPhone：声を鳴らしながらマイクも使う
     if (!LIVE.on) { LIVE.media.getTracks().forEach((t) => t.stop()); return; }
     const v = $("livecam"); v.srcObject = LIVE.media; await v.play().catch(() => {});
+    $("liveview").classList.add("cam"); fxWhip(true); fxLand();
     await liveAudio();
     liveStatus("つないでいます…");
     await liveConnect();
@@ -3170,7 +3249,7 @@ async function liveStart(id, form) {
     const why = /AudioSession|not compatible/i.test(LIVE.error) ? "iPhone の音の設定でマイクを開けませんでした。もう一度カメラを押してください"
       : /NotAllowed|Permission/i.test(LIVE.error) ? "カメラかマイクの許可がありません。設定で許可してください"
       : /NotFound|Overconstrained/i.test(LIVE.error) ? "カメラかマイクが見つかりません" : "カメラモードを始められませんでした";
-    liveStatus(why);
+    liveStatus(why); $("liveview").classList.add("waiting", "failed");
     setTimeout(() => liveStop("error"), 2500);
   }
 }
@@ -3616,7 +3695,7 @@ function formEnergy(a, b) {
 function formBones(g, pts, map, a) {
   // 骨組み（17 点の [x, y, 見えやすさ]。x と y は 0〜1）を緑の線で描く。map は 0〜1 → 画面の位置
   const P = pts.map((p) => Object.assign(map(p[0], p[1]), { v: p[2] ?? 1 }));
-  g.strokeStyle = `rgba(141, 255, 106, ${a})`; g.fillStyle = `rgba(141, 255, 106, ${a})`; g.lineWidth = 2; g.lineCap = "round";
+  g.strokeStyle = `rgba(238, 246, 255, ${a})`; g.fillStyle = `rgba(238, 246, 255, ${a})`; g.lineWidth = 2; g.lineCap = "round";
   for (const [p, q] of FORM_BONES) {
     if (P[p].v < .5 || P[q].v < .5) continue;
     g.beginPath(); g.moveTo(P[p].x, P[p].y); g.lineTo(P[q].x, P[q].y); g.stroke();
@@ -3799,10 +3878,75 @@ $("fvclose").addEventListener("click", formClose);
 $("fvvideo").addEventListener("click", () => { const v = $("fvvideo"); if (FORM.video && FORM.video.loop) v.paused ? v.play().catch(() => {}) : v.pause(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("formview").hidden) { e.stopImmediatePropagation(); formClose(); } }, true);
 window.__form = FORM;
+/* 照準と、映像の流れ（けいごさんの参考の動画から。2026-12-26）
+   待つ＝ひし形が回る → 映像が替わる＝今の映像を横に引き伸ばして青とオレンジに流し、照準は四角に縮む → 着く＝左から映像が結び、照準が角の枠に開いて消える */
+const FX = { t0: 0, land: 0, lock: 0, src: null, lines: [], dirty: false };
+const ease = (t) => 1 - Math.pow(1 - Math.max(0, Math.min(1, t)), 3);
+function fxReset() { FX.t0 = FX.land = FX.lock = 0; const c = $("livefx"); c.width = c.width; }
+function fxGrab() {  // 横だけ粗くした小さな絵にしておくと、引き伸ばしたときに横へ流れて見える
+  const v = $("livecam"); if (!v.videoWidth) return;
+  const c = FX.src || (FX.src = Object.assign(document.createElement("canvas"), { width: 20, height: 120 }));
+  const g = c.getContext("2d"), m = LIVE.mirror !== false; g.setTransform(m ? -1 : 1, 0, 0, 1, m ? 20 : 0, 0); g.drawImage(v, 0, 0, 20, 120);
+}
+function fxWhip(full) {
+  if (calm()) return;
+  fxGrab(); FX.t0 = performance.now() - (full ? 200 : 0); FX.land = 0;
+  FX.lines = Array.from({ length: 48 }, () => ({ y: Math.random(), x: Math.random(), w: .1 + Math.random() * .5, v: .8 + Math.random() * 1.6, h: 1 + Math.random() * 2, c: Math.random() < .6 ? "255, 140, 40" : "70, 160, 255" }));
+}
+function fxLand() { if (FX.t0) FX.land = Math.max(performance.now(), FX.t0 + 260); }
+function fxReticle(g, x, y, now, color) {
+  // 形は3つ：ひし形（待つ）・横棒の入った四角（流れている）・角の枠と4つの点（着いた）
+  g.save(); g.translate(x, y); g.strokeStyle = g.fillStyle = color; g.shadowColor = color; g.shadowBlur = 12; g.lineWidth = 4;
+  const at = FX.lock ? now - FX.lock : FX.land && now > FX.land && !$("liveview").classList.contains("waiting") ? now - FX.land : -1;  // つながる前は「着いた」形にしない
+  if (at >= 0) {
+    const e = ease(at / 350), h = 14 + 42 * e, L = h * (1 - .6 * e), d = 5 + 7 * e;
+    g.globalAlpha = at > 700 ? Math.max(0, 1 - (at - 700) / 300) : 1;
+    for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      g.beginPath(); g.moveTo(a * (h - L), b * h); g.lineTo(a * h, b * h); g.lineTo(a * h, b * (h - L)); g.stroke();
+      g.fillRect(a * d - 2, b * d - 2, 4, 4);
+    }
+  } else if (FX.t0) {
+    g.strokeRect(-14, -14, 28, 28); g.fillRect(-9, -6, 18, 3); g.fillRect(-9, 3, 18, 3);
+  } else {
+    g.rotate(Math.PI / 4 + (calm() || color !== "#fff" ? 0 : now / 500)); g.strokeRect(-22, -22, 44, 44);
+    g.fillRect(-7, -3, 14, 6); g.fillRect(-3, -7, 6, 14);
+  }
+  g.restore();
+}
+function fxFrame(now) {
+  const box = $("liveview").classList, wait = box.contains("waiting");
+  if (FX.lock && now - FX.lock > 1000) FX.lock = 0;
+  if (FX.land && now - FX.land > 1000) FX.t0 = FX.land = 0;
+  if (!wait && !FX.t0 && !FX.lock) { if (FX.dirty) { fxReset(); FX.dirty = false; } return; }
+  const c = $("livefx"), dpr = Math.min(2, window.devicePixelRatio || 1), W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H); FX.dirty = true;
+  const out = FX.land ? Math.max(0, (now - FX.land) / 550) : 0;
+  if (FX.t0 && out < 1) {
+    const a = Math.min(1, (now - FX.t0) / 180), t = (now - FX.t0) / 1000;
+    if (out > 0) fxGrab();  // 着くときは、新しい映像から流す
+    g.globalAlpha = a; g.fillStyle = "#05080b"; g.fillRect(0, 0, W, H);
+    if (FX.src) { const s = (t * 1.6) % 1 * W; g.imageSmoothingEnabled = true; for (const o of [-1, 0, 1]) g.drawImage(FX.src, o * W * 1.5 + s, 0, W * 1.5 + 1, H); }
+    const tint = g.createLinearGradient(0, 0, W, 0); tint.addColorStop(0, "#1e64c8"); tint.addColorStop(.45, "#1e64c8"); tint.addColorStop(.7, "#d2701e"); tint.addColorStop(1, "#d2701e");
+    g.globalCompositeOperation = "color"; g.globalAlpha = a * .85; g.fillStyle = tint; g.fillRect(0, 0, W, H);
+    g.globalCompositeOperation = "source-over"; g.globalAlpha = a; g.fillStyle = "rgba(5, 8, 11, .35)";
+    for (let y = 0; y < H; y += 4) g.fillRect(0, y, W, 1.5);
+    g.globalCompositeOperation = "lighter";
+    for (const l of FX.lines) { g.fillStyle = `rgba(${l.c}, .55)`; g.fillRect(((l.x + t * l.v) % 1.6 - .4) * W, l.y * H, l.w * W, l.h); }
+    if (out > 0) {  // 左から右へ、映像が結んでいく
+      const e = ease(out) * 1.4, x = (e - .4) * W, cut = g.createLinearGradient(x, 0, x + W * .4, 0);
+      cut.addColorStop(0, "#000"); cut.addColorStop(1, "rgba(0, 0, 0, 0)");
+      g.globalCompositeOperation = "destination-out"; g.globalAlpha = 1; g.fillStyle = cut; g.fillRect(0, 0, W, H);
+    }
+    g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+  }
+  fxReticle(g, W / 2, H / 2, now, box.contains("failed") ? "#ffb547" : "#fff");
+}
 function hudFrame(now) {
-  // 見た目は「暗い映像に、細い緑の線だけ」（Design/アプリ/Ray.md のカメラモード）。走査線などの動く飾りは出さない
+  // 見た目は「青とオレンジの暗い映像に、細い白の線だけ」（Design/アプリ/Ray.md のカメラモード）。走査線などの動く飾りは出さない（動くのは、状態が変わったときと声だけ）
   requestAnimationFrame(hudFrame);
   const c = $("livehud"), v = $("livecam");
+  if (LIVE.on) fxFrame(now);
   if (!LIVE.on || !c || !v.videoWidth) return;
   visionStep(v, now);
   if (LOOK.body) poseStep(v, now);
@@ -3815,10 +3959,10 @@ function hudFrame(now) {
   const rect = (b) => ({ x: ox + (m ? vw - b.x - b.w : b.x) * k, y: oy + b.y * k, w: b.w * k, h: b.h * k });
   const pt = (p) => ({ x: ox + (m ? vw - p.x : p.x) * k, y: oy + p.y * k });
   const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-mono") || "monospace";
-  const GREEN = (a) => `rgba(141, 255, 106, ${a})`;
+  const INK = (a) => `rgba(238, 246, 255, ${a})`;
   const small = `12px ${mono}`, bold = `700 12px ${mono}`;
-  g.shadowColor = GREEN(.6); g.shadowBlur = 4; g.textBaseline = "middle";
-  const line = (pts, wid, a) => { g.strokeStyle = GREEN(a); g.lineWidth = wid; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); };
+  g.shadowColor = INK(.6); g.shadowBlur = 4; g.textBaseline = "middle";
+  const line = (pts, wid, a) => { g.strokeStyle = INK(a); g.lineWidth = wid; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); };
   const brackets = (r, wid, len, a) => {
     const L = Math.min(len, r.w / 3, r.h / 3);
     for (const [x, y, dx, dy] of [[r.x, r.y, 1, 1], [r.x + r.w, r.y, -1, 1], [r.x, r.y + r.h, 1, -1], [r.x + r.w, r.y + r.h, -1, -1]])
@@ -3826,17 +3970,18 @@ function hudFrame(now) {
   };
   const reticle = (x, y, size, a) => {  // 二重の四角の照準：外は角だけ、内は小さな四角、まん中に点
     brackets({ x: x - size / 2, y: y - size / 2, w: size, h: size }, 1.5, size * .3, a);
-    g.strokeStyle = GREEN(a); g.lineWidth = 1; g.strokeRect(x - size * .22, y - size * .22, size * .44, size * .44);
-    g.fillStyle = GREEN(a); g.fillRect(x - 1.5, y - 1.5, 3, 3);
+    g.strokeStyle = INK(a); g.lineWidth = 1; g.strokeRect(x - size * .22, y - size * .22, size * .44, size * .44);
+    g.fillStyle = INK(a); g.fillRect(x - 1.5, y - 1.5, 3, 3);
   };
-  const text = (x, y, s, a, f = small) => { g.font = f; g.fillStyle = GREEN(a); g.fillText(s, x, y); return g.measureText(s).width; };
+  const text = (x, y, s, a, f = small) => { g.font = f; g.fillStyle = INK(a); g.fillText(s, x, y); return g.measureText(s).width; };
   const warn = (x, y, size, a) => {  // 迷っているときの三角（Lucide triangle-alert の形）
     line([[x, y - size / 2], [x + size / 2, y + size / 2], [x - size / 2, y + size / 2], [x, y - size / 2]], 1.5, a);
-    line([[x, y - size / 8], [x, y + size / 6]], 1.5, a); g.fillStyle = GREEN(a); g.fillRect(x - 1, y + size / 3 - 1, 2, 2);
+    line([[x, y - size / 8], [x, y + size / 6]], 1.5, a); g.fillStyle = INK(a); g.fillRect(x - 1, y + size / 3 - 1, 2, 2);
   };
   for (const t of HUD.tracks) {  // Mac の中で見つけた物：細い角の枠、左上に名前、その下に確かさ
     const r = rect(t.box), a = Math.min(1, (now - t.born) / 200) * .9;
-    brackets(r, 1.5, 16, a);
+    const d = calm() ? 0 : 12 * Math.pow(1 - Math.min(1, (now - t.born) / 250), 2);  // 見つけた時だけ、外から枠が寄る
+    brackets({ x: r.x - d, y: r.y - d, w: r.w + d * 2, h: r.h + d * 2 }, 1.5, 16, a);
     const lb = t.label || voteLabel(t.votes || {});
     const y0 = Math.max(oy + 16, r.y - 24);
     const w = text(r.x, y0, lb.text, a, bold);
@@ -3852,18 +3997,24 @@ function hudFrame(now) {
   }
   if (FORM.on && FORM.pts) formBones(g, FORM.pts, (x, y) => pt({ x: x * vw, y: y * vh }), .9);  // フォームチェック中：骨組み
   HUD.points = HUD.points.filter((p) => now - p.t0 < 6000);
-  for (const p of HUD.points) {  // Gemini が示した物：太めの角の枠が縮んで止まり（ロックオン）、名前は緑の札。6秒で消える
-    const age = now - p.t0, s = 1 + .35 * Math.max(0, 1 - age / 400), fade = (age > 5000 ? 1 - (age - 5000) / 1000 : 1) * (p.refining ? .35 : 1);  // 聞き直している間は薄く
+  for (const p of HUD.points) {  // Gemini が示した物：ひし形が飛んで、着いたら太めの角の枠が開き（ロックオン）、名前は白い札。6秒で消える
+    const age = now - p.t0, go = calm() ? 1 : ease(age / 350), s = calm() ? 1 : .2 + .8 * ease((age - 350) / 250), fade = (age > 5000 ? 1 - (age - 5000) / 1000 : 1) * (p.refining ? .35 : 1);  // 聞き直している間は薄く
     const r0 = rect(p.box), r = { x: r0.x + r0.w * (1 - s) / 2, y: r0.y + r0.h * (1 - s) / 2, w: r0.w * s, h: r0.h * s };
+    if (go < 1) {  // まん中から、回るひし形が飛んでいく
+      const cx = ox + vw * k / 2, cy = oy + vh * k / 2;
+      g.save(); g.translate(cx + (r0.x + r0.w / 2 - cx) * go, cy + (r0.y + r0.h / 2 - cy) * go); g.rotate(Math.PI / 4 + go * Math.PI);
+      g.strokeStyle = INK(.95); g.lineWidth = 3; g.strokeRect(-14, -14, 28, 28); g.fillStyle = INK(.95); g.fillRect(-3, -3, 6, 6); g.restore();
+      continue;
+    }
     brackets(r, 3, 24, fade);
     reticle(r.x + r.w / 2, r.y + r.h / 2, 24, fade * .9);
     g.font = bold; const w = g.measureText(p.label).width + 16, ty = Math.max(oy + 8, r.y - 32);
-    g.fillStyle = GREEN(fade); g.fillRect(r.x, ty, w, 24); g.fillStyle = `rgba(5, 8, 11, ${fade})`; g.fillText(p.label, r.x + 8, ty + 12);
+    g.fillStyle = INK(fade); g.fillRect(r.x, ty, w, 24); g.fillStyle = `rgba(5, 8, 11, ${fade})`; g.fillText(p.label, r.x + 8, ty + 12);
   }
   // 左下の帯：SYSTEM と、見えている物と手の数（TRACKING CHECK）
   const bx = ox + 24, by = oy + vh * k - 32, n = HUD.tracks.length, nh = HUD.hands.length;
   let x = bx + text(bx, by, "SYSTEM", .9, bold) + 8;
-  for (let i = 0; i < 3; i++) { g.fillStyle = GREEN(i < 1 + Math.min(2, n + nh) ? .9 : .25); g.fillRect(x + i * 8, by - 6, 4, 12); }
+  for (let i = 0; i < 3; i++) { g.fillStyle = INK(i < 1 + Math.min(2, n + nh) ? .9 : .25); g.fillRect(x + i * 8, by - 6, 4, 12); }
   x += 32;
   const end = Math.min(ox + vw * k - 24, bx + 480);
   line([[x, by], [end - 160, by], [end - 152, by - 8], [end, by - 8]], 1, .7);
@@ -3871,8 +4022,27 @@ function hudFrame(now) {
   g.shadowBlur = 0;
 }
 requestAnimationFrame(hudFrame);
+function liveFreeze() {
+  // 終わる動きの間だけ、最後の1枚を見せる（カメラはすぐ止める）
+  const v = $("livecam"), c = $("livehud"), W = c.clientWidth, H = c.clientHeight;
+  if (!v.videoWidth || !W) return;
+  const dpr = window.devicePixelRatio || 1, k = Math.min(W / v.videoWidth, H / v.videoHeight), w = v.videoWidth * k, h = v.videoHeight * k;
+  c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
+  const g = c.getContext("2d"); g.setTransform(LIVE.mirror !== false ? -dpr : dpr, 0, 0, dpr, LIVE.mirror !== false ? W * dpr : 0, 0);
+  g.drawImage(v, (W - w) / 2, (H - h) / 2, w, h);
+}
+function liveClose() {
+  const c = $("livehud"), done = () => { document.body.classList.remove("live-out"); c.width = c.width; };  // 最後の1枚も消す
+  $("liveglow").style.opacity = 0;
+  document.body.classList.remove("live-on");
+  if (calm()) return done();
+  document.body.classList.add("live-out");
+  LIVE.outTimer = setTimeout(done, 240);
+}
 function liveStop(reason) {
   if (!LIVE.on) return;
+  if (!calm()) liveFreeze();
+  fxReset();
   LIVE.on = false; LIVE.ready = false;
   if (LIVE.q || LIVE.a) LIVE.turns.push({ q: LIVE.q, a: LIVE.a });
   LIVE.timers.forEach(clearInterval); LIVE.timers = [];
@@ -3887,7 +4057,7 @@ function liveStop(reason) {
   LIVE.analyser = null;
   HUD.tracks = []; HUD.hands = []; HUD.points = [];
   lookReset();
-  document.body.classList.remove("live-on");
+  liveClose();
   if (!lastApplied.scene) setStage(false);
   livePost("/api/live/end", { id: LIVE.id, reason, error: LIVE.error, seconds: Math.round((Date.now() - LIVE.t0) / 1000), turns: LIVE.turns, tokens: LIVE.tokens || 0, peak_tpm: LIVE.peakTpm || 0, usage_raw: LIVE.usageRaw || [] });
 }
