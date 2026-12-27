@@ -484,18 +484,18 @@ class ReelTranscriptTest(unittest.TestCase):
 
 
 class CallNameTest(unittest.TestCase):
-    """答えの中で「持ち主」と言わず「けいごさん」と呼ぶ（2026-12-23）"""
+    """答えの中で「持ち主」と言わず「オペレーター」と呼ぶ（2026-12-26）"""
 
     def test_filter(self):
         from ray import guard
-        self.assertEqual(guard.call_name("持ち主の記録では、週3回です。"), "けいごさんの記録では、週3回です。")
-        self.assertEqual(guard.call_name("持ち主さん、どうぞ。"), "けいごさん、どうぞ。")
+        self.assertEqual(guard.call_name("持ち主の記録では、週3回です。"), "オペレーターの記録では、週3回です。")
+        self.assertEqual(guard.call_name("持ち主さん、どうぞ。"), "オペレーター、どうぞ。")
         self.assertEqual(guard.call_name("こんにちは。"), "こんにちは。")
 
     def test_rules_in_prompts(self):
-        from ray import brain, codex
-        for p in (local.SPEAK_RULES, local.CHAT_RULES, brain.VOICE_PROMPT, codex.CODEX_CMD_PROMPT, codex.CODEX_CMD_ASK_PROMPT):
-            self.assertIn("けいごさん", p)
+        from ray import brain, codex, live
+        for p in (live.LIVE_PROMPT, local.SPEAK_RULES, local.CHAT_RULES, brain.VOICE_PROMPT, codex.CODEX_CMD_PROMPT, codex.CODEX_CMD_ASK_PROMPT):
+            self.assertIn("オペレーター", p)
 
     def test_assistant_speaks_the_name(self):
         from tests.test_ray import FakeSpeaker
@@ -510,6 +510,6 @@ class CallNameTest(unittest.TestCase):
         a = Assistant(cfg(), Owner(), sp, StateHub(), log=lambda *x, **k: None)
         out = a.handle_text("この考え方をどう思う？")
         self.assertNotIn("持ち主", out)
-        self.assertIn("けいごさん", out)
-        self.assertTrue(any("けいごさん" in x for x in sp.said))
+        self.assertIn("オペレーター", out)
+        self.assertTrue(any("オペレーター" in x for x in sp.said))
         self.assertFalse(any("持ち主" in x for x in sp.said))

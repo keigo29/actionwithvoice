@@ -40,6 +40,9 @@ FROM_URL = {
     # 体の形をくわしく見る。筋トレのフォームチェックに使う（約9MB）
     "pose_landmarker_full.task": f"{MODELS}/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
 }
+# 顔の点（顔チェック。約4MB）。カメラモードには要らないので needed に入れない（取れなくても、ほかは動く）
+FACE_MODEL = "face_landmarker.task"
+FROM_URL[FACE_MODEL] = f"{MODELS}/face_landmarker/face_landmarker/float16/1/{FACE_MODEL}"
 FILES = {**{k: "npm" for k in FROM_NPM}, **{k: "url" for k in FROM_URL}}
 
 
@@ -90,6 +93,32 @@ class Vision:
         self.object_model = OBJECT_MODELS[self.model]  # 画面が読む物のモデルの名前
         self.status = "ready" if ready(d, self.model) else "missing"
         self.lock = threading.Lock()
+        self.face_loading = False
+
+    @property
+    def face_ready(self) -> bool:
+        """顔チェックに要るもの（本体と顔のモデル）がそろっているか"""
+        p = self.dir / FACE_MODEL
+        return self.status == "ready" and p.is_file() and p.stat().st_size > 0
+
+    def start_face(self) -> None:
+        """顔のモデルが無ければ、裏で取ってくる"""
+        with self.lock:
+            if self.face_loading or (self.dir / FACE_MODEL).is_file():
+                return
+            self.face_loading = True
+
+        def work():
+            try:
+                self.dir.mkdir(parents=True, exist_ok=True)
+                with self.urlopen(FROM_URL[FACE_MODEL], timeout=120) as r:
+                    _write(self.dir, FACE_MODEL, r.read())
+            except Exception as e:  # 取れなくても、ほかの機能は続ける
+                print(f"顔のモデルを取ってこられませんでした（顔チェックは使えません）：{e}")
+            finally:
+                self.face_loading = False
+
+        threading.Thread(target=work, daemon=True).start()
 
     def start(self) -> None:
         with self.lock:

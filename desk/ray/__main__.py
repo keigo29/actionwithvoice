@@ -494,7 +494,16 @@ def run(cfg: dict, use_ui: bool) -> None:
                 from .vision import Vision
                 vision = Vision(model=cfg["live"].get("vision_model", "lite2"))
                 vision.start()
+            if vision is None and cfg["face"].get("enabled", True):  # 顔チェックだけ使うとき
+                from .vision import Vision
+                vision = Vision(model=cfg["live"].get("vision_model", "lite2"))
+                vision.start()
+            if vision is not None and cfg["face"].get("enabled", True):
+                vision.start_face()
             assistant.vision = vision
+            local["face"] = assistant.finish_face
+            if vision is not None and cfg["face"].get("enabled", True) and cfg["face"].get("auto", True):
+                assistant.face_watch()  # 言わなくても、画面の前に顔が映れば測る
             local["gesture"] = lambda on: assistant.set_gesture(on, quiet=True)
         try:
             serve(hub, cfg["ui"]["port"], local=local, vision=vision if show else None, chat=cfg["ui"].get("chat_dir") if show else None)

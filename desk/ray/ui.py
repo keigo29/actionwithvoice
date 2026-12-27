@@ -237,7 +237,7 @@ def serve(hub: StateHub, port: int, host: str = "127.0.0.1",
         def _body(self) -> bytes:
             route = self.path.split("?", 1)[0]
             # カメラモードの会話の記録も受ける。写真つきのメモは JPEG（400KB まで）を base64 にして送るので大きめ
-            limit = 12 * 1024 * 1024 if route in ("/api/image", "/api/audio", "/api/live/hear") else 3 * 1024 * 1024 if route == "/api/live/form" else 786432 if route in ("/api/live/memo", "/api/live/look_save", "/api/live/turn", "/api/live/locate") else 262144
+            limit = 12 * 1024 * 1024 if route in ("/api/image", "/api/audio", "/api/live/hear") else 3 * 1024 * 1024 if route == "/api/live/form" else 1024 * 1024 if route == "/api/face" else 786432 if route in ("/api/live/memo", "/api/live/look_save", "/api/live/turn", "/api/live/locate") else 262144
             n = min(int(self.headers.get("Content-Length") or 0), limit)
             return self.rfile.read(n) if n > 0 else b""
 
@@ -417,6 +417,13 @@ def serve(hub: StateHub, port: int, host: str = "127.0.0.1",
                     d = {}
                 self._json(200, to["drive"](d if isinstance(d, dict) else {}))
                 return
+            if path == "/api/face":  # 顔チェック：1コマごとの肌の色の平均（映像は来ない）
+                try:
+                    d = json.loads(body.decode("utf-8") or "{}")
+                except (UnicodeDecodeError, ValueError):
+                    d = {}
+                self._json(200, to["face"](d if isinstance(d, dict) else {}))
+                return
             if path == "/api/gesture":  # 手で操作するモードの入り切り（画面の G キー・手が見えなくなったとき）
                 try:
                     d = json.loads(body.decode("utf-8") or "{}")
@@ -556,6 +563,7 @@ def serve(hub: StateHub, port: int, host: str = "127.0.0.1",
                           "/api/live/look", "/api/live/look_save", "/api/live/look_last", "/api/live/box", "/api/live/locate",
                           "/api/live/turn", "/api/live/hear", "/api/live/form") if local and local.get("live") else ()
             live_paths += ("/api/gesture",) if local and local.get("gesture") else ()
+            live_paths += ("/api/face",) if local and local.get("face") else ()
             live_paths += ("/api/timer",) if local and local.get("timer") else ()
             live_paths += ("/api/screen",) if local and local.get("screen") else ()
             live_paths += ("/api/dictate",) if local and local.get("dictate") else ()

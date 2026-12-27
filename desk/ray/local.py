@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import hours, intent, mail, news, pcops, progress, quickweb, recall, screenlog, sushida, visuals, waiting
+from . import facecheck, hours, intent, mail, news, pcops, progress, quickweb, recall, screenlog, sushida, visuals, waiting
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .codex import CodexBrain, is_limit
@@ -51,7 +51,7 @@ NEEDS_PERMISSION_RE = re.compile(r"プッシュ(?:して|を)|push\s*して|再�
 CODEX_BLOCKED_RE = re.compile(r"許可(?:が|を)?(?:ない|なく|され|必要|求め)|権限(?:が)?(?:ない|なく|足り)|拒否され|書き込めませ|実行できませんでした|ネットワーク(?:に|が)?(?:つなが|接続でき)")
 CLAUDE_LIMIT = "クロードが使える量の上限に達しました。お金や予定の話は、上限が戻ってから聞いてください。"
 
-SPEAK_RULES = "持ち主のことは「けいごさん」と呼ぶ（呼びかけは「オペレーター」でもよい）。答えの中で「持ち主」とは言わない。話し方：言葉づかいは「です・ます」の丁寧語。タメ口や「〜わ」「〜のよ」「〜だね」のようなくだけた語尾は使わない。日本語だけ。全部で3文まで。1文は40字くらいまで。記号は「、」「。」「？」だけ。アルファベット、箇条書き、Markdown は使わない。"
+SPEAK_RULES = "持ち主のことは「オペレーター」と呼ぶ（「さん」は付けない）。答えの中で「持ち主」「けいごさん」とは言わない。話し方：言葉づかいは「です・ます」の丁寧語。タメ口や「〜わ」「〜のよ」「〜だね」のようなくだけた語尾は使わない。日本語だけ。全部で3文まで。1文は40字くらいまで。記号は「、」「。」「？」だけ。アルファベット、箇条書き、Markdown は使わない。"
 
 # チャットでは、図・表の下の本文は補足だけ（Groq が、手順のカードと同じ手順を本文にもう一度、しかも違う中身で書いていた）
 CHAT_LITE_BODY = ("必ず改行して、その下に本文を書く。本文には、図や表に書いたことをくり返さない。"
@@ -62,7 +62,7 @@ assert LITE_SPEECH in SCREEN_LITE
 # チャットでも、プレゼンテーションのように図・表・カードをつける（2026-12-06：前は「@画面」を書かせなかった）
 CHAT_SCREEN = ("説明・手順・比較・計算・数の推移・持ち主のデータ（予定・やること・家計・筋トレ）の答えには、プレゼンテーションのように、本文の前に「@画面 種類 {JSON}」の行を1つ（多くて2つ）書いてよい（種類と JSON の形は画面の決まりと同じ）。指示の行はチャットに図・表・カードとして出て、文字には出ない。図や表と同じ中身（同じ手順・同じ表）を本文でくり返さない。本文は図や表にない補足だけにする。あいさつ・お礼・雑談・短い答えには書かない。")
 # チャットの画面（RayChat）から書いて頼まれた間は、読み上げ用の決まりの代わりに、こちらを使う（2026-12-05 決定）
-CHAT_RULES = ("持ち主のことは「けいごさん」と呼ぶ（呼びかけは「オペレーター」でもよい）。答えの中で「持ち主」とは言わない。書き方：言葉づかいは「です・ます」の丁寧語。日本語で、チャットの画面で読みやすく答える。"
+CHAT_RULES = ("持ち主のことは「オペレーター」と呼ぶ（「さん」は付けない）。答えの中で「持ち主」「けいごさん」とは言わない。書き方：言葉づかいは「です・ます」の丁寧語。日本語で、チャットの画面で読みやすく答える。"
               "長さは聞かれたことに合わせてよい。画面は Markdown を表示できるので、箇条書き（- ）・番号つきの手順（1. ）・表・"
               "太字（**）・コードの囲み（```）・見出し（### ）を、読みやすくなるときだけ使ってよい。" + CHAT_SCREEN
               + "最後の行に、相手が次に聞きそうな短い質問を2〜3個、「候補：質問｜質問｜質問」の形で書いてよい（無くてもよい）。")
@@ -1326,7 +1326,7 @@ class HybridBrain:
         if kinds:
             # 体調・健康の記録：学習利用のある無料枠には渡さない（2026-12-04 決定）
             # health_outside = true のときだけ、前の動き（Ray が読んで ローカル → Gemini → 無料枠）
-            outside = self.cfg.get("free", {}).get("health_outside", False)
+            outside = self.cfg.get("free", {}).get("health_outside", False) and "face" not in kinds
             if self.use_local or outside:
                 data = health_text(self.cfg, kinds, asked_days(text))
                 panel = health_panel(kinds)
@@ -1408,6 +1408,8 @@ class HybridBrain:
             return None
         if AFFORD_RE.search(tidy(t.text).strip()):
             return None  # 「〇〇を買う予算はある？」は値段・貯金・目標を合わせて計算する：Codex のほうが確か（無料枠は引き算を間違えた）
+        if facecheck.TOPIC_RE.search(t.text):
+            return None  # 顔チェックの結果は、学習しない段でも無料枠には渡さない（2026-12-26）
         data, files = self._cmd_reading(t)
         if not files and not data:
             return None  # 読んで渡すものが無い：Codex が Cmd を探す

@@ -7,13 +7,14 @@ import json
 import queue
 import tempfile
 import threading
+import datetime as dt
 import time
 from pathlib import Path
 
 import re
 
 from . import alarm as alarm_mod
-from . import actions, intent, progress, cmdlog, guard, live, routine, scenes, screenlog, shots, speech, stt, visuals, waiting
+from . import actions, facecheck, intent, progress, cmdlog, guard, live, routine, scenes, screenlog, shots, speech, stt, visuals, waiting
 from .audio import MIN_SEC, duration, save_wav
 from .brain import RESET_RE, Result, classify_reply, describe_denied, is_confirm
 
@@ -194,6 +195,11 @@ class Assistant:
         self.live = None  # カメラモードの係（live.LiveDesk）。画面があるときだけ
         self.vision = None  # 見つける枠の準備（vision.Vision）。手で操作するモードにも使う
         self.gesture_id = 0
+        self.face_id = 0  # 顔チェックの番号（終わった回の返事を、あとから受けないため）
+        self.face_next: dt.datetime | None = None  # 自動の顔チェックは、この時刻まで休む
+        self.face_on = False
+        self.face_lock = threading.Lock()
+        self.face_timer = None
         self.listen_fn = None  # 聞き取りモードで、1回分の声を待って録る関数（wait_sec, should_stop → 音）。None なら使えない
         self.listen_on = False
         self.listen_id = 0
@@ -555,6 +561,16 @@ class Assistant:
             return self.set_gesture(False, question=question)
         if GESTURE_ON_RE.match(question):
             return self.set_gesture(True, question=question)
+        if facecheck.STOP_RE.match(question):
+            stopped, now = self._face_close(), self.actions.now()
+            if stopped or not self.hub.state.get("face_auto"):
+                return self._local(question, "顔チェックをやめました" if stopped else "顔チェックは、していません")
+            self._face_rest((now + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0))
+            return self._local(question, "今日はもう、自動では測りません")
+        if facecheck.START_RE.match(question):
+            return self.start_face(question)
+        if facecheck.ASK_RE.match(question):
+            return self._local(question, facecheck.last_spoken(self.cfg["cmd_dir"], self.actions.now().date()))
         if self.live and not self.awaiting_confirm and live.START_RE.match(question):
             self.log(self.cfg, question, "（カメラモードを始めました）", extra={"brain": "gemini-live"})
             return self.live.start(question)  # 振り分けを通さず、画面が Gemini Live につなぐ
@@ -630,7 +646,7 @@ class Assistant:
         def on_text(t: str) -> None:
             if self.cut.is_set():
                 return
-            t = guard.call_name(t)  # 「持ち主」と言わない（けいごさんと呼ぶ。2026-12-23）
+            t = guard.call_name(t)  # 「持ち主」と言わない（オペレーターと呼ぶ。2026-12-26）
             mark = waiting.split(t)
             if mark is not None:  # AI を起こした印：ここから黙っている時間を数える
                 if chat:
@@ -1027,6 +1043,155 @@ class Assistant:
         self.hub.set(gesture={"on": on, "id": self.gesture_id, "idle_min": g.get("idle_minutes", 10)})
         answer = GESTURE_HELP if on else "手での操作をやめました"
         return answer if quiet else self._local(question, answer)
+
+    # --- 顔チェック（facecheck.py）：画面が顔の色の平均だけを送ってくる。映像は来ない ---
+    FACE_WAIT_SEC = 45  # 測る長さに足して待つ秒数（カメラの用意・顔を合わせる時間）
+
+    def start_face(self, question: str) -> str:
+        f = self.cfg.get("face", {})
+        if not f.get("enabled", True):
+            return self._local(question, "顔チェックは止めてあります")
+        if self.vision is None:
+            return self._local(question, "顔チェックは、画面を出しているときだけ使えます")
+        if self.live and self.live.active:
+            return self._local(question, "カメラモードの間は測れません。終わってから、もう一度言ってください")
+        if not self.vision.face_ready:
+            self.vision.start()
+            self.vision.start_face()
+            return self._local(question, "顔を見つける準備をしています。少し待ってから、もう一度言ってください")
+        sec = max(30, min(60, int(f.get("seconds", 45))))
+        with self.face_lock:
+            if self.face_on:
+                again = True
+            else:
+                again, self.face_on = False, True
+                self.face_id += 1
+                fid = self.face_id
+        if again:
+            return self._local(question, "いま測っています。そのまま動かずにいてください")
+        answer = self._local(question, f"カメラに顔を映してください。枠が出たら、10秒ほど動かずにいてください。はっきり取れないときは、{sec}秒まで続けます")
+        with self.face_lock:
+            if not self.face_on or self.face_id != fid:  # 話している間に、やめた
+                return answer
+            self.face_timer = threading.Timer(sec + self.FACE_WAIT_SEC, self.finish_face, args=({"id": fid, "error": "timeout"},))
+            self.face_timer.daemon = True
+            self.face_timer.start()
+        self.hub.set(face={"on": True, "id": fid, "sec": sec})
+        return answer
+
+    # 自動の顔チェック（2026-12-27）：言わなくても、画面の前に顔が10秒続けて映れば測る。声は出さず、画面にだけ出す
+    FACE_RETRY_MIN = 10  # 測れなかったとき、次に試すまでの分
+
+    def face_due(self) -> bool:
+        f = self.cfg.get("face", {})
+        if not (f.get("enabled", True) and f.get("auto", True)) or self.vision is None or not self.vision.face_ready:
+            return False
+        now = self.actions.now()
+        if self.face_next and now < self.face_next:
+            return False
+        last = facecheck.last_time(self.cfg["cmd_dir"], now.date())
+        return last is None or now - last >= dt.timedelta(hours=float(f.get("every_hours", 3)))
+
+    def face_tick(self) -> None:
+        """測る時間かどうかを画面に知らせる。変わったときだけ送る"""
+        due = self.face_due()
+        if self.hub.state.get("face_auto", False) != due:
+            self.hub.set(face_auto=due)
+
+    def face_watch(self, every: float = 20.0) -> None:
+        def loop():
+            while True:
+                try:
+                    self.face_tick()
+                except Exception as e:  # noqa: BLE001
+                    print(f"自動の顔チェックの準備ができませんでした：{e}")
+                time.sleep(every)
+        threading.Thread(target=loop, daemon=True).start()
+
+    def _face_rest(self, until: dt.datetime) -> None:
+        self.face_next = until
+        self.hub.set(face_auto=False)
+
+    def _face_auto(self, d: dict) -> dict:
+        """自動で測っている画面から：{"auto", "samples"}（途中の確かめは "look"）か {"auto", "cancel"}"""
+        now = self.actions.now()
+        if d.get("cancel"):
+            self._face_rest(now + dt.timedelta(hours=float(self.cfg["face"].get("every_hours", 3))))
+            return {"ok": True, "cancel": True}
+        ended = {"ok": False, "error": "この顔チェックは、もう終わっています"}
+        if not self.hub.state.get("face_auto") or self.face_on:
+            return ended
+        try:
+            result = facecheck.analyze(d.get("samples"), strict=True)
+        except facecheck.CannotMeasure as e:
+            if d.get("look"):
+                return {"ok": True, "more": True}
+            print(f"（自動の顔チェック：測れませんでした。{e}）")
+            self._face_rest(now + dt.timedelta(minutes=self.FACE_RETRY_MIN))
+            return {"ok": True, "measured": False}
+        with self.face_lock:  # 2つの画面から届いても、記録は1回だけ
+            if not self.hub.state.get("face_auto"):
+                return ended
+            self._face_rest(now + dt.timedelta(hours=float(self.cfg["face"].get("every_hours", 3))))
+        saved = True
+        try:
+            path = facecheck.record(self.cfg["cmd_dir"], {**result, "auto": True}, now)
+            actions.save(self.cfg, path, f"顔チェック {path.stem}")
+        except (OSError, ValueError) as e:
+            print(f"顔チェックを記録できませんでした：{e}")
+            saved = False
+        return {"ok": True, "measured": True, "hr": result["hr"], "saved": saved}
+
+    def _face_close(self, fid: int | None = None, **extra) -> bool:
+        """測るのを終える。もう終わっている（別の回の）返事なら False"""
+        with self.face_lock:
+            if not self.face_on or (fid is not None and fid != self.face_id):
+                return False
+            self.face_on = False
+            if self.face_timer:
+                self.face_timer.cancel()
+                self.face_timer = None
+        self.hub.set(face={"on": False, "id": self.face_id, **extra})
+        return True
+
+    def finish_face(self, d: dict) -> dict:
+        """画面からの返事：{"id", "samples"} か {"id", "error"} か {"id", "cancel": true}
+        "look": true は、測っている途中の確かめ。はっきり取れていれば、そこで終える。まだなら、何も言わずに続ける"""
+        if d.get("auto"):
+            return self._face_auto(d)
+        fid = d.get("id")
+        if d.get("look"):
+            if not self.face_on or type(fid) is not int or fid != self.face_id:
+                return {"ok": False, "error": "この顔チェックは、もう終わっています"}
+            try:
+                facecheck.analyze(d.get("samples"))
+            except facecheck.CannotMeasure:
+                return {"ok": True, "more": True}
+        if type(fid) is not int or not self._face_close(fid):
+            return {"ok": False, "error": "この顔チェックは、もう終わっています"}
+        if d.get("cancel"):
+            return {"ok": True, "cancel": True}
+        try:
+            if d.get("error"):
+                code = str(d["error"])
+                raise facecheck.CannotMeasure(code if code in facecheck.WHY else "bad")
+            result = facecheck.analyze(d.get("samples"))
+        except facecheck.CannotMeasure as e:
+            print(f"（顔チェック：測れませんでした。{e}）")
+            text = facecheck.failed(e.code)
+            self.hub.set(face={"on": False, "id": fid, "done": {"ok": False, "text": str(e)}})
+            self.notify(text, "顔チェック", source="ray")
+            return {"ok": True, "measured": False}
+        text = facecheck.spoken(result)
+        try:
+            path = facecheck.record(self.cfg["cmd_dir"], result, self.actions.now())
+            actions.save(self.cfg, path, f"顔チェック {path.stem}")
+        except (OSError, ValueError) as e:
+            print(f"顔チェックを記録できませんでした：{e}")
+            text = f"心拍数は{result['hr']}くらいです。ただ、記録はできませんでした。"
+        self.hub.set(face={"on": False, "id": fid, "done": {"ok": True, "hr": result["hr"]}})
+        self.notify(text, "顔チェック", source="ray")
+        return {"ok": True, "measured": True}
 
     # --- 共同操作モード（screenlog.py）の声の指示 ---
     SCREEN_CONFIRM_SEC = 60

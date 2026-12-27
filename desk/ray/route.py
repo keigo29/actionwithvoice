@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import hours, visuals
+from . import facecheck, hours, visuals
 
 JST = timezone(timedelta(hours=9))
 WEEKDAYS = "月火水木金土日"
@@ -147,6 +147,7 @@ DEEP_SEARCH_RE = re.compile(
 HEALTH_RES = {
     "body": re.compile(r"体重|気分|体調|健康|調子|太|痩|やせ|減量"),
     "habits": re.compile(r"習慣|毎日確認|続いて|サボ"),
+    "face": facecheck.TOPIC_RE,  # 顔チェックの心拍（健康の記録。学習しない段も含めて、無料枠には渡さない）
     "workout": re.compile(r"筋トレ|トレーニング|運動|ベンチ|スクワット|デッド"),
 }
 # 天気：Ray が先に取って、画面と読み上げの両方に同じ結果を渡す（天気は公開の情報なので外に出してよい）
@@ -693,6 +694,8 @@ def health_text(cfg: dict, kinds: list[str], days: int = 30) -> str:
     """体重・気分・習慣・筋トレの記録を、ローカルに渡す短い文にする（画面用の読み取りを使い回す）"""
     root = Path(cfg["cmd_dir"]).expanduser()
     out = []
+    if "face" in kinds:
+        out.append(facecheck.history_text(root, days, _now().date()))
     if "body" in kinds:
         b = visuals.body(root, {"days": 30})
         for s in b["series"]:
