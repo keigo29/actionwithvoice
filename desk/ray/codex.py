@@ -240,14 +240,13 @@ def throw_away(root: Path, before: set[str], run=subprocess.run) -> None:
         undo(root, rel, run=run)
 
 
-IGNORED = (".aider",)  # Aider が作る自分用のファイル（.aider.tags.cache など）はコミットしない
 
 
 def keep_changes(cfg: dict, root: Path, before: set[str], label: str, run=subprocess.run,
                  save=None) -> tuple[bool, str, list[str]]:
     """作業のあとに増えた変更の形を確かめ、よければそのファイルだけをコミットする。崩れていたら全部元に戻す
     返すのは（よかったか、だめだった理由、コミットしたファイル）"""
-    new = sorted(r for r in changed(root, run=run) - before if not r.startswith(IGNORED))
+    new = sorted(changed(root, run=run) - before)
     for rel in new:
         if rel.endswith(".md"):
             bad = bad_lines(added_lines(root, rel, run=run))
@@ -266,7 +265,7 @@ def commit_checked(cfg: dict, root: Path, before: set[str], label: str, run=subp
                    save=None) -> tuple[list[str], list[str]]:
     """Claude の作業のあとに増えた変更のうち、形のよいファイルだけをコミットする（Claude は自分で git を使わない。2026-12-12）
     形が崩れたファイルは、持ち主の作業を消さないように、元に戻さずにコミットだけしない。返すのは（コミットした、崩れていた）"""
-    new = sorted(r for r in changed(root, run=run) - before if not r.startswith(IGNORED))
+    new = sorted(changed(root, run=run) - before)
     good, bad = [], []
     for rel in new:
         (bad if rel.endswith(".md") and bad_lines(added_lines(root, rel, run=run)) else good).append(rel)

@@ -1,6 +1,6 @@
 """待ち時間の埋め方（2026-12-15）
 
-AI（Claude・Codex・OpenCode・Aider）は答えるまで時間がかかる。黙っている間を、声で埋める：
+AI（Claude・Codex）は答えるまで時間がかかる。黙っている間を、声で埋める：
 
   1 AI を起こすとき、頼みを言い返して、中身に合ったひとことを言う（connecting：「明日の予定ですね。確認します。」。
     言い返しにくい頼みは「確認します。」だけ。どの AI かは言わない：
@@ -62,7 +62,7 @@ def echo(request: str) -> str:
 
 
 # AI の名前（読み）。すぐには言わず、長く待たせたときだけ言う（「クロードに接続しています。」）
-NAMES = {"claude": "クロード", "codex": "コーデックス", "opencode": "オープンコード", "aider": "エイダー"}
+NAMES = {"claude": "クロード", "codex": "コーデックス"}
 _MARK_RE = re.compile(re.escape(MARK) + r"(?:\[(?P<who>[^\]]*)\])?")
 
 

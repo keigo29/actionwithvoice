@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 
 from . import alarm as alarm_mod
-from . import actions, canned, intent, progress, cmdlog, guard, live, n8n, routine, scenes, screenlog, shots, speech, stt, visuals, waiting
+from . import actions, intent, progress, cmdlog, guard, live, routine, scenes, screenlog, shots, speech, stt, visuals, waiting
 from .audio import MIN_SEC, duration, save_wav
 from .brain import RESET_RE, Result, classify_reply, describe_denied, is_confirm
 
@@ -180,14 +180,12 @@ class Assistant:
         self.cut = threading.Event()         # 割り込まれた（キーを押した）
         self.gen = 0                         # キーを押すたびに増やす。聞き取りの途中で次が来たら、前の分は捨てる
         self.rest: list[str] = []            # 決まった文の数を超えて、まだ話していない文
-        self.last_qa: tuple[str, str] | None = None  # 直前の質問と、画面の指示つきの答え（定番に保存する用）
         self.shot = shots.capture
-        self.notices: queue.Queue = queue.Queue()  # n8n などから来た知らせ。会話が終わってから話す
+        self.notices: queue.Queue = queue.Queue()  # Ray からの知らせ。会話が終わってから話す
         self.notice_thread: threading.Thread | None = None
         self.follow = None  # ボタンなしで聞く関数（should_stop を受けて、録った音を返す）。None なら使わない
         self.actions = actions.Actions(cfg)  # 決まった頼みごとを、Claude を呼ばずに片づける
         self.actions.kaggle.notify = lambda text: self.notify(text, "Kaggle", source="ray")
-        self.n8n = n8n.N8n(cfg)  # 機器（SwitchBot）と Muse は、n8n に頼む
         self.routine = None                  # Ray から声をかける係（routine.Routine）。「今日は静かに」に使う
         self.restart = None                  # Ray を起動し直す関数。None なら使わない（サーバーの Ray など）
         self.expect: tuple[str, float] | None = None  # Ray から聞いたことへの答えを待っている（mood / sleep, 締め切り）
@@ -307,8 +305,8 @@ class Assistant:
         self.worker = threading.Thread(target=self.handle_audio, args=(frames, self.gen), daemon=True)
         self.worker.start()
 
-    # --- 外からの知らせ（n8n など） ---
-    def notify(self, text: str, title: str = "", source: str = "n8n") -> int:
+    # --- Ray からの知らせ（調べもの・Kaggle など） ---
+    def notify(self, text: str, title: str = "", source: str = "ray") -> int:
         """知らせを順番待ちに入れる。待っている数を返す"""
         self.notices.put((guard.call_name(text), title, self.clock(), source))
         if not (self.notice_thread and self.notice_thread.is_alive()):
@@ -394,9 +392,9 @@ class Assistant:
         r._sync_timers(self.actions.now())
         return {"ok": ok}
 
-    def announce(self, text: str, title: str = "", source: str = "n8n") -> None:
+    def announce(self, text: str, title: str = "", source: str = "ray") -> None:
         """知らせを話す。「@画面」の行があれば画面も出す。Claude も Gemini も呼ばない
-        source：n8n（外からの知らせ）／ray（Ray からの声かけ。決まった文の数で止めない）"""
+        source：会話の記録に残す名前"""
         with self.announce_lock:
             self._announce(text, title, source)
 
@@ -405,11 +403,10 @@ class Assistant:
         self.busy.set()
         try:
             self.cut.clear()
-            who = "n8n" if source == "n8n" else "Ray"
-            label = f"{who}：{title}" if title else f"{who} から"
+            label = f"Ray：{title}" if title else "Ray から"
             print(f"📨 {label}")
             self.sfx.play("ack")
-            long = source != "n8n" and self.cfg.get("auto_continue", True)
+            long = self.cfg.get("auto_continue", True)
             budget = guard.Budget(limit=10**6) if long else guard.Budget()
             self.hub.set(state="speaking", question=label, text="", **({} if self.awaiting_confirm else {"scene": None}))
             if scenes.has_directive(text):
@@ -593,8 +590,6 @@ class Assistant:
                 return said
         if not self.awaiting_confirm and self._navigate(question):
             return "（画面の操作）"
-        if not self.awaiting_confirm and canned.is_save(question):
-            return self._save_canned(question)
         self.rest = []
 
         confirmed = False
@@ -690,15 +685,9 @@ class Assistant:
             self._say_plain(said)
 
         steps: list[dict] = []
-        image = question.startswith("添付画像")  # 質問の中の言葉で、定番や決まった頼みごとにしない
-        hit = None if (self.awaiting_confirm or confirmed or image) else canned.find(question, canned.dirs_for(self.cfg))
-        done = None if (hit or self.awaiting_confirm or confirmed or image) else (self.actions.run(question) or self.n8n.run(question))
-        if hit:
-            # 定番の返事：用意しておいたものをそのまま流す（Claude も Gemini も呼ばない）
-            print(f"（定番の返事を使いました：{hit.name}）")
-            on_text(hit.body)
-            res = Result(answer=hit.body, by="canned")
-        elif done:
+        image = question.startswith("添付画像")  # 質問の中の言葉で、決まった頼みごとにしない
+        done = None if (self.awaiting_confirm or confirmed or image) else self.actions.run(question)
+        if done:
             # 決まった頼みごと：Ray が自分で書いた・読んだ（トークンを使わない）
             print(f"（Ray が自分で片づけました：{done.log.get('name')}）")
             on_text(done.text)
@@ -731,8 +720,6 @@ class Assistant:
             raw = (raw.rstrip() + "\n" if raw.strip() else "") + ask
             res.answer = raw
             on_text(ask)
-        if not res.is_error and not hit and not done:
-            self.last_qa = (question, raw)
         res.answer = guard.to_japanese(scenes.strip_directives(raw)) or raw
         if not res.answer.strip() and not new_deck and not self.cut.is_set():
             # 頭脳が何も返さなかった（2026-12-15「最近の画面を見て気になったことは?」が無言で終わった）。黙って待機に戻らない
@@ -750,8 +737,7 @@ class Assistant:
         self.last, self.last_by = self.clock(), getattr(res, "by", "") or ""
         if res.is_error and not res.spoken:
             on_text(res.answer)
-        outside = bool(done) and done.log.get("name") == "n8n"  # 外の返事の「〜しますか？」への「はい」を、Claude への許可にしない
-        self.awaiting_confirm = (not res.is_error) and not outside and (is_confirm(res.answer) or is_confirm(raw))
+        self.awaiting_confirm = (not res.is_error) and (is_confirm(res.answer) or is_confirm(raw))
         self.log(self.cfg, question, res.answer,
                  extra={"raw": raw if raw.strip() != res.answer else "", "trimmed": budget.overflow,
                         "brain": getattr(res, "by", ""), "rewrite": getattr(res, "rewrite", None),
@@ -934,15 +920,6 @@ class Assistant:
         self.speaker.wait(timeout=120)
         self.hub.set(state="idle", text="")
         return True
-
-    def _save_canned(self, question: str) -> str:
-        """「今の答えを定番にして」：直前の答えを、同じ言い方で聞かれたら返す定番として保存する"""
-        if not self.last_qa:
-            return self._local(question, "定番にできる答えが、まだありません")
-        q, raw = self.last_qa
-        path = canned.save(q, raw, canned.saved_dir(self.cfg))
-        print(f"（定番に保存しました：{path}）")
-        return self._local(question, "今の答えを定番にしました。次からは同じ答えをすぐ返します")
 
     # --- 聞き取りモード（「ずっと聞いて」） ---
     def set_listen(self, on: bool, question: str = "", reason: str = "") -> str:

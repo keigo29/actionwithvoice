@@ -32,8 +32,8 @@ PRIVATE_RE = re.compile(
     r"|食費|外食費|日用品費|光熱費|水道代|電気代|ガス代|通信費|家賃|生活費|固定費|交際費|小遣い|サブスク",
     re.I,
 )
-# 機微な内容（お金・予定・体調・仕事）：学習や記録の扱いを確かめていない段（Aider＋Groq など）には渡さない
-# PRIVATE_RE より狭い（やること・メモ・インボックスへの書き込みは、機微でない作業として Aider に任せる）
+# 機微な内容（お金・予定・体調・仕事）：学習や記録の扱いを確かめていない段には渡さない
+# PRIVATE_RE より狭い（やること・メモ・インボックスへの書き込みは、機微でない Cmd の作業なので入れない）
 SENSITIVE_RE = re.compile(
     r"予定|カレンダー|家計|お金|残高|明細|給料|口座|カード|支払|資産|投資|貯金|収支|収入|支出|出費|黒字|赤字|予算|買える|余裕"
     r"|仕事|会社|職場|クライアント|顧客|機密"
@@ -50,7 +50,7 @@ def is_sensitive(text: str, refs: list[str] | None = None) -> bool:
 
 
 # 持ち主自身の話かもしれない言葉（2026-12-12 決定：迷ったら外へ出さない）
-# 当たったら、学習に使われうる外の段（無料枠・Gemini・OpenCode・Aider・検索）には渡さず、Codex（Cmd）か Claude が答える。
+# 当たったら、学習に使われうる外の段（無料枠・Gemini・検索）には渡さず、Codex（Cmd）か Claude が答える。
 # 広めに取る。外れて損をするのは「少し遅い・枠を使う」だけで、当たらずに外へ出したら取り消せないため
 OWNER_RE = re.compile(
     # 自分のこと
@@ -74,7 +74,7 @@ PERSONAL_ID_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|\d{2,4}-\d{2,4}-\d{3,4}|\d
 
 
 def personal(text: str) -> bool:
-    """自分・身近な人・気持ち・体・暮らしの事情・個人を特定できるものの話（OpenCode・Aider にも渡さない）
+    """自分・身近な人・気持ち・体・暮らしの事情・個人を特定できるものの話
     やることやメモへの書き込み（「インボックスに牛乳を追加して」）は、ここには入れない（機微でない Cmd の作業）"""
     return bool(OWNER_RE.search(text) or PERSONAL_ID_RE.search(text))
 
@@ -269,7 +269,7 @@ DEEP_RE = re.compile(r"詳しく|くわしく|詳細|しっかり説明")
 _SENTENCE_END = re.compile(r"[。？！?!\n]")
 SCENE_MARK = "@画面"
 # Gemini はときどき「@画面 diagram」を「@diagram」と書く。これも画面の指示として受ける（「@クロード」と取り違えて答えを捨てていた）
-# 「@note」のような短い書き方は、どの種類でも受ける（OpenCode＋Gemini が「@note」と書き、回す合図と取り違えていた）
+# 「@note」のような短い書き方は、どの種類でも受ける（「@note」を、回す合図と取り違えたことがある）
 _SHORT_SCENE = re.compile(r"^[@＠]\s*(steps|table|diagram|calc|web|sources|note|calendar|todos|habits|body|kakei"
                           r"|workout|weather|diff|text|chart)\b\s*")
 
@@ -379,9 +379,9 @@ def owns(text: str, cmd_dir: str | Path) -> bool:
     return False
 
 
-# Cmd に書いてあることを聞く言葉（読むだけの質問。OpenCode が受ける）
+# Cmd に書いてあることを聞く言葉（読むだけの質問）
 CMD_TOPIC_RE = re.compile(r"cmd|コマンド|プロジェクト|ノート|計画|設計|仕組み|アプリ|デザイン|決めた|だっけ|でしたっけ", re.I)
-# 書き換え・作業の頼み（OpenCode は読むだけなので受けない。Aider・Codex へ）
+# 書き換え・作業の頼み
 EDIT_RE = re.compile(
     r"追加|書いて|書き込|記載|記録|つけて|消して|削除|直して|直す|編集|変え|変更|保存|コミット|プッシュ|push|修正|書き換"
     r"|作って|作りたい|作成|移して|まとめて書|足して|入れて|設定して|実装|ようにして|ようにしたい|るように(?!な)"
@@ -513,13 +513,6 @@ def gathered(cfg: dict, text: str) -> dict[str, str]:
 
 # 書き換えにつながる言い方（記録・メモ・やることの追加など。EDIT_RE に無いもの）。これがあれば読むだけの質問にしない
 WRITE_ASK_RE = re.compile(r"メモして|メモに|入れといて|しておいて|やっといて|登録|チェックして|済みにして|完了|終わった|やった")
-
-
-def asks_cmd(text: str, cmd_dir: str | Path, sensitive_ok: bool = False) -> bool:
-    """Cmd に書いてあることを聞く質問か（書き換え・コード・朝のまとめ・天気は除く。機微な話も、sensitive_ok でなければ除く）"""
-    if EDIT_RE.search(text) or (is_sensitive(text) and not sensitive_ok) or MORNING_RE.search(text) or is_code(text) or is_weather(text):
-        return False
-    return bool(CMD_TOPIC_RE.search(text) or owns(text, cmd_dir))
 
 
 def is_code(text: str) -> bool:

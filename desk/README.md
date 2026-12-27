@@ -35,10 +35,9 @@ Cmd の `Notes/音声連携.md` の「多段ルーティング（2026-12-04 決�
 | 調べもの・ニュース・値段・店・「近くの〜」 | 検索 API（Tavily）→ 要約は Gemini → Claude | 調べたページの一覧 |
 | 比べる・まとめて調べる（深い検索） | Gemini（グーグル検索つき）→ Claude | 調べたページの一覧 |
 | 体調・体重・気分・習慣・筋トレ | Codex（Ray が記録を読んで渡す）→ Claude。無料枠には渡さない | Codex・Claude が選ぶ |
-| やること・メモ・ノートの作業（お金・予定・体調・仕事を含まないもの） | **Aider＋Groq** → Codex（Cmd で作業）→ Claude | Codex・Claude が選ぶ |
-| お金・仕事・予定・メモ・ファイルの作業・天気・朝のまとめ | Codex（Cmd で作業）→ Claude | Codex・Claude が選ぶ |
+| やること・お金・仕事・予定・メモ・ノートやファイルの作業・天気・朝のまとめ | Codex（Cmd で作業）→ Claude | Codex・Claude が選ぶ |
 | 添付画像・Claude との話の続き・「先ほどの話」 | Claude | Claude が選ぶ |
-| **持ち主の話かもしれないもの**（自分・身近な人・気持ち・体・暮らしの事情・メールアドレスや電話番号） | Codex（Cmd で作業）→ Claude。無料枠・Gemini・検索・OpenCode・Aider には渡さない | Codex・Claude が選ぶ |
+| **持ち主の話かもしれないもの**（自分・身近な人・気持ち・体・暮らしの事情・メールアドレスや電話番号） | Codex（Cmd で作業）→ Claude。無料枠・Gemini・検索には渡さない | Codex・Claude が選ぶ |
 
 **迷ったら外へ出さない**（2026-12-12 決定）：外の段（学習に使われうる無料枠・Gemini・検索）に渡すのは、持ち主の話の言葉（`route.py` の `OWNER_RE`・`PRIVATE_RE`・体調の言葉・Cmd のノートの題・メールアドレスや電話番号の形）に1つも当たらない頼みだけです。言葉は広めに取っています。外れて損をするのは「少し遅い・Codex の枠を使う」だけで、当たらずに外へ出すと取り消せないためです。前のやり取りも、持ち主の話かもしれない頼みは、だれが答えたかによらず外へは渡しません。RayChat で Groq・Gemini を選んでも同じです
 
@@ -164,7 +163,7 @@ Siri と Siri アプリのように、同じ Ray を文字で使うチャット�
 - **チャットを分ける**（ChatGPT のように。2026-12-05 決定）：RayChat の「新しいチャット」で、話ごとに分けて残す（`ray/chats.py`）。1つのチャット＝Cmd の `Data/ray/chats/` の JSON 1つで、やり取りと会話の続き（Claude のセッション・頭が持っているやり取り）を持つ。チャットの中で答える間だけ、Ray の会話の続きを入れかえる（`Assistant.thread`）ので、声の Ray の話はそのまま。机の Ray と iPhone 用の Ray が同じ場所を読む
   - **チャットは Cmd に残す**（2026-12-12 から）：書くたびにコミットし（頼みと答えで1つ。名前を変える・消すも1つ）、push は会話のログとまとめる。Mac が壊れてもチャットが残る。前の `~/.ray/chats` の分は、起動したときに Cmd へ写す（前の方は消さない）。`[ui] chats_dir` に Cmd の外を書くと、そこに置いてコミットしない
   - 通知の鍵・頼みごとの記録・リマインダーは端末ごとのものなので、Cmd に入れず `~/.ray` に置く（`[ui] ray_dir`）
-  - チャットには持ち主の話が入るので、OpenCode・Aider（無料のAI）には読ませない（`Data/` は前から読ませない決まり）
+  - チャットには持ち主の話が入るので、無料のAIには読ませない（`Data/` は前から読ませない決まり）
   - 受け口：`GET /api/chats`（一覧）・`GET /api/chats/<id>`・`POST /api/chats`（作る）・`POST /api/chats/<id>/rename`・`POST /api/chats/<id>/delete`。頼むときは `POST /api/ask` に `"thread": "<id>"`
   - チャットの中身はこの Mac だけに残る（Cmd の `Data/ray/` の記録は、これまでどおり1回ずつ残る）
 - **ホーム画面のアプリ（PWA）**：`/chat.webmanifest`（名前「Ray チャット」・アイコンは RayChat の `icon-*.png`）と、Service Worker `/chat-sw.js`（RayChat の `sw.js`。働く範囲は `/chat`）。アイコンと Service Worker は、ホーム画面に置くときにログインの前でも読める（秘密は無い）
@@ -273,11 +272,11 @@ iPhone の Overland（裏で位置を送る）
 
 ### 早見表（どの AI にも同じものを渡す）
 
-フォルダの場所・Ray が2つあること・再起動のしかた・テストの流し方・ファイルの役目を `ray/cheatsheet.md` に書き、Claude・Codex・OpenCode・Aider に毎回渡します（`ray/cheatsheet.py`）。探す往復（Grep・Glob）を省くためです。ファイルを読めない無料枠・Gemini には渡しません。中身を変えたいときは `cheatsheet.md` を直すだけで済みます（`{cmd}`・`{self}`・`{chat}` は、その Mac の場所に置きかわる）。`[cheatsheet] enabled = false` で渡さなくなります。
+フォルダの場所・Ray が2つあること・再起動のしかた・テストの流し方・ファイルの役目を `ray/cheatsheet.md` に書き、Claude・Codex に毎回渡します（`ray/cheatsheet.py`）。探す往復（Grep・Glob）を省くためです。ファイルを読めない無料枠・Gemini には渡しません。中身を変えたいときは `cheatsheet.md` を直すだけで済みます（`{cmd}`・`{self}`・`{chat}` は、その Mac の場所に置きかわる）。`[cheatsheet] enabled = false` で渡さなくなります。
 
 ### 画面の決まりは、どの AI にも同じものを渡す（2026-12-15）
 
-前は Claude だけが全部の画面の決まり（`brain.SCREEN_PROMPT`）を受け取り、Codex・OpenCode・Aider は短い版でした。そのため Codex は、その日の筋トレのメニュー（`workout` の `menu`）・天気・ウェブのページなどの画面を知らず、「今日の筋トレのログは？」に画面をつけずに答えていました。今は Claude・Codex・OpenCode・Aider に同じ決まりを渡します（Aider は指示を置く場所だけ違うので、種類と JSON の部分 `SCREEN_KINDS` を渡す）。文字数の上限がきびしい Gemini・無料枠は短い版のままです。
+前は Claude だけが全部の画面の決まり（`brain.SCREEN_PROMPT`）を受け取り、Codex は短い版でした。そのため Codex は、その日の筋トレのメニュー（`workout` の `menu`）・天気・ウェブのページなどの画面を知らず、「今日の筋トレのログは？」に画面をつけずに答えていました。今は Claude・Codex に同じ決まりを渡します。文字数の上限がきびしい Gemini・無料枠は短い版のままです。
 
 ### 天気・家計・やことも Ray が自分で答える（2026-12-15）
 
@@ -313,22 +312,11 @@ AI に頼むと答えるまで時間がかかるので、黙っている間を�
 
 会話のログと Ray が書いたファイルは、書いたらすぐコミットし、push は最後に書いてから60秒あと（`[log] push_delay`）に1回にまとめます。会話の途中は、終わるまで待ちます。Ray を止めるときは、残りをすぐ送ります。取り込みでぶつかって止まったら、元に戻して次の機会にもう一度送ります。
 
-**Cmd の書き込みは Ray に集める**（2026-12-12 から）：Claude・Codex・Aider は Cmd の git（add・commit・pull・push）を使いません。作業の前に Ray が最新を取り込み、終わったあとに、その作業で増えた変更だけを Ray が形を確かめてコミットします（push は上のとおりまとめて）。Claude の書き込みで形が崩れていた（やることの形・日付の形）ファイルは、消さずに残し、コミットだけしません（ログの `usage.unformatted`）。Codex・Aider は前から、崩れていたら元に戻します。`[claude] ray_commits = false` で前の動き（Claude が自分でコミット・push）に戻ります
+**Cmd の書き込みは Ray に集める**（2026-12-12 から）：Claude・Codex は Cmd の git（add・commit・pull・push）を使いません。作業の前に Ray が最新を取り込み、終わったあとに、その作業で増えた変更だけを Ray が形を確かめてコミットします（push は上のとおりまとめて）。Claude の書き込みで形が崩れていた（やることの形・日付の形）ファイルは、消さずに残し、コミットだけしません（ログの `usage.unformatted`）。Codex は前から、崩れていたら元に戻します。`[claude] ray_commits = false` で前の動き（Claude が自分でコミット・push）に戻ります
 
 ## 止まったら知らせる（見守り）
 
 Ray（机・iPhone 用のサーバー）は、5分ごとに Cloudflare（このリポジトリの Workers）へ「生きている」と知らせます（`ray/heartbeat.py`）。20分知らせが無ければ、スマホに ntfy で「止まっています」、戻ったら「戻りました」と届きます。送るのは「どの Ray か」だけです。設定は `config.toml` の `[watch]`（url と token）と、[Workers の README](../README.md) の「Ray の見守り」。止まっているあいだは、iPhone のショートカット「聞く」が受け皿です
-
-## 定番の返事（毎回同じでよいもの）
-
-自己紹介のように毎回同じでよい返事は、用意しておいたものをそのまま使います。Claude も Gemini も呼ばないので、すぐに答えます（`ray/canned.py`）。
-
-- 1つの返事が1つの `.md` です。頭に `match:`（当てる言い方の正規表現）と `max_chars:`（これより長い発話には当てない。既定20字）、`---` のあとに本文を書きます
-- 本文は Claude の返事と同じ形です。`@画面 diagram {...}`（Mermaid の図）や `@画面 steps {...}`（スライド）の行で、画面も一緒に出せます
-- 置き場所：Ray に最初から入っているものは `desk/ray/canned/`（今は `自己紹介.md`）。声で保存したものは Cmd の `Data/ray/canned/`（持ち主のデータを含みうるので Cmd に置きます）
-- 「今の答えを定番にして」と言うと、直前の答えを、同じ言い方で聞かれたら返す定番として保存します
-- 「自己紹介を直して」のように、変える・直す話は定番で答えず、いつもの振り分けに回します
-- ファイルは聞かれるたびに読むので、書きかえたら起動し直さなくても次から変わります
 
 ## PC の操作（VS Code・ブラウザ）
 
@@ -829,7 +817,7 @@ SF らしさは、次の要素を組み合わせて出しています（映画�
 
 | モデルの当て | Ray がすること |
 |---|---|
-| お金・体調・予定 | 無料枠・Gemini・検索・OpenCode・Aider に渡さない（Codex → Claude） |
+| お金・体調・予定 | 無料枠・Gemini・検索に渡さない（Codex → Claude） |
 | Cmd の話（読む・書く） | 学習しうる外の段（無料枠・Gemini・検索）に渡さない |
 | 調べもの | 無料枠が答える前に、検索の経路を試す（`search = false` で使わない） |
 | それ以外・確からしさが `min_p`（0.85）未満 | 今までどおり |
@@ -910,37 +898,6 @@ SF らしさは、次の要素を組み合わせて出しています（映画�
 - 台帳が無いときは、これまでどおりの振り分けで答えます。いいねがまだ無いときは、そう言います
 - `[outfit] brief = true` で、朝のまとめにも入れます。使わないときは `enabled = false`
 
-## OpenCode＋Gemini（Cmd の調べ役・任意）
-
-機微でない Cmd についての質問（「頭痛予報アプリってどういう仕組みだっけ？」「どこなにってどんなアプリ？」「プロジェクト一覧」）は、OpenCode が自分で Cmd を探して読み、画面つきで答えます（`ray/opencode.py`。4〜12秒ほど）。書き換えの頼みは受けません（Aider・Codex へ）。
-
-1. `brew install opencode`
-2. `config.toml` に `[opencode]` `enabled = true`（鍵は `[gemini] api_key` を使う）
-
-- Groq は1分8,000トークンで、OpenCode の1回目の送信で超えるため、Gemini の無料枠で動かします
-- 無料枠にはお金・予定・体調・仕事を渡さない決まりなので、デイリー（`YYYY/`）・`Data/`・`Finance/` と、タグにお金・仕事・体のことがあるノート（`引越し貯金.md` など）は、OpenCode の設定で読めなくしています。中身の検索（grep）は線引きを越えて中身を返すので止め、コマンド・書き換え・ウェブ・サブエージェントも止めています
-- 答えが読めないファイルにあるとき・見つからないときは「@クロード」と返し、Codex が受けます。話から決まる「先に見るファイル」が読めないものなら、最初から OpenCode を飛ばします
-
-## Aider＋Groq（作業の主役・任意）
-
-機微でない Cmd の作業（「インボックスに牛乳を買うを追加して」「AIに頼みたいことに〜を足して」など）は、Aider と Groq の無料枠（`gpt-oss-120b`）が最初に受けます（`ray/aider.py`）。だめなら Codex、それもだめなら Claude です。
-
-1. `pipx install aider-chat`（または `pip install aider-chat`）
-2. Groq で鍵を作り、環境変数 `GROQ_API_KEY` に入れる（軽い質問の無料枠と同じ鍵）
-3. `config.toml` に `[aider]` `enabled = true`
-4. `python -m ray --check` で、Aider・鍵・Cmd の `.aider.conf.yml` があるかを確かめる
-
-- Groq の無料枠は1分のトークンが少ない（1分8,000）ので、Ray が話から決めた「先に見るファイル」（Inbox・プロジェクト・ノートなど）だけを Aider に渡します。リポジトリの地図は作らせません（`--map-tokens 0`）
-- 先に見るファイルが決まらない頼みは、Aider では受けずに Codex に回します
-- **お金・予定・体調・仕事の話と、デイリー・`Data/`・`Finance/` のファイルは渡しません**（Groq が学習に使わないと確かめるまで）。Claude と Cmd の Codex が答えたやり取りも渡しません
-- 決まりは Cmd の `.aider.conf.yml`（`CLAUDE.md` と `AGENTS.md` を読む）で読みます
-- Aider には git を使わせません（`--no-auto-commits`）。書き換えたファイルは、Codex と同じく Ray が形を確かめてからコミットします。崩れていたら元に戻して Codex へ
-- 返事は、Aider の出力の最後の「レイ：」の行から取ります。無ければ失敗として Codex へ
-- Groq が上限を返したら、60分（`rest_min`）は Aider を起こしません
-- Aider は API のエラーのとき自分で1分ほどやり直します。待たせすぎないよう、60秒（`timeout`）で止めて Codex に回します
-- 確かめたこと：Aider 0.86.2 で、Ray が渡すオプションが全部使えること、Cmd の `.aider.conf.yml` を読めること、作業のあとに Aider 自身のファイルが Cmd に残らないこと
-- 会話の記録には `brain: aider` と、渡したファイル（`usage.files`）、書いたファイル（`usage.wrote`）が残ります
-
 ## Codex（Claude より先に受ける・任意）
 
 Codex CLI（ChatGPT の無料プランの枠）を、Claude より先に使います。Claude は最終手段です（決めたことは Cmd の `Notes/音声連携.md`「多段ルーティング（2026-12-04 決定）」）。
@@ -975,43 +932,9 @@ Cmd で作業するときの決まり
 - `~/.codex/config.toml` は読みません（`user_config = false`）。ほかの用途の既定モデル（Ollama など）を持ち込まないためです
 - 会話の記録には `brain: codex`（Ray のリポジトリ）か `brain: codex_cmd`（Cmd）と、回した理由（`usage.why`：`code`・`cmd`・`continue`・`claude_limit`）、Cmd に書いたファイル（`usage.wrote`）、形が崩れて戻したときの理由（`usage.rejected`）が残ります
 
-## n8n から話させる（任意）
-
-n8n のワークフロー（定時・メールが届いたとき・Webhook など）から、Ray に文を送って読み上げさせ、画面にも出せます。
-
-1. `config.toml` に `[notify]` を書く：`enabled = true`、`token = "（16文字以上の合言葉）"`。合言葉は `python3 -c 'import secrets; print(secrets.token_urlsafe(24))'` で作れる
-2. n8n で HTTP Request ノードを置く
-   - Method：`POST`。URL：`http://127.0.0.1:8765/notify`
-   - Header：`X-Ray-Token` に、合言葉を入れる
-   - Body：JSON で `{"title": "天気", "text": "明日は雨です。傘を持ってください。"}`
-3. 例のワークフローは `examples/n8n/ray-notify.json`（毎朝8時）。n8n の画面で「Import from File」して、合言葉を入れ替えて使う
-
-- `text` は Claude の返事と同じ形です。`@画面 steps {"title": "…", "steps": ["…"]}` の行を入れると、図やスライドも出ます。Claude も Gemini も呼びません
-- 会話の途中に届いたら、終わるまで待ってから話します（10分より長く待ったら捨てます。`wait_sec`）。続けて届いたら順番に話します
-- 話している途中でキーを押せば、いつもどおり止まります
-- 話した内容は、会話の記録（`Data/ray/`）に `brain: n8n` として残ります
-- 受け口は Mac の中（127.0.0.1）だけです。n8n を Docker で動かすと届かないので、Mac で直接動かしてください（`n8n start`）
-- n8n をサーバーに置くときは、Tailscale を通して `[notify] listen` で受けます。手順は [`n8n-server/README.md`](n8n-server/README.md)（外から受けるのは `/notify` だけで、状態の画面は見せません）
-- 合言葉が違うもの、JSON でないものは受け付けません（ブラウザで開いたページから、勝手に話させられないようにするため）
-
-## 声で機器を動かす・Muse に聞く（任意）
-
-「電気つけて」→ Ray → n8n → SwitchBot、「ミューズに聞いて、…」→ Ray → n8n → Muse とつなぎます。Ray から先に LLM は挟みません。
-
-1. n8n を起動して（`n8n start`）、`examples/n8n/ray-switchbot.json` と `ray-muse.json`（使うほうだけ）を Import する
-2. 「Ray から」のノードに Header Auth の資格情報を作る：Name は `X-Ray-Token`、Value は16文字以上の合言葉（`[notify]` とは別）
-3. SwitchBot：アプリの開発者向けオプションでトークンとシークレットを出す。トークンは「署名の材料」に、シークレットは「署名」の資格情報（Crypto）の Hmac Secret に入れる
-4. Muse：Meta Model API の鍵を、「Muse」のノードの Bearer Auth に入れる
-5. ワークフローを公開（Publish）し、`config.toml` の `[n8n]` に同じ合言葉と `[[n8n.commands]]` を書いて Ray を起動し直す（例は `config.example.toml`）
-
-- 言葉は `say` とぴったり同じときだけ動きます（「ください」「お願い」や句読点の違いは許す）。違えば、ふだんの会話になります
-- 解錠（`unlock`）は、書いてあっても受け付けません。声が聞こえれば誰でも開けられてしまうためです
-- Muse には、予定・お金・仕事・メモなど持ち主のデータの話は渡しません。**Muse の API は有料**です。例のモデルは学習に使われない `muse-spark-1.3`（`-contributor` は学習に使われる）
-- Muse の返事に入った「@画面」は無視し、Muse の問いかけへの「はい」を Claude への許可にはしません
-
 ## 料金
 
-（`[n8n] muse` を使わなければ）すべて無料です。Claude Code は Pro の枠で動きます（ふだんの Claude Code と同じ上限を分け合います）。`ANTHROPIC_API_KEY` が設定されていても、Rayは子プロセスに渡さないので API の課金にはなりません。
+すべて無料です。Claude Code は Pro の枠で動きます（ふだんの Claude Code と同じ上限を分け合います）。`ANTHROPIC_API_KEY` が設定されていても、Rayは子プロセスに渡さないので API の課金にはなりません。
 
 ## テスト
 
@@ -1026,7 +949,7 @@ python3 -m unittest discover -s tests -t .   # マイク・スピーカーなし
 | `ray/__main__.py` | 起動・キー入力・`--check` / `--text` |
 | `ray/app.py` | 会話の流れ（続きの会話・確認・リセット・ログ） |
 | `ray/brain.py` | `claude -p` の呼び出しと、許可するツール・声用の指示 |
-| `ray/local.py` | 振り分け（`HybridBrain`）。`STAGES` に、試す段の順番（チャットで選んだ頭 → 収支の報告 → コードは Codex → Codex の続き → 軽い段（天気・無料枠・調べもの）→ OpenCode → Aider → Codex（Cmd）→ Claude が上限のとき Codex）を並べ、最後が Claude。段ごとの決まりは `_stage_*` の関数の先頭に書く |
+| `ray/local.py` | 振り分け（`HybridBrain`）。`STAGES` に、試す段の順番（チャットで選んだ頭 → 収支の報告 → コードは Codex → Codex の続き → 軽い段（天気・無料枠・調べもの）→ Codex（Cmd）→ Claude が上限のとき Codex）を並べ、最後が Claude。段ごとの決まりは `_stage_*` の関数の先頭に書く |
 | `ray/route.py` | 振り分けの見分け（何の話か・持ち主の話か）を言葉のルールで決める。天気・体調・家計のデータの下ごしらえも |
 | `ray/stt.py` | 音声入力（mlx-whisper / whisper.cpp） |
 | `ray/drive.py` | 操作モード：声で前のアプリを動かす（すぐ決まる手・AI の手・確認・割りこみ）。押す・打つのは RayScreen.app |

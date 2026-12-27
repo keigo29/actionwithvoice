@@ -58,7 +58,7 @@ class LogFixTest(unittest.TestCase):
         self.assertEqual(report_topic("近くの家系ラーメンを調べて"), "近くの家系ラーメン")
         a = Assistant.__new__(Assistant)
         notes = []
-        a.notify = lambda text, title="", source="n8n": notes.append(text)
+        a.notify = lambda text, title="", source="ray": notes.append(text)
         a.report("近くの家系ラーメンを調べて", "", "調べた範囲では分かりませんでした。", "gemini")
         self.assertEqual(notes[0], "近くの家系ラーメンは、調べた範囲では分かりませんでした。")
         # 添え書き（公式では確かめられなかった）があっても、中身があれば「調べがつきました」
@@ -202,7 +202,7 @@ class BackgroundSearchTest(Base):
         a = Assistant(self.cfg, h, FakeSpeaker(), StateHub(), log=lambda *x, **k: None)
         self.assertEqual(h.on_report, a.report)
         notes, pushes = [], []
-        a.notify = lambda text, title="", source="n8n": notes.append((text, title, source))
+        a.notify = lambda text, title="", source="ray": notes.append((text, title, source))
 
         class Push:
             def notify_later(self, *args, **kw):

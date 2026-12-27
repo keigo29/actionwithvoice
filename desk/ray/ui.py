@@ -1,9 +1,6 @@
 """状態表示：光る円の HTML 1枚と、状態を流す SSE（http://localhost:8765）
 
-POST /notify：n8n などから Ray に話させる（[notify]）。JSON で {"text": "…", "title": "…"}。
-text は Claude の返事と同じ形で、「@画面 種類 {JSON}」の行も使える。
-合言葉（X-Ray-Token か Authorization: Bearer）が合うときだけ受け付ける。
-ブラウザのページから勝手に送られないよう、Content-Type が application/json のものだけ受ける
+外からの知らせの受け口（POST /notify）は、使っていないので外した（2026-12-27）
 """
 
 from __future__ import annotations
@@ -83,29 +80,6 @@ class StateHub:
                 self.listeners.remove(q)
 
 
-def check_notify(headers, body: bytes, token: str, max_bytes: int = 65536) -> tuple[int, dict]:
-    """受け取った知らせを確かめる。(HTTP の番号, 中身 か エラー)"""
-    if not token:
-        return 403, {"error": "config.toml の [notify] token が空です"}
-    given = headers.get("X-Ray-Token") or ""
-    auth = headers.get("Authorization") or ""
-    if not given and auth.lower().startswith("bearer "):
-        given = auth[7:].strip()
-    if not hmac.compare_digest(given.encode(), token.encode()):
-        return 401, {"error": "合言葉が違います"}
-    if not (headers.get("Content-Type") or "").lower().startswith("application/json"):
-        return 415, {"error": "Content-Type は application/json にしてください"}
-    if len(body) > max_bytes:
-        return 413, {"error": f"{max_bytes} バイトまでです"}
-    try:
-        d = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return 400, {"error": "JSON が読めません"}
-    if not isinstance(d, dict) or not str(d.get("text") or "").strip():
-        return 400, {"error": "text が空です"}
-    return 202, {"text": str(d["text"]).strip(), "title": str(d.get("title") or "").strip()}
-
-
 COOKIE = "ray_session"
 # ホーム画面に追加したとき、ブラウザの枠を出さず、アプリとして開くための決まり（ログイン前にも読まれる。秘密は入れない）
 APP_HEAD = """<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png?v=2">
@@ -165,11 +139,10 @@ def cookies(headers) -> dict:
     return out
 
 
-def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None = None,
-          notify_cfg: dict | None = None, host: str = "127.0.0.1", notify_only: bool = False,
+def serve(hub: StateHub, port: int, host: str = "127.0.0.1",
           remote: dict | None = None, local: dict | None = None, vision=None,
           chat: Path | str | None = None) -> ThreadingHTTPServer:
-    """状態の画面と知らせの受け口。notify_only なら POST /notify だけ受ける（Mac の外に開くとき用）
+    """状態の画面と、画面からの頼みの受け口
 
     remote（サーバーの Ray。iPhone から使う）：{"token", "ask"(文), "stop"()}。
     画面も含めて、合言葉でログインした人だけに見せる。POST /api/ask {"text"} で頼み、POST /api/stop で止める
@@ -177,7 +150,6 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
     local（机の Ray の入力欄）：{"ask"(文), "stop"(), "restart"(), "quit"(), "log"(番号)}。この Mac の画面からだけ受ける
     （restart・quit は Ray の再起動と停止。サーバーの Ray では受けない）
     """
-    notify_cfg =notify_cfg or {}
     want = session_value(remote["token"]) if remote else ""
     chat_dir = Path(chat).expanduser() if chat else None
     boot = secrets.token_hex(8)  # 起動ごとの印。画面が、起動し直したことを見分ける
@@ -597,20 +569,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
             if remote and (chats_path or path in ("/login", "/api/ask", "/api/stop", "/api/image", "/api/audio", "/api/wake", "/api/diag") + phone_live):
                 self._remote_post(path)
                 return
-            if path != "/notify" or not on_notify:
-                self.send_error(404)
-                return
-            try:
-                n = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
-                n = 0
-            limit = int(notify_cfg.get("max_bytes", 65536))
-            body = self.rfile.read(min(n, limit + 1)) if n > 0 else b""
-            code, d = check_notify(self.headers, body, notify_cfg.get("token", ""), limit)
-            if code != 202:
-                self._json(code, d)
-                return
-            self._json(202, {"ok": True, "queued": on_notify(d["text"], d["title"])})
+            self.send_error(404)
 
         def do_GET(self):
             path = self.path.split("?", 1)[0]
@@ -639,7 +598,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                     return
                 self._file("image/jpeg", body, 3600)
                 return
-            if path.startswith("/api/out/") and (remote or local) and not notify_only:  # Ray から送る画像（画面の写真など）
+            if path.startswith("/api/out/") and (remote or local):  # Ray から送る画像（画面の写真など）
                 if not self._image_ok():
                     return
                 name = path.rsplit("/", 1)[-1]
@@ -650,9 +609,7 @@ def serve(hub: StateHub, port: int, on_notify: Callable[[str, str], int] | None 
                     return
                 self._file(outbox.TYPES[m.group(1)], f.read_bytes(), 3600)
                 return
-            if notify_only:  # 画面には会話の中身が出るので、外からは見せない
-                self.send_error(404)
-            elif remote and path in APP_FILES:
+            if remote and path in APP_FILES:
                 if path.endswith(".png"):
                     self._file("image/png", (PAGE.parent / path[1:]).read_bytes(), 86400)
                 else:

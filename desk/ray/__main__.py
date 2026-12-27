@@ -63,19 +63,6 @@ def check(cfg: dict) -> bool:
             line((Path(cfg["cmd_dir"]) / "AGENTS.md").exists(), "Cmd の AGENTS.md（Codex が Cmd の決まりを読む）",
                  "Cmd を git pull する")
             print("ℹ️  Codex が Cmd で作業します。ChatGPT の設定の「すべての人のためにモデルを改善する」をオフにしてください")
-    if cfg["aider"]["enabled"]:
-        a = cfg["aider"]
-        line(bool(shutil.which(a["bin"])), "Aider（aider）", "pipx install aider-chat")
-        key = a.get("key_env", "GROQ_API_KEY")
-        line(not key or bool(os.environ.get(key)), f"Aider の鍵（環境変数 {key}）", "Groq で鍵を作って入れる")
-        line((Path(cfg["cmd_dir"]) / ".aider.conf.yml").exists(), "Cmd の .aider.conf.yml（Aider が CLAUDE.md を読む）",
-             "Cmd を git pull する")
-    if cfg.get("opencode", {}).get("enabled"):
-        from .opencode import gemini_key
-        o = cfg["opencode"]
-        line(bool(shutil.which(o["bin"])), "OpenCode（opencode）", "brew install opencode")
-        line(not o["model"].startswith("google/") or bool(gemini_key(cfg, os.environ)),
-             f"OpenCode の鍵（Gemini。{o['model']}）", "[gemini] api_key か GEMINI_API_KEY を入れる")
     if os.environ.get("ANTHROPIC_API_KEY"):
         print("⚠️  ANTHROPIC_API_KEY が設定されています。Rayは子プロセスに渡さないので Pro の枠で動きます")
     if cfg["local"]["enabled"]:
@@ -129,21 +116,6 @@ def check(cfg: dict) -> bool:
         m = cfg["wake"]["model"]
         line(bool(m) and (is_builtin(m) or Path(m).exists()), f"ウェイクワードのモデル（{m or 'なし'}）",
              "wake.model に hey_jarvis などの内蔵の呼び名か、学習した .onnx を指定")
-    if cfg["notify"]["enabled"]:
-        line(len(cfg["notify"]["token"]) >= 16, f"n8n からの知らせ（POST http://127.0.0.1:{cfg['ui']['port']}/notify）",
-             "[notify] token に16文字以上の合言葉を入れる（python3 -c 'import secrets; print(secrets.token_urlsafe(24))'）")
-        listen = cfg["notify"].get("listen", "")
-        if listen:
-            import socket
-
-            try:
-                with socket.socket(socket.AF_INET6 if ":" in listen else socket.AF_INET) as s:
-                    s.bind((listen, 0))
-                can = True
-            except OSError:
-                can = False
-            line(can, f"外からの知らせ（POST http://{listen}:{cfg['ui']['port']}/notify）",
-                 "Tailscale を起動して、tailscale ip -4 の IP を [notify] listen に入れる")
     return ok
 
 
@@ -479,7 +451,6 @@ def run(cfg: dict, use_ui: bool) -> None:
     threading.Thread(target=stt.warm, args=(cfg,), daemon=True).start()  # 聞き取りのモデルを先に読み込む
     from . import heartbeat
     heartbeat.start(cfg, "desk")  # 見守り：止まったらスマホに知らせてもらう（[watch] url が空なら何もしない）
-    notify = cfg["notify"]["enabled"]
     show = use_ui and cfg["ui"]["enabled"]
     if show:
         from .usage import UsageWatcher
@@ -526,8 +497,7 @@ def run(cfg: dict, use_ui: bool) -> None:
             assistant.vision = vision
             local["gesture"] = lambda on: assistant.set_gesture(on, quiet=True)
         try:
-            serve(hub, cfg["ui"]["port"], on_notify=assistant.notify if notify else None, notify_cfg=cfg["notify"],
-                  local=local, vision=vision if show else None, chat=cfg["ui"].get("chat_dir") if show else None)
+            serve(hub, cfg["ui"]["port"], local=local, vision=vision if show else None, chat=cfg["ui"].get("chat_dir") if show else None)
         except OSError as e:
             if e.errno != errno.EADDRINUSE:
                 raise
@@ -535,16 +505,6 @@ def run(cfg: dict, use_ui: bool) -> None:
             print(f"Ray はもう動いています（{cfg['ui']['port']} 番を使っています）。動いている Ray をそのまま使うか、"
                   "止めてから起動してください。")
             sys.exit(1)
-    if notify:
-        print(f"n8n からの知らせを受けます：POST http://127.0.0.1:{cfg['ui']['port']}/notify")
-        listen = cfg["notify"].get("listen", "")
-        if listen:
-            try:  # サーバーの n8n から Tailscale を通って届く知らせ
-                serve(hub, cfg["ui"]["port"], on_notify=assistant.notify, notify_cfg=cfg["notify"],
-                      host=listen, notify_only=True)
-                print(f"外からの知らせも受けます：POST http://{listen}:{cfg['ui']['port']}/notify")
-            except OSError as e:
-                print(f"⚠️  {listen} で知らせを受けられません（Tailscale はつながっていますか？）：{e}")
     if show:
         url = f"http://localhost:{cfg['ui']['port']}/"
         print(f"状態の画面：{url}")

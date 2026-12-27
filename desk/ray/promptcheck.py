@@ -55,6 +55,7 @@ def _total_in(u: dict) -> int:
 
 def analyze(rows: list[dict]) -> dict:
     claude = [d["usage"] for d in rows if d.get("brain") == "claude" and isinstance(d.get("usage"), dict)]
+    # aider・canned・n8n は 2026-12-27 に外した。前の記録を数えるために残す
     gemini = [d["usage"] for d in rows if d.get("brain") not in ("claude", "codex", "codex_cmd", "aider", "local", "canned", "n8n", "ray")
               and isinstance(d.get("usage"), dict)]
     rws = [d["rewrite"] for d in rows if isinstance(d.get("rewrite"), dict)]

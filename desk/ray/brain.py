@@ -73,7 +73,7 @@ SCREEN_PROMPT = """持ち主の前には画面があります。返事には毎�
 """
 
 # Gemini・無料枠用の、短い画面の決まり（文字数の上限がきびしいので短く）。
-# Claude・Codex・OpenCode・Aider には、全部の決まり（SCREEN_PROMPT）を同じように渡す（2026-12-15）
+# Claude・Codex には、全部の決まり（SCREEN_PROMPT）を同じように渡す（2026-12-15）
 SCREEN_LITE = """
 画面の決まり：持ち主の前には画面があります。持ち主は、答えを図や表で見たいと言っています。あいさつ、お礼、雑談、はい・いいえで済む答え以外は、最初の行に画面の指示を1行だけ書いてください。指示の行は読み上げられません。
 種類は、答えの形に合うものを選ぶ（表ばかりにしない）。やり方・コツ・順番は steps、仕組み・関係・流れ・原因と結果は diagram、計算や数の求め方は calc、数の変化（推移・傾向）や数の大きさの比べは chart（グラフ）、言葉で比べる・項目を並べるときは table。
@@ -89,8 +89,6 @@ SCREEN_LITE = """
 """
 
 # Codex（Cmd で作業）に足す、持ち主のデータの画面（中身は Ray が Cmd から集める）
-# 種類と JSON の書き方だけ（Aider のように、指示を置く場所の決まりが違う AI に、SCREEN_PROMPT の後ろ半分を渡す）
-SCREEN_KINDS = SCREEN_PROMPT[SCREEN_PROMPT.index("種類と JSON"):]
 SCREEN_CMD = SCREEN_PROMPT  # 前の名前（Cmd の Codex 用の書き足し）。今は全部の決まりに入っている
 
 

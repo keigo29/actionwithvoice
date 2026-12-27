@@ -280,12 +280,9 @@ class ScreenTest(unittest.TestCase):
         self.assertIn(brain.SCREEN_PROMPT, proc.stdin_text)  # Claude と同じ画面の決まり（2026-12-15）
 
     def test_every_ai_gets_the_same_screen_rules(self):
-        # 渡さない決まりが多すぎた：Claude・Codex・OpenCode・Aider に同じ画面の決まりを渡す（2026-12-15）
-        from ray import aider, opencode
-        self.assertIn(brain.SCREEN_KINDS, aider.AIDER_SCREEN)
-        self.assertIn("menu", brain.SCREEN_KINDS)
+        # 渡さない決まりが多すぎた：Claude・Codex に同じ画面の決まりを渡す（2026-12-15）
+        self.assertIn("menu", brain.SCREEN_PROMPT)
         self.assertIn("その日の筋トレ", brain.SCREEN_PROMPT)
-        self.assertIn("SCREEN_PROMPT", Path(opencode.__file__).read_text(encoding="utf-8"))
 
     def test_cmd_prompt_has_data_screens_and_reads_files(self):
         import tempfile

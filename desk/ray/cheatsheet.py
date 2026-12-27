@@ -2,7 +2,7 @@
 
 ログでは、Claude が「再起動して」で再起動のやり方を Grep で探したり、Codex がフォルダを探したりして往復が増えていた。
 中身は cheatsheet.md（持ち主が直しやすいように、コードとは分ける）。{cmd}・{self}・{chat} は、その Mac の場所に置きかえる。
-渡す先：Claude（brain.py）・Codex（codex.py）・OpenCode（opencode.py）・Aider（aider.py）。ファイルを読める AI だけ
+渡す先：Claude（brain.py）・Codex（codex.py）。ファイルを読める AI だけ
 （無料枠・Gemini はファイルを読めないので渡さない。送る量が増えるだけのため）。
 """
 

@@ -34,8 +34,6 @@ from typing import Callable
 from . import hours, intent, mail, news, pcops, progress, quickweb, recall, screenlog, sushida, visuals, waiting
 from .brain import SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
-from .aider import AiderBrain
-from .opencode import OpenCodeBrain
 from .codex import CodexBrain, is_limit
 from .freetier import FreeTierBrain
 from .rewrite import Rewriter, tidy
@@ -667,7 +665,7 @@ class Turn:
     everything: list = field(default_factory=list)   # 全部のやり取り（Claude・Cmd の Codex に渡す）
     outside_ok: list = field(default_factory=list)   # 外の段に渡してよいやり取り
     private: bool = False   # 持ち主の話かもしれない（学習しうる外の段に渡さない）
-    mine: bool = False      # 自分・身近な人などの話（OpenCode・Aider にも渡さない）
+    mine: bool = False      # 自分・身近な人などの話（ブラウザの速い段にも渡さない）
     pick: str = ""          # チャットで選んだ頭
     past: list = field(default_factory=list)  # 「先ほどの話」で読み直した会話
     screen: list = field(default_factory=list)  # 「さっき見てたやつ」で探した画面のログの断片（作業レーンにだけ渡す）
@@ -701,8 +699,7 @@ class HybridBrain:
 
     def __init__(self, cfg: dict, claude, local: LocalBrain | None = None, gemini: GeminiBrain | None = None,
                  rewriter: Rewriter | None = None, search: SearchBrain | None = None, codex=None,
-                 free: FreeTierBrain | None = None, aider: AiderBrain | None = None, clock=time.monotonic,
-                 opencode=None):
+                 free: FreeTierBrain | None = None, clock=time.monotonic):
         self.cfg = cfg
         self.claude = claude
         # コードの係と、Claude が上限のときの受け皿（codex.py）
@@ -714,12 +711,6 @@ class HybridBrain:
         self.clock = clock
         self.claude_limited_at: float | None = None  # Claude が上限を返した時刻。しばらくは Claude を起こさない
         self.codex_limited_at: float | None = None   # Codex が上限を返した時刻。しばらくは Codex を起こさない
-        # 作業の主役（aider.py）：機微でない Cmd の作業は Aider＋Groq → Codex → Claude
-        self.aider = aider or AiderBrain(cfg)
-        self.aider_limited_at: float | None = None
-        # 調べ役（opencode.py）：機微でない Cmd についての質問は OpenCode＋Gemini 無料枠が読んで答える
-        self.opencode = opencode or OpenCodeBrain(cfg)
-        self.opencode_limited_at: float | None = None
         self.use_local = cfg["local"]["enabled"]
         self.local = local or LocalBrain(cfg)
         self.gemini = gemini or GeminiBrain(cfg)
@@ -1026,7 +1017,7 @@ class HybridBrain:
     # ask() は、下の STAGES を上から順に試すだけ。段は答え（Result）か None（次の段へ）を返す。
     # 段ごとに「受ける条件・渡してよいやり取り・だめなら次」を、その段の関数の先頭に書く（2026-12-12 に ask() を分けた）
     STAGES = ("_stage_sushida", "_stage_mail", "_stage_screen", "_stage_browser", "_stage_photo", "_stage_pick", "_stage_money_report", "_stage_code", "_stage_codex_continue", "_stage_light",
-              "_stage_opencode", "_stage_aider", "_stage_safe_cmd", "_stage_codex_cmd", "_stage_claude_resting")
+              "_stage_safe_cmd", "_stage_codex_cmd", "_stage_claude_resting")
 
     def ask(self, text: str, on_text: Callable[[str], None], session_id: str | None = None,
             confirmed: bool = False) -> Result:
@@ -1054,7 +1045,7 @@ class HybridBrain:
         # 持ち主の話かもしれない頼み（maybe_owner）も、だれが答えたかによらず渡さない（2026-12-12）
         t.outside_ok = [(q, a) for q, a, by in self.history if self._share_ok(q, a, by)]
         t.private = maybe_owner(text, cmd_dir)  # 持ち主の話かもしれない：外の段（無料枠・Gemini・検索）を飛ばす
-        t.mine = personal(text)  # 自分・身近な人・体などの話：Cmd を読む外の段（OpenCode・Aider）も飛ばす
+        t.mine = personal(text)  # 自分・身近な人・体などの話：学習しない無料枠に回せるかを見るのにも使う
         t.pick = self.pick if chatting() else ""
         if confirmed:
             return t
@@ -1064,7 +1055,7 @@ class HybridBrain:
         t.screen = screenlog.snippets_for(text) if t.screen_asked else []
         t.screen_note = screenlog.now_note(text) if t.screen_asked else ""
         if t.screen_asked:
-            t.private = t.mine = True  # 外の段（無料枠・Gemini・検索・OpenCode・Aider）には回さない
+            t.private = t.mine = True  # 外の段（無料枠・Gemini・検索）には回さない
         # 「先ほどの話」：保存してある会話を読み直して、Claude にだけ渡す
         t.past = recall.recent(self.cfg) if recall.wants(text) and not t.screen_asked else []
         # Claude に回すもの：添付画像・Claude との話の続き・「Claudeに接続して」・レイ自身の話・チャットで Claude を選んだ・
@@ -1169,7 +1160,7 @@ class HybridBrain:
         old = len(t.screen) - (1 if fresh else 0)
         if old:
             progress.step(f"画面のログから{old}か所を見つけました")
-        t.reply = True  # Codex がだめなら Claude（軽い段・OpenCode・Aider には回さない）
+        t.reply = True  # Codex がだめなら Claude（軽い段には回さない）
         if self._codex_cmd_ready():
             t.tried_cmd, t.cut_by = True, "codex"
             res = self._ask_codex(t.text, t.on_text, t.everything, why="screen", where="cmd", data=screenlog.context(t.screen, t.screen_note, t.screen_chat))
@@ -1372,31 +1363,6 @@ class HybridBrain:
         res, t.search_log = self._search(text, t.outside_ok, on_text)
         return res
 
-    def _stage_opencode(self, t: "Turn") -> Result | None:
-        """機微でない Cmd についての質問（読むだけ）は、まず OpenCode＋Gemini 無料枠（自分で Cmd を探して読む）
-        話から決まる「先に見るファイル」が読ませないもの（お金のタグなど）なら、OpenCode は飛ばす（読めずに回すだけ）"""
-        cmd_dir = self.cfg["cmd_dir"]
-        # 学習に使わず保存もしないモデル（2026-12-15）：自分・お金・体の話も受け、やり取りも全部渡す。画面のログの話は受けない
-        trusted = self.opencode.trusted()
-        if (t.confirmed or t.reply or t.screen_asked or (t.mine and not trusted) or not self._opencode_ready()
-                or not asks_cmd(t.text, cmd_dir, sensitive_ok=trusted)
-                or self.opencode.denied(ref_paths(tidy(t.text), cmd_dir, self.rewriter.now()))):
-            return None
-        t.cut_by = "opencode"
-        return self._ask_opencode(t.text, t.on_text, t.everything if trusted else t.outside_ok)
-
-    def _stage_aider(self, t: "Turn") -> Result | None:
-        """機微でない Cmd の作業は、まず Aider＋Groq（先に見るファイルが決まるときだけ。送る量を小さくするため）
-        質問は受けない（OpenCode・Codex へ）。お金・仕事・体のタグのノートも渡さない（2026-12-05 に引越し貯金.md を
-        Groq に送り、しかも1分8,000トークンを超えて60秒待った）"""
-        if t.confirmed or t.reply or t.mine or not self._aider_ready() or not EDIT_RE.search(t.text):
-            return None
-        refs = ref_paths(tidy(t.text), self.cfg["cmd_dir"], self.rewriter.now())
-        if not refs or is_sensitive(t.text, refs) or self.opencode.denied(refs):
-            return None
-        t.cut_by = "aider"
-        return self._ask_aider(t.text, t.on_text, refs, t.outside_ok)
-
     def _stage_codex_cmd(self, t: "Turn") -> Result | None:
         """Claude の前に Codex（Cmd で作業）。作業も、お金・予定・メモ・体調の話も、まず Codex（2026-12-04 決定）
         Claude との話の続き・「先ほどの話」・添付画像・確認への返事は Claude のまま"""
@@ -1566,66 +1532,6 @@ class HybridBrain:
         rest = self.cfg.get("codex", {}).get("limit_rest_min", 30) * 60
         return self.clock() - self.claude_limited_at < rest
 
-    def _opencode_ready(self) -> bool:
-        if not self.opencode.ready():
-            return False
-        rest = self.cfg.get("opencode", {}).get("rest_min", 30) * 60
-        return self.opencode_limited_at is None or self.clock() - self.opencode_limited_at >= rest
-
-    def _ask_opencode(self, text: str, on_text: Callable[[str], None],
-                      history: list[tuple[str, str]]) -> Result | None:
-        """OpenCode＋Gemini 無料枠で、Cmd を読んで答える。だめなら None（Aider・Codex・Claude へ）
-        渡すやり取りは、Claude と Cmd の Codex が答えたもの（持ち主のデータを含みうる）を除いた分だけ"""
-        if self.cut.is_set():
-            return None
-        n = self.cfg.get("opencode", {}).get("history", 4)
-        on_text(waiting.connecting(text, "opencode"))
-        res = self.opencode.ask(text, on_text, history=history[-n:] if n else [],
-                                today=self.rewriter.now().strftime("%Y-%m-%d"))
-        if getattr(self.opencode, "limited", False):
-            self.opencode_limited_at = self.clock()
-            print("OpenCode が上限を返しました（しばらく OpenCode は起こしません）")
-        if res.is_error or not res.answer:
-            return None
-        self.opencode_limited_at = None
-        print("（OpenCode で答えました）")
-        if isinstance(res.usage, dict):
-            res.usage["why"] = "cmd_question"
-        self.history.append((text, res.answer, "opencode"))
-        self.unseen.append((text, res.answer))
-        res.session_id, res.by = self.conv, "opencode"
-        return res
-
-    def _aider_ready(self) -> bool:
-        if not self.aider.ready():
-            return False
-        rest = self.cfg.get("aider", {}).get("rest_min", 60) * 60
-        return self.aider_limited_at is None or self.clock() - self.aider_limited_at >= rest
-
-    def _ask_aider(self, text: str, on_text: Callable[[str], None], refs: list[str],
-                   history: list[tuple[str, str]]) -> Result | None:
-        """Aider＋Groq に Cmd の作業をさせる。だめなら None（Codex・Claude へ）
-        渡すやり取りは、Claude と Cmd の Codex が答えたもの（持ち主のデータを含みうる）を除いた分だけ"""
-        if self.cut.is_set():
-            return None
-        n = self.cfg.get("aider", {}).get("history", 4)
-        on_text(waiting.connecting(text, "aider"))
-        res = self.aider.ask(text, on_text, files=refs, history=history[-n:] if n else [],
-                             today=self.rewriter.now().strftime("%Y-%m-%d"))
-        if getattr(self.aider, "limited", False):
-            self.aider_limited_at = self.clock()
-            print("Aider（Groq）が上限を返しました（しばらく Aider は起こさず、Codex に回します）")
-        if res.is_error or not res.answer:
-            return None
-        self.aider_limited_at = None
-        print("（Aider で答えました）")
-        if isinstance(res.usage, dict):
-            res.usage["why"] = "cmd"
-        self.history.append((text, res.answer, "aider"))
-        self.unseen.append((text, res.answer))
-        res.session_id, res.by = self.conv, "aider"
-        return res
-
     def _codex_resting(self) -> bool:
         if self.codex_limited_at is None:
             return False
@@ -1706,7 +1612,6 @@ class HybridBrain:
         self.local.cancel()
         self.gemini.cancel()
         self.free.cancel()
-        self.aider.cancel()
         self.rewriter.cancel()
         self.search.cancel()
         self.claude.cancel()

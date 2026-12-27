@@ -391,7 +391,6 @@ def run(cfg: dict) -> None:
     from . import phonewake
     wake = phonewake.start(cfg, assistant, remote.audio)  # iPhone の画面を開いている間も、呼び名で呼べる
     serve(hub, s["port"], host=s["listen"],
-          on_notify=assistant.notify if cfg["notify"]["enabled"] else None, notify_cfg=cfg["notify"],
           remote={"token": s["token"], "ask": remote.ask, "stop": remote.stop, "audio": remote.audio,
                   "log": talk.since, "brains": getattr(brain, "choices", None), "chats": remote.chats,
                   "tasks": remote.tasks, "views": Views(cfg), "push": remote.push,

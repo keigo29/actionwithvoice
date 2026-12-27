@@ -34,7 +34,7 @@ def recent(cfg: dict, now: datetime | None = None) -> list[tuple[str, str]]:
         try:
             r = json.loads(path.read_text(encoding="utf-8"))
             at = datetime.fromisoformat(r["datetime"])
-            if r.get("brain") != "n8n" and at >= since:
+            if r.get("brain") != "n8n" and at >= since:  # n8n は外した（2026-12-27）。前の記録に残っている知らせを除く
                 found.append((at, str(r["question"])[:MAX_CHARS], str(r["answer"])[:MAX_CHARS]))
         except (OSError, ValueError, KeyError, TypeError):
             continue  # 読めない記録は飛ばす

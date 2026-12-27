@@ -2,7 +2,7 @@
 
 段階1（shadow）：「何の話か」を小さなモデルにも当てさせて、記録に残すだけ。
 段階2（pickup。[intent] use = true のときだけ）：言葉のルール（route.py）で決まらない質問に限って、モデルの当てを使う。
-  - お金・体調・予定の話と当てたら、外の段（無料枠・Gemini・検索・OpenCode・Aider）に渡さない（Codex・Claude へ）
+  - お金・体調・予定の話と当てたら、外の段（無料枠・Gemini・検索）に渡さない（Codex・Claude へ）
   - Cmd の話（読む・書く）と当てたら、学習しうる外の段（無料枠・Gemini・検索）に渡さない
   - 調べものと当てたら、無料枠が答える前に検索の経路へ（外に出す範囲は変わらない。もともと無料枠に渡る質問）
   - ルールで決まる質問・確からしさが min_p に届かない当ては、使わない（今までどおり）
@@ -39,7 +39,8 @@ REASK_RE = re.compile(r"^(?:違う|ちがう|ちがいます|そうじゃな|そ
 REASK_SEC = 120
 
 # 実際に答えた頭 → ラベル（ルールで決まらなかったときの仮ラベル）
-BRAIN_LABELS = {"opencode": "cmd_read", "local": "general", "gemini": "general"}
+BRAIN_LABELS = {"opencode": "cmd_read",  # 2026-12-27 に外した。前の記録を読むために残す
+                "local": "general", "gemini": "general"}
 GENERIC_BRAINS = {"local", "gemini"}  # なんでも答える頭。ルールと違っても、見直しの印は付けない
 
 
@@ -93,7 +94,7 @@ def shadow(cfg: dict, text: str) -> dict:
 
 
 # ------------------------------------------------------------ 段階2：ルールの漏れを拾う
-MINE_LABELS = {"money", "health", "schedule"}  # 自分のことの話：Cmd を読む外の段（OpenCode・Aider）にも渡さない
+MINE_LABELS = {"money", "health", "schedule"}  # 自分のことの話：外の段に渡さない
 SEARCH_LABELS = {"search", "deep_search"}
 PICK_MIN_P = 0.85
 OVERRIDE_MIN_P = 0.9

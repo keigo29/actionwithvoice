@@ -18,7 +18,7 @@ iPhone の Safari（Ray の画面。プレゼン形式）
 
 ## 0. 用意するもの
 
-- Ubuntu のサーバー（n8n を置いた Oracle の無料枠のサーバーでよい。[`../n8n-server/README.md`](../n8n-server/README.md) の「1」）
+- Ubuntu のサーバー（Oracle Cloud の無料枠などでよい）
 - iPhone に Tailscale のアプリ（サーバーと同じアカウントでログイン）
 - Tailscale の管理画面 → DNS で、**MagicDNS** と **HTTPS Certificates** をオンにする（iPhone で https で開くため。https でないと、Safari の音声入力が使えません）
 

@@ -259,28 +259,6 @@ enabled = true               # 起動・画面を開く／閉じる・聞き取�
 volume = 0.5                 # 0〜1
 pitch = 0.5                  # 音の高さ。1 で元の高さ、0.5 で1オクターブ下。小さいほど低い
 
-# n8n などから Ray に話させる（POST http://127.0.0.1:8765/notify）
-# token は16文字以上の合言葉（python3 -c 'import secrets; print(secrets.token_urlsafe(24))' で作れる）
-[notify]
-enabled = false
-token = ""
-# listen = "100.x.y.z"   # サーバーの n8n から Tailscale を通して受けるとき、Mac の Tailscale の IP（n8n-server/README.md）
-
-# 作業の主役：Aider＋Groq（pipx install aider-chat。鍵は環境変数 GROQ_API_KEY）
-# 機微でない Cmd の作業を Codex より先に受ける。お金・予定・体調・仕事の話とデイリーは渡さない
-[aider]
-enabled = false
-model = "groq/openai/gpt-oss-120b"
-reasoning_effort = "low"     # 考える量。少ないほど速い（high だと30秒以上かかった）
-
-# 調べ役：OpenCode＋Gemini 無料枠（brew install opencode。鍵は [gemini] api_key と同じ）
-# 機微でない Cmd についての質問（計画・ノート・アプリ）を、自分で Cmd を探して読んで答える。書き換えはしない
-# デイリー・Data/・Finance/ と、タグにお金・仕事・体のことがあるノートは読ませない（中身の検索も止める）
-[opencode]
-enabled = false
-model = "google/gemini-flash-lite-latest"
-daily_limit = 60             # 1日に受ける回数（1回で Gemini を3〜5回呼ぶ）
-
 # Codex CLI（brew install --cask codex して codex login）。Claude より先に受ける（Claude は最終手段）
 # コードの話は Ray のリポジトリで、Cmd の作業・お金・予定・メモ・体調の話は Cmd のクローンで作業する
 # 先に ChatGPT の設定で「すべての人のためにモデルを改善する」をオフにする
@@ -289,20 +267,6 @@ enabled = false
 cmd = true                   # false で前の動き（コードの話と Claude の上限のときだけ Codex）
 private = true               # Claude が上限のとき、持ち主のデータの話も Codex が受ける
 rest_min = 60                # Codex が上限を返したら、この分は Codex を起こさない
-
-# Ray から n8n を呼ぶ（SwitchBot・Muse）。手順は README の「声で機器を動かす・Muse に聞く」
-[n8n]
-enabled = false
-url = "http://127.0.0.1:5678/webhook"
-token = ""                   # n8n の Header Auth と同じ、16文字以上の合言葉（[notify] とは別のもの）
-muse = false                 # true で「ミューズに聞いて、…」を Muse に渡す（有料の API）
-
-# [[n8n.commands]]           # 言葉がぴったり同じときだけ動く。機器の数だけ書く
-# name = "照明をつける"
-# say = ["電気つけて", "電気をつけて", "照明をつけて"]
-# device = "（SwitchBot の deviceId）"
-# command = "turnOn"
-# reply = "電気をつけました。"
 
 # RayChat の日記（記録タブの「日記」）。手順は README の「RayChat の日記」
 # 位置は iPhone の Overland が送る。受け口の URL は、日記のタブの「位置の記録をはじめる」に出る
