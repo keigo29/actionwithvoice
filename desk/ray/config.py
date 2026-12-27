@@ -21,9 +21,10 @@ DEFAULTS: dict = {
     # 聞き取りモード（「ずっと聞いて」）：キーもウェイクワードも使わずに、話すたびに聞き取って答える。声は Mac の中で文字にする
     # idle_minutes：だれも話さないと終わる分。name：空なら全部に答える。「レイ」にすると、その名前が入った話だけに答える
     "listen": {"enabled": True, "idle_minutes": 10, "silence_sec": 1.0, "max_sec": 30, "threshold": 500, "name": ""},
-    # 声で書く（dictate.py）：key を押している間に話すと、整えた文を、いま使っているアプリのカーソルの所に入れる
+    # 声で書く（dictate.py）：上のまん中の窓の「声で書く」か、key を押している間に話すと、整えた文を、いま使っているアプリのカーソルの所に入れる
+    # key：空ならキーでは始めない（右 ⌘ "cmd_r" は、かなの切り替えとぶつかるのでやめた。2026-12-27）
     # polish：学習に使わない無料枠（no_training = true）で句読点などを仕上げる。words：聞き違いを直す辞書（聞こえた言葉 = 書く言葉）
-    "dictate": {"enabled": True, "key": "cmd_r", "polish": True, "min_chars": 12, "max_chars": 1500, "timeout": 6,
+    "dictate": {"enabled": True, "key": "", "polish": True, "min_chars": 12, "max_chars": 1500, "timeout": 6,
                 "max_sec": 120, "words": {},
                 # style：raw（そのまま）/ light（軽め）/ strong（しっかり・書く先のアプリに合わせる）。language："" は [stt] と同じ・"auto" は自動
                 # free_max_sec：キーを2回押して両手をあけて話すときの長さ（終わる1分前に知らせ、切れるときは自動で入れる）

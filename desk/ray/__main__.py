@@ -185,7 +185,7 @@ class PushToTalk:
         self.tap[key] = (down, now if short and not hit else 0.0)
         return hit
 
-    # 声で書く（右 ⌘ を押している間）。録音は「頼む」と同じ糸・同じマイクで順に片づける
+    # 声で書く（[dictate] key を押している間）。録音は「頼む」と同じ糸・同じマイクで順に片づける
     def write_press(self) -> None:
         if self.dictate and not self.held:
             self.held = True
@@ -584,15 +584,16 @@ def run(cfg: dict, use_ui: bool) -> None:
     is_hotkey = key_matcher(cfg["hotkey"])
     is_write = lambda key: False  # noqa: E731
     dc = cfg.get("dictate", {})
-    if dc.get("enabled", True) and dc.get("key") and dc["key"] != cfg["hotkey"]:  # 声で書く（どのアプリでも）
+    if dc.get("enabled", True):  # 声で書く（どのアプリでも）
         from .dictate import Dictator
         assistant.dictator = ptt.dictate = Dictator(cfg, hub, free=getattr(brain, "free", None), sfx=sfx)
         ptt.max_dictate = float(dc.get("max_sec", 120))
-        is_write = key_matcher(dc["key"])
         if show:
             local["dictate"] = ptt.write_switch
         ptt.max_free = float(dc.get("free_max_sec", 1200))
-        print(f"「{dc['key']}」キーを押している間に話すと、いま使っているアプリに書き込みます（2回押すと、手を離して話せます）")
+        if dc.get("key") and dc["key"] != cfg["hotkey"]:  # 空なら、キーでは始めない（上のまん中の窓の「声で書く」だけ）
+            is_write = key_matcher(dc["key"])
+            print(f"「{dc['key']}」キーを押している間に話すと、いま使っているアプリに書き込みます（2回押すと、手を離して話せます）")
     drv = None
     if show and cfg["screen"].get("enabled", False) and cfg.get("drive", {}).get("enabled", True):  # 声で Mac をその場で動かす
         from .audio import listen_once

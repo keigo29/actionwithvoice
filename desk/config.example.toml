@@ -284,7 +284,7 @@ token = ""                   # 空なら Ray が作る（~/.ray/diary-token）
 
 [dictate]                     # 声で書く：どのアプリでも、押している間に話した言葉を整えて、カーソルの所に入れる（RayScreen.app を使う）
 enabled = true
-key = "cmd_r"                 # 右 ⌘。ほかのキーと一緒に押したとき（⌘C など）は書き取らない
+key = ""                      # 空ならキーでは始めない。"cmd_r" で右 ⌘（ほかのキーと一緒に押したとき（⌘C など）は書き取らない）
 polish = true                 # 句読点・言い直しを、学習に使わない無料枠（no_training = true）で仕上げる。false なら文字は Mac の外に出ない（書き直しは除く）
 max_sec = 120                 # 1回に話せる長さ
 style = "light"               # 仕上げ：raw（そのまま）/ light（軽め）/ strong（しっかり。メール・チャットなど書く先に合わせる）。声や窓からも変えられる

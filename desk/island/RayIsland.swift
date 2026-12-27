@@ -742,7 +742,7 @@ struct PanelBody: View {
                 }
                 Pill(label: "操作", icon: "cursorarrow.rays", fill: m.drive.on ? .acc : .track, ink: m.drive.on ? .ink : .fg, wide: true) { m.onLeave(); m.driveDo(["on": !m.drive.on]) }
                     .help("声で、いま使っているアプリを動かす（右 Option を2回押しても）").disabled(!m.screenUsable)
-                Pill(label: "声で書く", icon: "character.cursor.ibeam", wide: true) { m.dictate(true) }.help("使っているアプリに書き込む（右 ⌘ を押している間でも）").disabled(m.active)
+                Pill(label: "声で書く", icon: "character.cursor.ibeam", wide: true) { m.dictate(true) }.help("使っているアプリに書き込む").disabled(m.active)
                 Pill(label: sw.short, icon: "display", fill: sw.on ? .acc : .track, ink: sw.on ? .ink : .fg, wide: true) { m.setScreen(!sw.on) }
                     .help(m.screenState == nil ? "共同操作モードは使っていません" : "\(m.screenNote)。押すと\(sw.on ? "止めます" : "始めます")").disabled(m.screenState == nil)
             }
