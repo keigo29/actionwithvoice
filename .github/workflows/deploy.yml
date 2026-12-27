@@ -29,7 +29,7 @@ jobs:
       - name: Ray（desk）のテスト
         working-directory: desk
         run: |
-          pip install cryptography  # RayChat の知らせ（ray/push.py）の暗号
+          pip install cryptography numpy onnxruntime  # RayChat の知らせの暗号（ray/push.py）、顔チェックの計算（ray/facecheck.py）、ウェイクワード（ray/wakeword.py）
           git config --global user.name test
           git config --global user.email test@example.com
           python3 -m unittest discover -s tests -t . -v
