@@ -349,6 +349,8 @@ DEFAULTS: dict = {
     # Ray から n8n を呼ぶ（n8n.py）。commands の言葉と同じなら SwitchBot、muse = true なら「ミューズに聞いて、…」
     # 見守り（heartbeat.py）：数分ごとに Cloudflare（actionwithvoice の /ray/alive）へ「生きている」と知らせる。
     # 止まったら Cloudflare がスマホ（ntfy）に知らせる。url は https://actionwithvoice.〜.workers.dev、token は ACCESS_KEY と同じ
+    # 食事記録アプリの写真（mealphoto.py）：サーバーの Ray が、Cmd の Data/shokuji-photos を見張り、Codex に見せて栄養の下書きを作る
+    "mealphoto": {"enabled": True, "every_sec": 60, "branch": "main"},
     "watch": {"url": "", "token": "", "every_sec": 300},
     "n8n": {"enabled": False, "url": "http://127.0.0.1:5678/webhook", "token": "", "timeout": 10,
             "muse": False, "muse_timeout": 60, "commands": []},
