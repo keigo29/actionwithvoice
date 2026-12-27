@@ -728,27 +728,6 @@
   #gesture .gsbar svg { flex: none; color: var(--hi); }
   #gesture .gsnote { font-size: 16px; line-height: 24px; color: var(--muted); }
   #gesture.seen .gsbar svg { color: var(--good); }  /* 手が見えている */
-  /* 顔チェック（facecheck.py）：左下のカード。映像は残さず、外にも送らない */
-  #facecheck { display: none; }
-  body.face-on #facecheck { display: block; position: fixed; left: 16px; bottom: 16px; width: min(336px, calc(100vw - 32px)); z-index: 7;
-    background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 8px; color: var(--fg); }
-  body.typing.face-on #facecheck { bottom: 80px; }
-  body.live-on #facecheck, body.face-on #gesture, body.face-on #listenpill { display: none; }
-  /* 自動のとき：顔が映るまでは見せない（display: none にすると、カメラのコマが止まるブラウザがある） */
-  body.face-watch:not(.face-on) #facecheck { display: block; position: fixed; left: 0; bottom: 0; width: 160px; opacity: 0; pointer-events: none; z-index: -1; }
-  #facecheck.done .fcview, #facecheck.done progress, #facecheck.done button { display: none; }
-  #facecheck .fcview { position: relative; border-radius: 8px; overflow: hidden; background: var(--panel2); }
-  #facecheck video, #facecheck canvas { width: 100%; display: block; aspect-ratio: 4 / 3; transform: scaleX(-1); }
-  #facecheck video { object-fit: cover; }
-  #facecheck canvas { position: absolute; inset: 0; }
-  #facecheck .fcbar { display: flex; align-items: center; gap: 8px; margin-top: 8px; font: 16px/24px var(--font); }
-  #facecheck .fcbar svg { flex: none; color: var(--hi); }
-  #facecheck.seen .fcbar svg { color: var(--good); }
-  #facecheck .fcbar button { margin-left: auto; min-height: 40px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 12px;
-    background: var(--panel2); color: var(--fg); font: 16px/24px var(--font); cursor: pointer; }
-  #facecheck .fcbar button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
-  #facecheck progress { width: 100%; height: 8px; margin-top: 8px; display: block; accent-color: var(--good); }
-  #facecheck .fcnote { margin-top: 8px; font-size: 16px; line-height: 24px; color: var(--muted); }
   /* 聞き取りモード（「ずっと聞いて」）：左下の札。声は Mac の中で文字にすることを、字でも出す（Design/アプリ/Ray.md） */
   #listenpill { display: none; }
   body.listen-on #listenpill { display: flex; position: fixed; left: 16px; bottom: 16px; z-index: 6; align-items: center; gap: 8px;
@@ -1055,10 +1034,6 @@
 <div id="gesture" aria-live="polite"><video id="gcam" muted playsinline autoplay></video>
   <div class="gsbar"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg><span>手で操作中</span></div>
   <div class="gsnote">カメラは Mac の中だけ</div></div>
-<div id="facecheck" role="region" aria-label="顔チェック"><div class="fcview"><video id="fccam" muted playsinline autoplay></video><canvas id="fchud" width="640" height="480" aria-hidden="true"></canvas></div>
-  <div class="fcbar"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/></svg><span id="fcstate" role="status">カメラを用意しています</span><button type="button" id="fcstop">やめる</button></div>
-  <progress id="fcprog" max="1" value="0" aria-label="測った長さ"></progress>
-  <div class="fcnote">映像は残さず、外にも送りません</div></div>
 <div id="gtoast" role="status"></div>
 <div id="listenpill" role="status" aria-live="polite"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg><b>聞き取りモード</b><span id="listennote">声は Mac の中で文字にします</span></div>
 <div id="annot"></div>
@@ -2251,7 +2226,6 @@ let lastApplied = {};
 function apply(s) {
   liveFollow(s);
   gestureFollow(s);
-  faceFollow(s);
   listenFollow(s);
   // 設定の見た目は、変わったときだけ当てる（T キーで選んだ見た目を、毎回の状態で戻さないため）
   if (!urlTheme && s.theme && s.theme !== lastServerTheme) { lastServerTheme = s.theme; setTheme(s.theme); }
@@ -4319,171 +4293,6 @@ document.addEventListener("keydown", (e) => {
     livePost("/api/gesture", { on: !G.on });  // G キーで入り切り
 });
 window.__gesture = { G, gestureFeed };
-
-/* ---------- 顔チェック（ray/facecheck.py） ----------
-   「顔チェック」で Ray が face.on を送ってくる。顔の点（MediaPipe Face Landmarker）から、おでこと両ほおの四角を決め、
-   1コマごとに四角の中の色の平均だけを覚える。映像も写真も残さず、終わったら色の平均だけを同じ Mac の Ray に送る */
-const FACE_MIN = 10, FACE_STEP = 5;  // 顔が10秒続けて映ったら Ray に確かめてもらい、まだなら5秒ごとに（ray/facecheck.py の MIN_SEC）
-const FC = { on: false, auto: false, due: false, denied: false, autoId: 0, doneT: 0, id: 0, sec: 45, media: null, det: null, rows: [], t0: 0, began: 0, seen: 0, steady: 0, run: 0, look: 0, box: null, cv: null, g: null, raf: 0, last: -1, detMs: 0 };
-function faceFollow(s) {
-  const f = s.face || {};
-  if (REMOTE) return;
-  FC.due = !!s.face_auto && !f.on;
-  if (f.on && (!FC.on || FC.auto) && f.id !== FC.id && !document.hidden) { faceStop(); faceStart(f.id, f.sec); }
-  else if (!f.on && FC.on && !FC.auto) faceStop();
-  faceAuto();
-}
-/* 自動：測る時間（face_auto）の間だけカメラをつけて、顔が映るのを待つ。カメラモードと手の操作の間は休む */
-function faceAuto() {
-  const want = FC.due && !FC.denied && !REMOTE && !document.hidden && !LIVE.on && !G.on;
-  if (want && !FC.on) faceStart(--FC.autoId, 45, true);
-  else if (!want && FC.on && FC.auto) faceStop();
-}
-setInterval(faceAuto, 5000);
-function faceCard(on) { document.body.classList.toggle("face-on", on); $("facecheck").inert = !on; }
-function faceDone(d) {  // 自動で測れたとき：左下に6秒だけ出す
-  faceStop();
-  $("facecheck").classList.add("done", "seen"); faceCard(true);
-  $("fcstate").textContent = `心拍数は${d.hr}くらいです。` + (d.saved ? "記録しました" : "記録はできませんでした");
-  FC.doneT = setTimeout(() => { $("facecheck").classList.remove("done"); faceCard(false); }, 6000);
-}
-async function faceDetector() {
-  if (FC.det) return FC.det;
-  const m = await formModule();
-  const opts = (delegate) => ({ baseOptions: { modelAssetPath: "/vision/face_landmarker.task", delegate }, runningMode: "VIDEO", numFaces: 1 });
-  try { FC.det = await m.FaceLandmarker.createFromOptions(VIS.fs, opts("GPU")); }
-  catch (e) { FC.det = await m.FaceLandmarker.createFromOptions(VIS.fs, opts("CPU")); }
-  return FC.det;
-}
-async function faceMedia() {
-  // iPhone の連係カメラではなく、Mac についているカメラを使う（置き方で色と揺れが変わるため）
-  const video = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } };
-  const media = await navigator.mediaDevices.getUserMedia({ video, audio: false });
-  const own = /macbook|facetime|built-?in|内蔵/i, now = media.getVideoTracks()[0];
-  if (own.test(now.label)) return media;
-  const dev = (await navigator.mediaDevices.enumerateDevices()).find((d) => d.kind === "videoinput" && own.test(d.label));
-  if (!dev) return media;
-  media.getTracks().forEach((t) => t.stop());
-  return navigator.mediaDevices.getUserMedia({ video: { ...video, deviceId: { exact: dev.deviceId } }, audio: false });
-}
-async function faceStart(id, sec, auto = false) {
-  clearTimeout(FC.doneT); $("facecheck").classList.remove("done");
-  Object.assign(FC, { on: true, auto, id, sec: sec || 45, rows: [], t0: 0, began: performance.now(), seen: 0, steady: 0, run: 0, look: FACE_MIN, box: null, last: -1 });
-  document.body.classList.toggle("face-watch", auto); faceCard(!auto);
-  $("facecheck").classList.remove("seen"); $("fcprog").value = 0; $("fcstate").textContent = "カメラを用意しています";
-  const mine = () => FC.on && FC.id === id;
-  let media;
-  try { media = await faceMedia(); } catch (e) { console.warn("顔チェックのカメラ：", e); if (mine()) faceSend({ error: "camera" }); return; }
-  if (!mine()) { media.getTracks().forEach((t) => t.stop()); return; }
-  FC.media = media;
-  const v = $("fccam"); v.srcObject = media; await v.play().catch(() => {});
-  try { await faceDetector(); } catch (e) { console.warn("顔チェックの準備：", e); if (mine()) faceSend({ error: "model" }); return; }
-  if (!mine()) return;
-  FC.began = performance.now();
-  faceNext();
-}
-function faceStop() {
-  FC.on = false; FC.rows = [];
-  if (FC.media) FC.media.getTracks().forEach((t) => t.stop());
-  FC.media = null; $("fccam").srcObject = null;
-  document.body.classList.remove("face-watch"); faceCard(false);
-}
-function faceSend(d) {
-  if (!FC.on) return;
-  const auto = FC.auto, body = auto ? { auto: true, ...d } : { id: FC.id, ...d };
-  if (auto && (d.error === "camera" || d.error === "model")) FC.denied = true;  // 許可がないとき、何度も聞かない（読み込み直すとまた試す）
-  if (auto && !d.error) FC.due = false;  // Ray の返事を待つ間に、始め直さない
-  faceStop();
-  if (auto && d.error) return;
-  livePost("/api/face", body).then((r) => { if (auto && r.measured && !FC.on) faceDone(r); });
-}
-function faceNext() {
-  if (!FC.on) return;
-  const v = $("fccam");
-  if (FC.auto && !FC.t0 && !FC.steady) {  // 顔が映るのを待つ間は、1秒に2回だけ見る
-    const id = FC.id; setTimeout(() => { if (FC.on && FC.id === id) faceFrame(performance.now()); }, 500); return;
-  }
-  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback((now) => faceFrame(now));  // カメラの新しいコマごとに1回
-  else requestAnimationFrame((now) => { if (v.currentTime !== FC.last) { FC.last = v.currentTime; faceFrame(now); } else faceNext(); });
-}
-function faceBoxes(p, w, h) {
-  // おでこ・左ほお・右ほおの四角（目・まゆ・口・髪をさける）。p は顔の 478 点（0〜1）
-  const X = (k) => p[k].x * w, Y = (k) => p[k].y * h;
-  const fw = Math.hypot(X(454) - X(234), Y(454) - Y(234)), top = Y(10), brow = Math.min(Y(105), Y(334));
-  const mid = (X(109) + X(338)) / 2, r = fw * .08;
-  return { fw, cx: X(1), cy: Y(1), boxes: [
-    [mid - fw * .18, top + (brow - top) * .35, fw * .36, Math.max(4, (brow - top) * .5)],
-    [X(50) - r, Y(50) - r, r * 2, r * 2], [X(280) - r, Y(280) - r, r * 2, r * 2]] };
-}
-function faceMean(g, b, w, h) {
-  const x = Math.max(0, Math.round(b[0])), y = Math.max(0, Math.round(b[1]));
-  const bw = Math.min(w - x, Math.round(b[2])), bh = Math.min(h - y, Math.round(b[3]));
-  if (bw < 4 || bh < 4) return null;
-  const d = g.getImageData(x, y, bw, bh).data; let r = 0, q = 0, l = 0;
-  for (let i = 0; i < d.length; i += 4) { r += d[i]; q += d[i + 1]; l += d[i + 2]; }
-  const n = d.length / 4, f = (s) => Math.round(s / n * 1000) / 1000;
-  return [f(r), f(q), f(l)];
-}
-function faceDraw(F, w, h) {
-  const c = $("fchud"); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; $("fccam").style.aspectRatio = c.style.aspectRatio = `${w} / ${h}`; }
-  const g = c.getContext("2d"); g.clearRect(0, 0, w, h);
-  if (!F) return;
-  g.strokeStyle = "rgba(238, 246, 255, .9)"; g.lineWidth = Math.max(2, w / 240);
-  for (const b of F.boxes) g.strokeRect(...b);
-}
-function faceFrame(now) {
-  if (!FC.on) return;
-  const v = $("fccam"), w = v.videoWidth, h = v.videoHeight;
-  if (document.hidden) return faceSend({ error: "hidden" });
-  if (!w) return faceNext();
-  let p = null;
-  try { p = (FC.det.detectForVideo(v, now).faceLandmarks || [])[0]; } catch (e) {}
-  if (!FC.cv) { FC.cv = document.createElement("canvas"); FC.g = FC.cv.getContext("2d", { willReadFrequently: true }); }
-  if (FC.cv.width !== w || FC.cv.height !== h) { FC.cv.width = w; FC.cv.height = h; }
-  let F = p ? faceBoxes(p, w, h) : null, near = !!F && F.fw >= w * .16;
-  if (F && FC.box && now - FC.seen < 300) {  // 点の細かいふるえで四角が動かないように、なめらかにする
-    F.boxes = F.boxes.map((b, i) => b.map((x, k) => FC.box[i][k] * .7 + x * .3));
-  }
-  FC.box = F ? F.boxes : null;
-  if (F) FC.seen = now;
-  $("facecheck").classList.toggle("seen", near);
-  faceDraw(F, w, h);
-  if (!FC.t0) {  // 顔が2秒続けて映ってから測り始める（カメラの明るさが落ち着くのを待つ）
-    if (!near) FC.steady = 0; else if (!FC.steady) FC.steady = now;
-    $("fcstate").textContent = !F ? "顔を映してください" : near ? "そのまま動かないでください" : "もう少し近づいてください";
-    if (FC.steady && now - FC.steady > 2000) { FC.t0 = now; faceCard(true); }
-    else if (!FC.auto && now - FC.began > 25000) return faceSend({ error: "short" });
-    return faceNext();
-  }
-  if (near) {
-    FC.g.drawImage(v, 0, 0, w, h);
-    const m = F.boxes.map((b) => faceMean(FC.g, b, w, h));
-    // 位置は、横も縦も画面の幅で割る（顔の幅と同じ物さし）
-    if (m.every(Boolean)) FC.rows.push([Math.round((now - FC.t0) * 10) / 10, ...m.flat(), ...[F.cx / w, F.cy / w, F.fw / w].map((x) => Math.round(x * 100000) / 100000)]);
-  }
-  const t = (now - FC.t0) / 1000, R = FC.rows, n = R.length;
-  // run は、いま続けて映っている所の始まり。0.5秒より長くとぎれたら数え直す（facecheck.py の MAX_GAP）
-  if (n && now - FC.t0 - R[n - 1][0] > 500) { FC.run = n; FC.look = FACE_MIN; }
-  else if (n > 1 && R[n - 1][0] - R[n - 2][0] > 500) { FC.run = n - 1; FC.look = FACE_MIN; }
-  if (FC.auto && now - FC.t0 - (n ? R[n - 1][0] : 0) > 3000) {  // 顔が外れたら、カードをしまって待ちに戻る
-    Object.assign(FC, { rows: [], t0: 0, steady: 0, run: 0, look: FACE_MIN }); faceCard(false); return faceNext();
-  }
-  const run = n > FC.run ? (R[n - 1][0] - R[FC.run][0]) / 1000 : 0;
-  $("fcprog").value = Math.min(1, run / FACE_MIN);
-  $("fcstate").textContent = !near ? "顔を映してください" : run < FACE_MIN ? `測っています。あと${Math.ceil(FACE_MIN - run)}秒` : `確かめています。長くてあと${Math.max(0, Math.ceil(FC.sec - t))}秒`;
-  if (t >= FC.sec) return faceSend({ samples: FC.rows });
-  if (run >= FC.look && FC.look < 30) {  // 取れていれば、Ray が face.on を消して終わる
-    FC.look += FACE_STEP;
-    const id = FC.id, auto = FC.auto;
-    livePost("/api/face", { ...(auto ? { auto } : { id }), look: true, samples: R.slice(FC.run) }).then((r) => {
-      if (auto && r.measured && (!FC.on || FC.id === id)) { FC.due = false; faceDone(r); }
-    });
-  }
-  faceNext();
-}
-document.addEventListener("visibilitychange", () => { if (document.hidden && FC.on) faceSend({ error: "hidden" }); });
-$("fcstop").addEventListener("click", () => faceSend({ cancel: true }));
-window.__face = { FC, faceBoxes, faceMean, faceDetector };
 
 let pageVer = null;  // 最初に届いた画面の版（ray/ui.py の page_version）
 function connect() {

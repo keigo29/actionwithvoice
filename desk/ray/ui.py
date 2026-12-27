@@ -23,6 +23,7 @@ from typing import Callable
 from . import guard, outbox, shots
 
 PAGE = Path(__file__).resolve().parent / "ui" / "index.html"
+FACE_PAGE = PAGE.with_name("face.html")  # 顔チェックのカメラの係（RayIsland が見えない窓で開く）
 # チャットの Ray（RayChat リポジトリ。同じ頭・同じ会話を、文字で使う画面）は、[ui] chat_dir のクローンから出す
 CHAT_FILES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
               ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json"}
@@ -639,6 +640,8 @@ def serve(hub: StateHub, port: int, host: str = "127.0.0.1",
                 elif local:  # 机の Ray：書いて頼む入力欄を出す
                     body = body.replace(b"</head>", f'<script>window.RAY_TYPING = true; window.RAY_BOOT = "{boot}";</script>\n</head>'.encode(), 1)
                 self._html(200, body)
+            elif path == "/face" and local and local.get("face"):
+                self._html(200, FACE_PAGE.read_bytes())
             elif path == "/chat" and (remote or local):  # チャットの Ray（声の Ray と同じ頭・同じ会話）
                 page = chat_dir / "index.html" if chat_dir else None
                 if not page or not page.is_file():

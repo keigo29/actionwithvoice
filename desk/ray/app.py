@@ -1083,7 +1083,7 @@ class Assistant:
         self.hub.set(face={"on": True, "id": fid, "sec": sec})
         return answer
 
-    # 自動の顔チェック（2026-12-27）：言わなくても、画面の前に顔が10秒続けて映れば測る。声は出さず、画面にだけ出す
+    # 自動の顔チェック（2026-12-27）：言わなくても、Mac の前に顔が10秒続けて映れば測る。声は出さず、結果を小さく出すだけ
     FACE_RETRY_MIN = 10  # 測れなかったとき、次に試すまでの分
 
     def face_due(self) -> bool:
@@ -1119,6 +1119,11 @@ class Assistant:
     def _face_auto(self, d: dict) -> dict:
         """自動で測っている画面から：{"auto", "samples"}（途中の確かめは "look"）か {"auto", "cancel"}"""
         now = self.actions.now()
+        if d.get("error"):
+            code = d["error"] if d["error"] in facecheck.WHY else "bad"
+            print(f"（自動の顔チェック：測れませんでした。{facecheck.WHY[code]}）")
+            self._face_rest(now + (dt.timedelta(hours=1) if code == "camera" else dt.timedelta(minutes=self.FACE_RETRY_MIN)))
+            return {"ok": True, "measured": False}
         if d.get("cancel"):
             self._face_rest(now + dt.timedelta(hours=float(self.cfg["face"].get("every_hours", 3))))
             return {"ok": True, "cancel": True}

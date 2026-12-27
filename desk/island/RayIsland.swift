@@ -18,6 +18,7 @@ import SwiftUI
 import Combine
 import Carbon.HIToolbox
 import UniformTypeIdentifiers
+import WebKit
 
 // ---------------------------------------------------------------- Ray とのやり取り
 
@@ -98,6 +99,7 @@ final class Model: ObservableObject {
     @Published var notchWidth: CGFloat = 0
     var cardSize = CGSize.zero
     var onLeave: () -> Void = {}
+    var onFace: (Bool) -> Void = { _ in }  // 顔チェックのカメラが要るか
 
     enum Mode { case hidden, write, live, answer, confirm, panel, drive }
     var mode: Mode {
@@ -137,6 +139,7 @@ final class Model: ObservableObject {
                 }
             } catch {}
             connected = false
+            onFace(false)
             write = "off"
             drive = Drive()
             try? await Task.sleep(for: .seconds(3))
@@ -144,6 +147,7 @@ final class Model: ObservableObject {
     }
 
     func take(_ d: [String: Any]) {
+        onFace(d["face_auto"] as? Bool ?? false || (d["face"] as? [String: Any])?["on"] as? Bool ?? false)
         let was = active || waiting, before = rayState
         rayState = d["state"] as? String ?? "idle"
         if before == "listening" && rayState != "listening" { byTalk = false }
@@ -1066,10 +1070,93 @@ final class Controller {
     }
 }
 
+// ---------------------------------------------------------------- 顔チェックのカメラ（ray/ui/face.html）
+
+/// 測る時間だけ、見えない窓で Ray の /face を開く。カメラを使ってよいのは、この Mac の Ray のページだけ。
+/// 映像はこの中で見るだけで、Ray に送るのは色の平均だけ（ray/facecheck.py）
+@MainActor
+final class FaceCam: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+    let base: URL
+    var win: NSPanel?
+    var web: WKWebView?
+    var wanted = false
+    var closing: Task<Void, Never>?
+
+    init(base: URL) { self.base = base }
+
+    func want(_ on: Bool) {
+        guard on != wanted else { return }
+        wanted = on
+        closing?.cancel()
+        if on { if web == nil { open() } } else {
+            closing = Task { [weak self] in  // 結果の1行（6秒）を出し終えてから閉じる
+                try? await Task.sleep(for: .seconds(8))
+                if !Task.isCancelled { self?.close() }
+            }
+        }
+    }
+
+    private func open() {
+        let c = WKWebViewConfiguration()
+        c.websiteDataStore = .nonPersistent()
+        c.mediaTypesRequiringUserActionForPlayback = []
+        c.preferences.inactiveSchedulingPolicy = .none  // 見えない間も、コマを落とさない
+        c.userContentController.add(self, name: "ray")
+        let v = WKWebView(frame: NSRect(x: 0, y: 0, width: 336, height: 360), configuration: c)
+        v.uiDelegate = self
+        v.navigationDelegate = self
+        v.setValue(false, forKey: "drawsBackground")
+        let p = makePanel()
+        p.contentView = v
+        (win, web) = (p, v)
+        place(show: "off", size: v.frame.size)
+        p.orderFrontRegardless()
+        v.load(URLRequest(url: base.appendingPathComponent("face")))
+    }
+
+    private func close() {
+        web?.configuration.userContentController.removeAllScriptMessageHandlers()
+        web?.stopLoading()
+        win?.orderOut(nil)
+        win?.contentView = nil
+        (win, web) = (nil, nil)  // ページごと片づけて、カメラも切る
+    }
+
+    /// 出すのは画面の左下。出さない間も窓は残す（消すと、カメラのコマが止まるため）。ほとんど透明で、クリックは素通り
+    private func place(show: String, size: NSSize) {
+        guard let p = win, let s = NSScreen.main else { return }
+        let a = s.visibleFrame
+        p.setFrame(NSRect(x: a.minX + 16, y: a.minY + 16, width: size.width, height: size.height), display: true)
+        p.alphaValue = show == "off" ? 0.01 : 1
+        p.ignoresMouseEvents = show != "card"
+    }
+
+    func userContentController(_ u: WKUserContentController, didReceive m: WKScriptMessage) {
+        guard let d = m.body as? [String: Any], let show = d["show"] as? String,
+              let w = (d["w"] as? NSNumber)?.doubleValue, let h = (d["h"] as? NSNumber)?.doubleValue, (1...800).contains(w), (1...800).contains(h) else { return }
+        place(show: show, size: NSSize(width: w, height: h))
+    }
+
+    func webView(_ v: WKWebView, requestMediaCapturePermissionFor o: WKSecurityOrigin, initiatedByFrame f: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        decisionHandler(type == .camera && f.isMainFrame && o.host == base.host && o.port == (base.port ?? 80) ? .grant : .deny)
+    }
+    func webView(_ v: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(a.request.url?.host == base.host && a.request.url?.port == base.port ? .allow : .cancel)
+    }
+    func webView(_ v: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { again() }
+    func webViewWebContentProcessDidTerminate(_ v: WKWebView) { again() }
+    private func again() {
+        close()
+        Task { try? await Task.sleep(for: .seconds(20)); if wanted && web == nil { open() } }
+    }
+}
+
 // ---------------------------------------------------------------- 本体
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var controller: Controller?
+    var face: FaceCam?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let args = CommandLine.arguments
@@ -1125,6 +1212,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             let m = Model(port: port)
             controller = Controller(m: m)
+            let f = FaceCam(base: m.base)
+            face = f
+            m.onFace = { f.want($0) }
             Task { await m.listen() }
         }
     }
