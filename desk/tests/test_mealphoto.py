@@ -86,6 +86,7 @@ class MealPhotoTest(unittest.TestCase):
         self.assertEqual(codex.image, b"\xff\xd8jpeg")
         self.assertIn("- ご飯（1食 200g）", codex.prompt)
         self.assertIn("大盛り", codex.prompt)
+        self.assertIn("料理名では書かず、原材料の食材に分けて", codex.prompt)
         self.assertIn("read-only", codex.calls[0])
         self.assertNotIn(str(self.cmd), codex.calls[0])
         self.assertEqual(sh(self.cmd, "rev-parse", "HEAD"), head)
