@@ -454,7 +454,7 @@
      動かすのは opacity だけ。g に CSS の transform をかけると、Safari では g の位置（transform 属性）が消えて、箱が左上に重なる */
   .diagram.enter g.node, .diagram.enter .actor, .diagram.enter .mindmap-node, .diagram.enter .section {
     animation: mm-in .5s ease-out both; animation-delay: calc(var(--i, 0) * 70ms); }
-  .diagram.enter .flowchart-link { stroke-dasharray: 1; stroke-dashoffset: 1; animation: mm-draw .7s ease-out forwards; animation-delay: calc(var(--i, 0) * 70ms + 150ms); }
+  .diagram.enter .flowchart-link[pathLength] { stroke-dasharray: 1; stroke-dashoffset: 1; animation: mm-draw .7s ease-out forwards; animation-delay: calc(var(--i, 0) * 70ms + 150ms); }
   @keyframes mm-in { from { opacity: 0; } }
   @keyframes mm-draw { to { stroke-dashoffset: 0; } }
   @media (prefers-reduced-motion: reduce) { .diagram.enter *, .diagram .hl-node { animation: none !important; stroke-dashoffset: 0 !important; } }
@@ -465,6 +465,23 @@
   .diagram .ws-svg .hl-node > :is(rect, path, ellipse, polygon, circle):not([fill="transparent"]):not([stroke="transparent"]):not([fill="none"][stroke="none"]) {
     stroke: var(--mm-accent) !important; stroke-width: 2.6px !important;
     filter: var(--ws-glow, drop-shadow(0 0 10px color-mix(in srgb, var(--mm-accent) 70%, transparent))); animation: var(--ws-pulse, mm-pulse 2.4s ease-in-out infinite); }
+  /* Mermaid の図の見た目：紺の画面に、細い枠の小さな箱と、角の丸い直角の線（mmRoute）。話しているところは青く塗って水色に光らせる。
+     Ray の見た目（neon／blueprint）が変わっても、図はいつもこの色 */
+  :is(#stage, :root) .diagram.card.mm { --mm-accent: #8fd4ff; --mm-dim: .72; --fg: #e6ecfa; --muted: #93a0c0; color: var(--fg); border: 1px solid #2a3454;
+    background: radial-gradient(ellipse at 22% 40%, #222c4c 0%, #141b36 48%, #0b1024 100%); }
+  /* 字を測る仮の場所（ddg…）にも同じものを効かせる（大文字にすると幅が変わるため） */
+  :root :is([id^="ddg"], .diagram.mm [id^="dg"]) :is(.nodeLabel, .cluster-label) { text-transform: uppercase; letter-spacing: .06em; }
+  :is(#stage, :root) .diagram.card.mm svg text { fill: var(--fg); }
+  .diagram.mm .cluster-label :is(span, p) { background: #111831; }
+  .diagram.mm g.node :is(rect, polygon, circle, ellipse, path) { stroke-width: 1.2px; }
+  .diagram.mm g.node rect { rx: 5px; ry: 5px; }
+  .diagram.mm .flowchart-link { stroke-width: 1.3px; stroke-linejoin: round; }
+  .diagram.mm .cluster rect { rx: 8px; ry: 8px; }
+  .diagram.mm .mm-port { fill: #b9c6e6; stroke: none; }
+  .diagram.mm.has-hl .flowchart-link { opacity: .75; }
+  .diagram.mm .hl-node :is(rect, polygon, circle, ellipse, path) { fill: #3a6594 !important; stroke-width: 2px !important; }
+  .diagram.mm .hl-node .nodeLabel { color: #fff !important; }
+  .diagram.mm .flowchart-link.hl-edge { stroke: var(--mm-accent) !important; stroke-width: 2px; opacity: 1; }
   .diagram.enter .ws-svg [data-node], .diagram.enter .ws-svg [data-edge] { animation: mm-in .5s ease-out both; animation-delay: calc(var(--i, 0) * 70ms); }
 
   /* 使える残り（Claude の Pro 枠・Gemini の無料枠・Tavily の検索の枠） */
@@ -514,19 +531,13 @@
   [data-theme="blueprint"] .text { font-size: 15px; }
   [data-theme="blueprint"] a { color: #2f6f6a; }
   [data-theme="blueprint"] .pill.bad { color: var(--bad); }
-  /* 図：方眼の上に細い線。角は立てる。光らせるのは銅色で、ぼかしは弱く */
-  [data-theme="blueprint"] .diagram { --mm-accent: var(--copper); --mm-dim: .6;
+  /* 図（Workstation の図解の形）：方眼の上に細い線。光らせるのは銅色で、ぼかしは弱く。Mermaid の図（.mm）はいつも紺なので、ここでは触らない */
+  [data-theme="blueprint"] .diagram:not(.mm) { --mm-accent: var(--copper); --mm-dim: .6;
     background-color: var(--panel);
     background-image: linear-gradient(color-mix(in srgb, var(--line) 35%, transparent) 1px, transparent 1px),
                       linear-gradient(90deg, color-mix(in srgb, var(--line) 35%, transparent) 1px, transparent 1px);
     background-size: 24px 24px; background-position: -1px -1px; }
-  [data-theme="blueprint"] .diagram g.node rect { rx: 2px; ry: 2px; }
-  [data-theme="blueprint"] .diagram g.node :is(rect, polygon, circle, ellipse, path) { stroke-width: 1.2px; }
-  [data-theme="blueprint"] .diagram .edgeLabel { border-radius: 2px; font-family: var(--font-mono); }
-  [data-theme="blueprint"] .diagram .hl-node :is(rect, polygon, circle, ellipse, path) { filter: none; animation: none; }
   [data-theme="blueprint"] .diagram { --ws-glow: none; --ws-pulse: none; }
-  [data-theme="blueprint"] .diagram .hl-node :is(rect, polygon, circle, ellipse, path) { stroke-width: 2px !important;
-    fill: color-mix(in srgb, var(--copper) 14%, #fbfcfc) !important; }
   [data-theme="blueprint"] .card, [data-theme="blueprint"] .day, [data-theme="blueprint"] .row, [data-theme="blueprint"] .step,
   [data-theme="blueprint"] .hour, [data-theme="blueprint"] #usage .u { border-radius: 2px; box-shadow: none; }
   [data-theme="blueprint"] header.bar { border-bottom-color: var(--ring); }
@@ -717,17 +728,6 @@
   #gesture .gsbar svg { flex: none; color: var(--hi); }
   #gesture .gsnote { font-size: 16px; line-height: 24px; color: var(--muted); }
   #gesture.seen .gsbar svg { color: var(--good); }  /* 手が見えている */
-  /* 聞き取りモード（「ずっと聞いて」）：左下の札。声は Mac の中で文字にすることを、字でも出す（Design/アプリ/Ray.md） */
-  #listenpill { display: none; }
-  body.listen-on #listenpill { display: flex; position: fixed; left: 16px; bottom: 16px; z-index: 6; align-items: center; gap: 8px;
-    padding: 8px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; font: 16px/24px var(--font); color: var(--fg); }
-  body.typing.listen-on #listenpill { bottom: 80px; }
-  body.gesture-on.listen-on #listenpill { left: 232px; }  /* 手で操作するカードの右 */
-  body.live-on #listenpill { display: none; }  /* カメラモードの間は休む */
-  #listenpill svg { flex: none; color: var(--good); }
-  #listenpill b { font-weight: 700; }
-  #listenpill span { color: var(--muted); }
-  #gtoast { position: fixed; left: 50%; bottom: 96px; transform: translate(-50%, 16px); z-index: 30; opacity: 0; pointer-events: none;
   /* 顔チェック（facecheck.py）：左下のカード。映像は残さず、外にも送らない */
   #facecheck { display: none; }
   body.face-on #facecheck { display: block; position: fixed; left: 16px; bottom: 16px; width: min(336px, calc(100vw - 32px)); z-index: 7;
@@ -749,6 +749,17 @@
   #facecheck .fcbar button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
   #facecheck progress { width: 100%; height: 8px; margin-top: 8px; display: block; accent-color: var(--good); }
   #facecheck .fcnote { margin-top: 8px; font-size: 16px; line-height: 24px; color: var(--muted); }
+  /* 聞き取りモード（「ずっと聞いて」）：左下の札。声は Mac の中で文字にすることを、字でも出す（Design/アプリ/Ray.md） */
+  #listenpill { display: none; }
+  body.listen-on #listenpill { display: flex; position: fixed; left: 16px; bottom: 16px; z-index: 6; align-items: center; gap: 8px;
+    padding: 8px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; font: 16px/24px var(--font); color: var(--fg); }
+  body.typing.listen-on #listenpill { bottom: 80px; }
+  body.gesture-on.listen-on #listenpill { left: 232px; }  /* 手で操作するカードの右 */
+  body.live-on #listenpill { display: none; }  /* カメラモードの間は休む */
+  #listenpill svg { flex: none; color: var(--good); }
+  #listenpill b { font-weight: 700; }
+  #listenpill span { color: var(--muted); }
+  #gtoast { position: fixed; left: 50%; bottom: 96px; transform: translate(-50%, 16px); z-index: 30; opacity: 0; pointer-events: none;
     display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line);
     color: var(--fg); font: 700 16px/24px var(--font); transition: opacity .2s ease, transform .2s ease; }
   #gtoast.on { opacity: 1; transform: translate(-50%, 0); }
@@ -991,14 +1002,7 @@
   [data-theme="blueprint"] #stage .cal-day.today .cal-dnum { background: var(--gloss), #181818; color: #fff; }
   [data-theme="blueprint"] #stage .card > svg:not(.ws-svg) { max-width: none !important; display: block; }
   [data-theme="blueprint"] #stage .cgrid .card > svg:not(.ws-svg) { margin-top: 4px; }
-  /* 図：箱は角丸のうすいグレー、線は黒に近いグレー（Workstation の図解と同じ） */
-  [data-theme="blueprint"] #stage .diagram { --mm-accent: #181818; background: var(--panel); }
-  [data-theme="blueprint"] #stage .diagram g.node :is(rect, polygon, circle, ellipse, path) { fill: #f3f4f5 !important; stroke: #d6d9dd !important; stroke-width: 1.2px; }
-  [data-theme="blueprint"] #stage .diagram g.node rect { rx: 14px; ry: 14px; }
-  [data-theme="blueprint"] #stage .diagram .flowchart-link { stroke: #9ba3ae !important; }
-  [data-theme="blueprint"] #stage .diagram marker path { fill: #9ba3ae !important; stroke: #9ba3ae !important; }
-  [data-theme="blueprint"] #stage .diagram .hl-node :is(rect, polygon, circle, ellipse, path) { fill: #181818 !important; stroke: #181818 !important; }
-  [data-theme="blueprint"] #stage .diagram .hl-node .nodeLabel { color: #fff !important; }
+  [data-theme="blueprint"] #stage .diagram:not(.mm) { --mm-accent: #181818; background: var(--panel); }
   /* 狭い画面（iPhone など）：カードの余白と字を小さく、状態の札は隠す */
   @media (max-width: 600px) {
     [data-theme="blueprint"] #stage { padding-left: 14px; padding-right: 14px; }
@@ -1051,14 +1055,14 @@
 <div id="gesture" aria-live="polite"><video id="gcam" muted playsinline autoplay></video>
   <div class="gsbar"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg><span>手で操作中</span></div>
   <div class="gsnote">カメラは Mac の中だけ</div></div>
-<div id="gtoast" role="status"></div>
-<div id="listenpill" role="status" aria-live="polite"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg><b>聞き取りモード</b><span id="listennote">声は Mac の中で文字にします</span></div>
-<div id="annot"></div>
-<div id="night" aria-label="おやすみモード（押すと戻ります）"><div class="tv"><div class="tc">
 <div id="facecheck" role="region" aria-label="顔チェック"><div class="fcview"><video id="fccam" muted playsinline autoplay></video><canvas id="fchud" width="640" height="480" aria-hidden="true"></canvas></div>
   <div class="fcbar"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/></svg><span id="fcstate" role="status">カメラを用意しています</span><button type="button" id="fcstop">やめる</button></div>
   <progress id="fcprog" max="1" value="0" aria-label="測った長さ"></progress>
   <div class="fcnote">映像は残さず、外にも送りません</div></div>
+<div id="gtoast" role="status"></div>
+<div id="listenpill" role="status" aria-live="polite"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg><b>聞き取りモード</b><span id="listennote">声は Mac の中で文字にします</span></div>
+<div id="annot"></div>
+<div id="night" aria-label="おやすみモード（押すと戻ります）"><div class="tv"><div class="tc">
   <div class="bar" role="timer"><div class="digits" id="night-time">--:--:--</div><div class="hatch" id="night-hatch" aria-hidden="true"></div></div>
   <div class="meta"><span id="night-date"></span></div><div class="frame" aria-hidden="true"></div></div></div></div>
 <div id="talk" role="log" aria-label="会話ログ" tabindex="0"></div>
@@ -1386,19 +1390,13 @@ function loadMermaid() {
   if (!mermaidReady) mermaidReady = one(MERMAID_URLS[0]).catch(() => one(MERMAID_URLS[1])).catch((e) => { mermaidReady = null; throw e; });
   return mermaidReady;
 }
-/* 見た目ごとの図の色（Mermaid は color-mix や CSS の変数を読めないので、色をそのまま書く） */
-const MM_LOOK = {
-  neon: { bg: "#141821", node: "#191e2b", border: "#ff8c42", text: "#e8eaf0", line: "#7d8498", label: "#0b0d12", labelText: "#ffa463",
-          note: "#2a1c12", noteBorder: "#ff6a1a", cluster: "#10131b", root: "#3b2413",
-          scale: ["#3b2413", "#22283a", "#173230", "#35192a", "#302c16", "#1d2440"] },
-  blueprint: { bg: "#f2f5f5", node: "#fbfcfc", border: "#1d2a2f", text: "#1d2a2f", line: "#56676d", label: "#e4eaec", labelText: "#1d2a2f",
-          note: "#f6ebe2", noteBorder: "#c4703a", cluster: "#eef3f3", root: "#f0e3d8",
-          scale: ["#dfe8e9", "#d3e6e3", "#f0e3d8", "#e4e4ee", "#e7eedd", "#ece0e0"] },
-};
+/* 図の色（Mermaid は color-mix や CSS の変数を読めないので、色をそのまま書く）。neon でも blueprint でも同じ紺の図にする */
+const MM_LOOK = { bg: "#141b36", node: "#1d2644", border: "#6f7da3", text: "#e6ecfa", line: "#7c8ab0", label: "#141b36",
+  note: "#24365a", noteBorder: "#8fd4ff", cluster: "#111831", root: "#3a6594",
+  scale: ["#2b4a72", "#26315a", "#1f4258", "#363061", "#2a3c50", "#22366b"] };
 function mermaidLook() {
-  const theme = document.documentElement.dataset.theme === "blueprint" ? "blueprint" : "neon";
-  const c = MM_LOOK[theme];
-  const v = { darkMode: theme === "neon", background: c.bg, fontSize: "20px",
+  const c = MM_LOOK;
+  const v = { darkMode: true, background: c.bg, fontSize: "20px",
     fontFamily: '"CP Mono", "Zen Kaku Gothic New", "Hiragino Sans", sans-serif',
     primaryColor: c.node, primaryBorderColor: c.border, primaryTextColor: c.text,
     secondaryColor: c.node, secondaryBorderColor: c.line, secondaryTextColor: c.text,
@@ -1411,10 +1409,105 @@ function mermaidLook() {
     activationBkgColor: c.label, activationBorderColor: c.border, sequenceNumberColor: c.bg };
   c.scale.forEach((col, i) => { v["cScale" + i] = col; v["cScaleLabel" + i] = c.text; v["cScalePeer" + i] = c.border; v["cScaleInv" + i] = c.line; });
   v.git0 = c.root; v.gitBranchLabel0 = c.text;  // マインドマップのまん中
-  return { theme, config: { startOnLoad: false, theme: "base", securityLevel: "strict", themeVariables: v,
-    flowchart: { padding: 18, nodeSpacing: 46, rankSpacing: 64, curve: "basis", htmlLabels: true },
+  return { config: { startOnLoad: false, theme: "base", securityLevel: "strict", themeVariables: v,
+    flowchart: { padding: 14, nodeSpacing: 46, rankSpacing: 64, curve: "linear", htmlLabels: true },
     sequence: { mirrorActors: false, actorMargin: 90, boxMargin: 14, noteMargin: 14, messageMargin: 44 },
     mindmap: { padding: 14 } } };
+}
+/* フローチャートの線を、角の丸い直角の線に引き直す。Mermaid（dagre）の線は斜めなので、通り道の点だけ借りる。
+   箱の辺のまん中から出し、段と段のあいだで1回曲げる。返すのは、線ごとの両端の箱（光らせるときに使う） */
+function mmRoute(svg, code) {
+  const dir = (code.match(/^\s*(?:flowchart(?:-elk)?|graph)\s+(LR|RL|TB|TD|BT)\b/m) || [])[1] || "TB";
+  const horiz = dir === "LR" || dir === "RL";
+  const P = (m, c) => (horiz ? { m, c } : { m: c, c: m });  // m = 進む向き、c = それと直角の向き
+  const boxes = [...svg.querySelectorAll("g.node")].map((g) => ({ g, b: g.getBBox(), t: g.getCTM() }));
+  const edges = [];
+  for (const path of svg.querySelectorAll("path.flowchart-link")) {
+    const d = path.getAttribute("d") || "";
+    if (/[^ML\d\s.,e+-]/i.test(d) || /cyclic-special|^L_(.+)_\1_\d+$/.test(path.dataset.id || path.id)) continue;  // 自分に戻る線などは、そのまま
+    const nums = (d.match(/-?\d*\.?\d+(?:e[+-]?\d+)?/gi) || []).map(Number), pts = [];
+    for (let i = 0; i + 1 < nums.length; i += 2) pts.push(P(nums[i], nums[i + 1]));
+    if (pts.length < 2) continue;
+    const inv = path.getCTM().inverse();
+    const at = (p) => {  // その点がふれている箱（いちばん近いもの）
+      let best = null, near = 12;
+      for (const { g, b, t } of boxes) {
+        const k = inv.multiply(t), q = (x, y) => new DOMPoint(x, y).matrixTransform(k);
+        const a = q(b.x, b.y), z = q(b.x + b.width, b.y + b.height), lo = P(a.x, a.y), hi = P(z.x, z.y);
+        const far = Math.max(lo.m - p.m, p.m - hi.m, lo.c - p.c, p.c - hi.c);
+        if (far < near) { near = far; best = { g, lo, hi }; }
+      }
+      return best;
+    };
+    edges.push({ path, pts, from: at(pts[0]), to: at(pts[pts.length - 1]) });
+  }
+  // 同じ2つの箱をむすぶ線が何本もあるときは、重ならないようにずらす
+  const pairs = new Map();
+  for (const e of edges) {
+    if (!e.from || !e.to) continue;
+    const key = [boxes.findIndex((b) => b.g === e.from.g), boxes.findIndex((b) => b.g === e.to.g)].sort((a, b) => a - b).join("-");
+    pairs.set(key, [...(pairs.get(key) || []), e]);
+  }
+  for (const list of pairs.values()) list.forEach((e, i) => { e.shift = (i - (list.length - 1) / 2) * 14; });
+  const labels = new Map([...svg.querySelectorAll(".edgeLabels .label[data-id]")].map((g) => [g.dataset.id, g]));
+  const lanes = [], flow = dir === "RL" || dir === "BT" ? -1 : 1;
+  for (const e of edges) {
+    const { pts, path } = e, n = pts.length - 1, sign = Math.sign(pts[n].m - pts[0].m) || 1;
+    const end = (box, p, s, gap) => (box ? { m: (s > 0 ? box.hi.m : box.lo.m) + s * gap, c: (box.lo.c + box.hi.c) / 2 + (e.shift || 0) } : p);
+    const a = end(e.from, pts[0], sign, 0), z = end(e.to, pts[n], -sign, path.getAttribute("marker-end") ? 5 : 0);
+    const lb = labels.get(path.dataset.id)?.getBBox(), half = lb ? (horiz ? lb.width : lb.height) / 2 : 0;
+    // 通る高さ（stops）と、そのあいだの曲がる場所（bends）
+    const stops = [a], bends = [], mid = pts.slice(1, -1);
+    if (sign !== flow && mid.length > 1 && !e.shift) {  // 前の段へ戻る線は、行きの線と重ならないよう、まわり道をする側の端から出し入れする
+      for (const [p, q, box] of [[a, mid[0], e.from], [z, mid[mid.length - 1], e.to]]) {
+        if (box) p.c += (Math.sign(q.c - p.c) || 1) * Math.min(18, (box.hi.c - box.lo.c) * .3);
+      }
+    } else if (mid.length <= 1 && half <= 1 && Math.abs(a.c - z.c) < 12) a.c = z.c;  // 少しだけの段差はまっすぐに
+    if (half > 1 && mid.length) {  // 文字のある線は、文字のところ（まん中の点）を必ず通す
+      const k = (mid.length - 1) / 2 | 0;
+      mid.forEach((p, i) => { if (i === k || i % 2) stops.push({ ...p, w: i === k ? half : 0 }); });
+      stops.push(z);
+      for (let i = 1; i < stops.length; i++) bends.push((stops[i - 1].m + sign * (stops[i - 1].w || 0) + stops[i].m - sign * (stops[i].w || 0)) / 2);
+    } else if (mid.length % 2) {  // 奇数番目の点は段のあいだ、偶数番目は箱の段
+      mid.forEach((p, i) => (i % 2 ? stops.push(p) : bends.push(p.m)));
+      stops.push(z);
+    } else {
+      stops.push(...mid, z);
+      for (let i = 1; i < stops.length; i++) bends.push((stops[i - 1].m + stops[i].m) / 2);
+    }
+    const line = [a];
+    bends.forEach((m, i) => {
+      const c0 = stops[i].c, c1 = stops[i + 1].c;
+      if (Math.abs(c0 - c1) < 1) return;
+      // つながっていない線どうしの縦の部分が重なると、つながって見えるので、となりの列へずらす
+      const lo = Math.min(c0, c1), hi = Math.max(c0, c1);
+      const free = (x) => !lanes.some((l) => Math.abs(l.m - x) < 6 && l.lo < hi + 4 && lo < l.hi + 4
+        && !(l.e.from && l.e.from.g === e.from?.g) && !(l.e.to && l.e.to.g === e.to?.g));
+      const x = [0, 9, -9, 18, -18].map((o) => m + o).find(free) ?? m;
+      lanes.push({ m: x, lo, hi, e });
+      line.push({ m: x, c: c0 }, { m: x, c: c1 });
+    });
+    line.push(z);
+    const xy = (p) => (horiz ? [p.m, p.c] : [p.c, p.m]).map((v) => v.toFixed(1)).join(",");
+    let out = "M" + xy(line[0]);
+    for (let i = 1; i < line.length - 1; i++) {
+      const [p, q, r] = [line[i - 1], line[i], line[i + 1]], l1 = Math.hypot(q.m - p.m, q.c - p.c), l2 = Math.hypot(r.m - q.m, r.c - q.c);
+      const k = Math.min(8, l1 / 2, l2 / 2); if (k < .5) { out += "L" + xy(q); continue; }
+      const to = (o, l) => ({ m: q.m + (o.m - q.m) * k / l, c: q.c + (o.c - q.c) * k / l });
+      out += `L${xy(to(p, l1))}Q${xy(q)} ${xy(to(r, l2))}`;
+    }
+    path.setAttribute("d", out + "L" + xy(z));
+    if (e.from) {  // 線の出口の小さな点
+      const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle"), [x, y] = xy(a).split(",");
+      dot.setAttribute("class", "mm-port"); dot.setAttribute("cx", x); dot.setAttribute("cy", y); dot.setAttribute("r", "2.4");
+      path.after(dot);
+    }
+  }
+  // 囲みの名前は、線の下にかくれないように手前へ出す
+  for (const l of svg.querySelectorAll(".clusters .cluster-label")) {
+    const root = l.closest(".clusters").parentNode; root.insertBefore(l, root.querySelector(":scope > .nodes"));
+  }
+  return edges;
 }
 /* Workstation の図解の形（nodes・edges）。描く部分は Workstation の diagram-draw.js をそのまま使う（python -m ray --sync-workstation で写す） */
 let wsReady = null;
@@ -1489,12 +1582,14 @@ R.diagram = (d) => {
       // 小さい図を画面いっぱいに引き伸ばさない（字が大きくなりすぎる）。もとの大きさの1.6倍まで
       const el = box.querySelector("svg"), vb = el?.viewBox?.baseVal;
       if (vb && vb.width) el.style.setProperty("max-width", `min(100%, ${Math.round(vb.width * 1.6)}px)`, "important");
-      const key = look.theme + "\n" + code;
+      let edges = [];
+      try { if (el.querySelector("path.flowchart-link")) edges = mmRoute(el, code); } catch (e) { console.warn("線の引き直しに失敗", e); }
+      const key = code;
       if (key !== lastDiagram) {
         lastDiagram = key;
         box.classList.add("enter");
         box.querySelectorAll("g.node, .actor, .mindmap-node, .section").forEach((g, i) => g.style.setProperty("--i", i));
-        box.querySelectorAll(".flowchart-link").forEach((e, i) => { e.setAttribute("pathLength", "1"); e.style.setProperty("--i", i); });
+        box.querySelectorAll(".flowchart-link").forEach((e, i) => { if (!/edge-pattern-(dotted|dashed)/.test(e.getAttribute("class"))) e.setAttribute("pathLength", "1"); e.style.setProperty("--i", i); });
       }
       let hit = 0;
       for (const h of d.highlight || []) {
@@ -1503,13 +1598,14 @@ R.diagram = (d) => {
         box.querySelectorAll(`g.node[id^="flowchart-${e}-"], g.node[id*="-flowchart-${e}-"], g[id="${e}"], g.node[data-id="${e}"]`)
           .forEach((g) => { g.classList.add("hl-node"); hit++; });
       }
+      for (const e of edges) if (e.from?.g.classList.contains("hl-node") && e.to?.g.classList.contains("hl-node")) e.path.classList.add("hl-edge");
       box.classList.toggle("has-hl", hit > 0);
     } catch (e) {
       document.getElementById("d" + id + "svg")?.remove();  // Mermaid が残すエラーの絵を消す
       box.innerHTML = `<div style="width:100%"><div class="err">図を描けませんでした（${esc(e.message || e)}）</div>${d.code ? `<pre>${esc(d.code)}</pre>` : ""}</div>`;
     }
   });
-  return `<h2 class="ttl">${esc(d.title || "")}</h2><div class="diagram card" id="${id}"><span class="muted">図を描いています…</span></div>`;
+  return `<h2 class="ttl">${esc(d.title || "")}</h2><div class="diagram card${Array.isArray(d.nodes) ? "" : " mm"}" id="${id}"><span class="muted">図を描いています…</span></div>`;
 };
 
 R.text = (d) => d.error ? `<div class="err">${esc(d.error)}</div>` : `<div class="card">${esc(d.body || d.text || "")}</div>`;
@@ -2155,6 +2251,7 @@ let lastApplied = {};
 function apply(s) {
   liveFollow(s);
   gestureFollow(s);
+  faceFollow(s);
   listenFollow(s);
   // 設定の見た目は、変わったときだけ当てる（T キーで選んだ見た目を、毎回の状態で戻さないため）
   if (!urlTheme && s.theme && s.theme !== lastServerTheme) { lastServerTheme = s.theme; setTheme(s.theme); }
@@ -2251,7 +2348,6 @@ function show(quiet) {
   if (kind !== shownKind) { if (!quiet) sfx(kind ? "open" : "close"); shownKind = kind; }
   apply(s);
   micLine(s);
-  faceFollow(s);
 }
 function onState(s) {
   const was = latest ? latest.state : "idle";
@@ -4224,44 +4320,6 @@ document.addEventListener("keydown", (e) => {
 });
 window.__gesture = { G, gestureFeed };
 
-let pageVer = null;  // 最初に届いた画面の版（ray/ui.py の page_version）
-function connect() {
-  if (!window.EventSource || location.protocol === "file:") return;
-  // Ray が新しい画面で起動し直したら、読み込み直す（話している途中・カメラモードの間は待つ）
-  const newPage = (d) => {
-    if (!d.page) return false;
-    if (pageVer === null) { pageVer = d.page; return false; }
-    if (d.page === pageVer || d.state !== "idle" || (typeof LIVE !== "undefined" && LIVE.on)) return false;
-    leaving = true; location.reload(); return true;
-  };
-  const es = events = new EventSource("/events");
-  es.onmessage = (e) => { if (leaving) return; const d = JSON.parse(e.data); if (newPage(d)) return; (REMOTE ? onState : apply)(d); };
-  es.onopen = () => { linked = true; if (REMOTE && latest) show(true); };
-  es.onerror = () => { if (leaving) return; linked = false; if (REMOTE) micLine({ state: "idle" }); $("label").textContent = "つながっていません（Rayが止まっています）"; $("orb").dataset.state = "idle"; };
-}
-connect();
-if (REMOTE) {  // 裏に回して戻ったとき：切れたままのことがあるので、つなぎ直す
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden || !events) return;
-    events.close(); connect();
-  });
-  // キーボードが出ている間は、残った高さに合わせる（下の列がキーボードの上に来る）
-  const vv = window.visualViewport;
-  const fit = () => {
-    const keys = vv && window.innerHeight - vv.height > 120;
-    document.body.classList.toggle("keys", !!keys);
-    if (keys) document.body.style.setProperty("--vh", `${Math.round(vv.height)}px`); else document.body.style.removeProperty("--vh");
-    window.scrollTo(0, 0);
-    // iPhone はキーボードを出すとき、見える範囲を下へずらす。その分だけ画面も下げて、入力欄をキーボードの上に置く
-    if (keys && vv.offsetTop > 0) document.body.style.top = `${Math.round(vv.offsetTop)}px`; else document.body.style.removeProperty("top");
-  };
-  if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); }
-  // 入力欄を押した直後は、キーボードが上がりきる前なので、少しの間くり返し合わせる
-  $("ask").addEventListener("focus", () => { [0, 60, 150, 300, 500, 800].forEach((ms) => setTimeout(fit, ms)); });
-}
-</script>
-</body>
-</html>
 /* ---------- 顔チェック（ray/facecheck.py） ----------
    「顔チェック」で Ray が face.on を送ってくる。顔の点（MediaPipe Face Landmarker）から、おでこと両ほおの四角を決め、
    1コマごとに四角の中の色の平均だけを覚える。映像も写真も残さず、終わったら色の平均だけを同じ Mac の Ray に送る */
@@ -4427,3 +4485,41 @@ document.addEventListener("visibilitychange", () => { if (document.hidden && FC.
 $("fcstop").addEventListener("click", () => faceSend({ cancel: true }));
 window.__face = { FC, faceBoxes, faceMean, faceDetector };
 
+let pageVer = null;  // 最初に届いた画面の版（ray/ui.py の page_version）
+function connect() {
+  if (!window.EventSource || location.protocol === "file:") return;
+  // Ray が新しい画面で起動し直したら、読み込み直す（話している途中・カメラモードの間は待つ）
+  const newPage = (d) => {
+    if (!d.page) return false;
+    if (pageVer === null) { pageVer = d.page; return false; }
+    if (d.page === pageVer || d.state !== "idle" || (typeof LIVE !== "undefined" && LIVE.on)) return false;
+    leaving = true; location.reload(); return true;
+  };
+  const es = events = new EventSource("/events");
+  es.onmessage = (e) => { if (leaving) return; const d = JSON.parse(e.data); if (newPage(d)) return; (REMOTE ? onState : apply)(d); };
+  es.onopen = () => { linked = true; if (REMOTE && latest) show(true); };
+  es.onerror = () => { if (leaving) return; linked = false; if (REMOTE) micLine({ state: "idle" }); $("label").textContent = "つながっていません（Rayが止まっています）"; $("orb").dataset.state = "idle"; };
+}
+connect();
+if (REMOTE) {  // 裏に回して戻ったとき：切れたままのことがあるので、つなぎ直す
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !events) return;
+    events.close(); connect();
+  });
+  // キーボードが出ている間は、残った高さに合わせる（下の列がキーボードの上に来る）
+  const vv = window.visualViewport;
+  const fit = () => {
+    const keys = vv && window.innerHeight - vv.height > 120;
+    document.body.classList.toggle("keys", !!keys);
+    if (keys) document.body.style.setProperty("--vh", `${Math.round(vv.height)}px`); else document.body.style.removeProperty("--vh");
+    window.scrollTo(0, 0);
+    // iPhone はキーボードを出すとき、見える範囲を下へずらす。その分だけ画面も下げて、入力欄をキーボードの上に置く
+    if (keys && vv.offsetTop > 0) document.body.style.top = `${Math.round(vv.offsetTop)}px`; else document.body.style.removeProperty("top");
+  };
+  if (vv) { vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); }
+  // 入力欄を押した直後は、キーボードが上がりきる前なので、少しの間くり返し合わせる
+  $("ask").addEventListener("focus", () => { [0, 60, 150, 300, 500, 800].forEach((ms) => setTimeout(fit, ms)); });
+}
+</script>
+</body>
+</html>
