@@ -242,6 +242,7 @@ class KeyTest(unittest.TestCase):
             def show(self, state, note=""): pass
         p = PushToTalk(A(), R())
         p.dictate = D()
+        p.cue_sec = 0  # 合図をすぐ出す（待つところは下の test_short_tap で見る）
         return p, ev
 
     def wait(self, ev, want):
@@ -254,6 +255,31 @@ class KeyTest(unittest.TestCase):
         p, ev = self.make()
         p.write_press(); p.write_press(); p.write_release()
         self.wait(ev, ["start", "begin", "stop", "finish"])
+
+    def test_short_tap_is_silent(self):
+        """右 ⌘ をかなの切り替えに使っても、鳴らない・Ray の話を止めない（2026-12-27）"""
+        p, ev = self.make()
+        p.cue_sec = 0.15
+        p.assistant.hub.set(state="speaking")
+        p.write_press(); time.sleep(0.03); p.write_release()
+        self.wait(ev, ["start", "stop"])
+        p.write_press(); p.other_key(); p.write_release()  # ⌘C など
+        self.wait(ev, ["start", "stop"] * 2)
+        time.sleep(0.25)
+        self.assertEqual(ev, ["start", "stop"] * 2)
+        p.assistant.hub.set(state="idle")
+        time.sleep(0.4)  # 前の短い押しと合わせて「2回押し」にならないように
+        p.write_press()
+        self.wait(ev, ["start", "stop"] * 2 + ["start", "begin"])  # 押し続ければ、離す前に合図が出る
+        p.write_release()
+        self.wait(ev, ["start", "stop"] * 2 + ["start", "begin", "stop", "finish"])
+
+    def test_double_tap_starts_at_once(self):
+        p, ev = self.make()
+        p.cue_sec = 5
+        p.write_press(); p.write_release(); p.write_press(); p.write_release()
+        self.wait(ev, ["start", "stop", "start", "begin"])
+        self.assertTrue(p.recording)
 
     def test_shortcut_is_dropped(self):
         p, ev = self.make()

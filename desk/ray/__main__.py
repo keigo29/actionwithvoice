@@ -150,6 +150,10 @@ class PushToTalk:
         self.dictate = None       # dictate.Dictator。使わなければ None
         self.held = False         # 声で書くキーを押している間（キーの側）
         self.max_dictate = 120.0
+        # 声で書くキーは、これより長く押して初めて合図を出す（録音は押した瞬間から）。右 ⌘ を「かな」の切り替えにも使っていると、
+        # ちょんと押すたびに音が鳴り、Ray の話も止まっていた（Karabiner。2026-12-27）
+        self.cue_sec = 0.35
+        self.begun = False        # 声で書く合図を出したか
         self.free = False         # 2回押して、手を離したまま話している
         self.max_free = 1200.0
         self.since = 0.0          # 録り始めた時刻
@@ -223,13 +227,15 @@ class PushToTalk:
         if d.get("ask") is True:  # 窓の「話す」：Ray に頼む（話すキーと同じ）
             self.press() if on else self.release()
             return {"ok": True, "on": on}
-        self.q.put("write" if on else "write_cancel" if d.get("cancel") is True else "write_end")
+        self.q.put("write_now" if on else "write_cancel" if d.get("cancel") is True else "write_end")
         return {"ok": True, "on": on}
 
     def _left(self) -> float:
         """区切るまでの秒数。両手をあけて話しているときは、終わる1分前にいちど起きて知らせる"""
         if self.mode != "dictate":
             return self.max_hold
+        if not self.begun:
+            return max(0.01, self.since + self.cue_sec - time.monotonic())
         if not self.free:
             return self.max_dictate
         left = self.since + self.max_free - time.monotonic()
@@ -238,7 +244,20 @@ class PushToTalk:
     def _drop(self) -> None:
         self.recording = self.free = False
         self.recorder.stop()
-        self.dictate.cancel()
+        if self.begun:
+            self.dictate.cancel()
+
+    def _begin(self) -> None:
+        """声で書く合図（音と窓）を出す"""
+        self.begun = True
+        if self.assistant.hub.state.get("state") == "speaking":  # Ray の声を書き取らない
+            self.assistant.interrupt(sound=False)
+            self.assistant.hub.set(state="idle", text="")
+            self.recorder.stop()
+            self.recorder.start()
+        getattr(self.recorder, "ready", lambda: True)()  # 音が届き始めてから、合図を鳴らす（出だしが切れないように）
+        print("（声で書く：始め）")
+        self.dictate.begin()
 
     def _loop(self) -> None:
         import queue
@@ -248,15 +267,18 @@ class PushToTalk:
             try:
                 ev = self.q.get(timeout=hold if self.recording else None)
             except queue.Empty:
-                if self.mode == "dictate" and self.free and not self.warned:
+                if self.mode == "dictate" and not self.begun:
+                    ev = "write_cue"
+                elif self.mode == "dictate" and self.free and not self.warned:
                     self.warned = True
                     self.dictate.show("listening", "あと1分で区切って、そこまでを入れます")
                     continue
-                print(f"キーを離したのが届かないので、{hold:.0f}秒で区切りました")
-                if self.mode == "dictate":
-                    self.held, self.free, ev = False, False, "write_end"
                 else:
-                    self.pressed, ev = False, "release"
+                    print(f"キーを離したのが届かないので、{hold:.0f}秒で区切りました")
+                    if self.mode == "dictate":
+                        self.held, self.free, ev = False, False, "write_end"
+                    else:
+                        self.pressed, ev = False, "release"
             if self.stuck_file is not None:
                 import faulthandler
 
@@ -274,21 +296,25 @@ class PushToTalk:
                 elif ev == "release" and self.recording and self.mode == "ask":
                     self.recording = False
                     self.assistant.submit_audio(self.recorder.stop())
-                elif ev == "write" and not self.recording and self.dictate:
-                    if self.assistant.hub.state.get("state") == "speaking":  # Ray の声を書き取らない
-                        self.assistant.interrupt(sound=False)
-                        self.assistant.hub.set(state="idle", text="")
+                elif ev in ("write", "write_now") and not self.recording and self.dictate:
                     self.recorder.start()
                     self.recording, self.mode, self.since, self.warned = True, "dictate", time.monotonic(), False
-                    getattr(self.recorder, "ready", lambda: True)()  # 音が届き始めてから、合図を鳴らす（出だしが切れないように）
-                    self.dictate.begin()
+                    self.begun = False
+                    if ev == "write_now" or self.cue_sec <= 0:
+                        self._begin()
+                elif ev == "write_cue" and writing:
+                    self._begin()
                 elif ev == "write_free" and writing:
+                    if not self.begun:
+                        self._begin()
                     self.dictate.show("listening", "手を離して話せます。もう一度押すと入ります")
                 elif ev == "twice":
                     self.on_twice()
                 elif ev == "write_end" and writing:
                     self.recording = False
-                    self.dictate.finish(self.recorder.stop())
+                    frames = self.recorder.stop()
+                    if self.begun:  # 合図を出す前に離した（かなの切り替えなど）なら、何もしない
+                        self.dictate.finish(frames)
                 elif ev == "write_cancel" and writing:
                     self._drop()
             except Exception as e:  # マイクのエラーで、キーの受け付けまで止めない

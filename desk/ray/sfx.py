@@ -585,6 +585,7 @@ class Sfx:
         p = self.paths.get(name)
         if not p:
             return
+        print(f"（音：{name}）")  # 何の音がいつ鳴ったかを、ログで確かめられるように（2026-12-27）
         if p.exists():
             self._afplay(p)
         elif self.ready.is_set():
