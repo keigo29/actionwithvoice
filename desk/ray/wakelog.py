@@ -262,8 +262,25 @@ def reset(cfg: dict, original: float) -> None:
 NOT_CALLED_RE = re.compile(r"^(?:いや|違う|ちがう|今の|いまの|今のは|いまのは)?[、,\s]*(?:は)?呼んで(?:ない|いない|ません)")
 REPORT_RE = re.compile(r"空耳.{0,8}(?:どれくらい|何回|何件|多い|どう|教えて)")
 TUNE_RE = re.compile(r"(?:呼び名|ウェイクワード)の感度(?:を)?(?:下げ|調整|直し)|空耳(?:を)?減らして")
+# Ray 自身の呼び名をたずねる言葉。ウェブで調べて「アレクサやOKグーグル」と答えていた（2026-12-26）
+# 「例の」は「レイの」の聞き違い。「ウェイクワードとは」「ウェイクワードって何」だけなら、言葉の意味かもしれないので受けない
+_WAKE_WORD = r"(?:ウェイクワード|ウエイクワード|呼び名|起動ワード)"
+ASK_NAME_RE = re.compile(
+    rf"^(?:(?:今|いま|現在|君|きみ|あなた|お前|レイ|れい|例|ray|設定)(?:の|は)?[、\s]*){{1,2}}{_WAKE_WORD}(?:は|って|を)?[、\s]*(?:(?:何|なん|なに|どれ|教え).{{0,8}})?$"
+    rf"|^{_WAKE_WORD}(?:は|を)[、\s]*(?:(?:何|なん|なに|どれ|教え).{{0,8}})?$"
+    r"|^(?:君|きみ|あなた|お前|レイ|れい|ray)?(?:の(?:こと|事))?(?:は|を)?[、\s]*(?:何|なん)て呼(?:べば|んだら)(?:いい|起き|反応).{0,5}$", re.I)
+BUILTIN_SAY = {"hey_jarvis": "ヘイ、ジャービス", "alexa": "アレクサ", "hey_mycroft": "ヘイ、マイクロフト", "hey_rhasspy": "ヘイ、ラスピー"}
 YES_RE = re.compile(r"^(?:はい|うん|お願い|おねがい|お願いします|いいよ|オッケー|ok|どうぞ)[。！!]?$", re.I)
 CONFIRM_SEC = 60
+
+
+def call_words(cfg: dict) -> list[str]:
+    """Ray を呼ぶ言葉（設定から）。内蔵の呼び名か、confirm_hint に「。」で区切って書いたもの。無ければ names"""
+    w = cfg.get("wake", {})
+    if w.get("model") in BUILTIN_SAY:
+        return [BUILTIN_SAY[w["model"]]]
+    words = [x.strip() for x in str(w.get("confirm_hint") or "").split("。") if x.strip()]
+    return words or list(w.get("names") or [])[:1]
 
 
 class WakeVoice:
@@ -275,9 +292,16 @@ class WakeVoice:
         self.pending: tuple[float, float] | None = None  # (勧めたしきい値, 期限)
 
     def handle(self, text: str) -> str | None:
-        if not self.cfg.get("wake", {}).get("enabled"):
-            return None
         t = text.strip()
+        on = self.cfg.get("wake", {}).get("enabled")
+        if ASK_NAME_RE.match(t.rstrip("。.？?！! ")):
+            words = call_words(self.cfg)
+            if on and words:
+                return "私を呼ぶ言葉は、" + "か、".join(f"「{x}」" for x in words) + "です。"
+            if not on:
+                return "今は、呼び名では呼べない設定です。話すキーを押している間に話してください。"
+        if not on:
+            return None
         if self.pending:
             (th, until), self.pending = self.pending, None
             if self.clock() < until and YES_RE.match(t):

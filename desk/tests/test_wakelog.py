@@ -148,6 +148,20 @@ class VoiceTest(Base):
         self.cfg["wake"]["enabled"] = False
         self.assertIsNone(wakelog.WakeVoice(self.cfg).handle("呼んでないよ"))
 
+    def test_asks_my_own_name(self):
+        v = wakelog.WakeVoice(self.cfg, clock=self.clock)
+        self.cfg["wake"].update(model="/m/ray.onnx", confirm_hint="オーケーレイ。レイ、起きて。")
+        for q in ("今のウェイクワードはなんだと", "例のウェイクワードは", "レイのウェイクワードは？", "ウェイクワードは何？", "ウェイクワードを教えて",
+                  "君の呼び名は何ですか？", "なんて呼べばいいの？"):
+            self.assertEqual(v.handle(q), "私を呼ぶ言葉は、「オーケーレイ」か、「レイ、起きて」です。", q)
+        for q in ("ウェイクワードとは", "ウェイクワードって何", "ウェイクワードどうなった？", "ウェイクワードの設定をしたいどんな手順が必要", "アレクサのウェイクワードは何？",
+                  "ウェイクワードを変えて", "この花の呼び名は？"):
+            self.assertIsNone(v.handle(q), q)
+        self.cfg["wake"].update(model="hey_jarvis")
+        self.assertIn("「ヘイ、ジャービス」です", v.handle("ウェイクワードは？"))
+        self.cfg["wake"]["enabled"] = False
+        self.assertIn("呼び名では呼べない設定", v.handle("ウェイクワードは？"))
+
     def test_actions_route(self):
         from ray import actions
         self.cfg["actions"]["enabled"] = True
