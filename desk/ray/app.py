@@ -287,6 +287,10 @@ class Assistant:
         self.sfx.play("listen")
         self.hub.set(state="listening", text="聞いています…")
 
+    def wake_hint(self) -> None:
+        """呼び名らしい声がした：まだ確かめていないので、音は鳴らさず画面だけ出す（空耳で何度も鳴った。2026-12-27）"""
+        self.hub.set(state="listening", text="聞いています…")
+
     def wake_cancel(self) -> None:
         """聞き直すと呼び名ではなかった：合図を取り消して待ちに戻る（もう答え始めていれば何もしない）"""
         if not self.busy.is_set() and self.hub.state.get("state") == "listening":

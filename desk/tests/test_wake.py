@@ -230,6 +230,7 @@ class LoopTest(unittest.TestCase):
         """聞き取りより遅く終わる聞き直し（0.3秒かかる）"""
         before, chunks = self.talk()
         w = listener(confirm=True, fire_at=len(before))
+        w.cfg["cue_first"] = True
         w.on_cancel = lambda: w.calls.append("cancel")
         w.on_cue = lambda: w.calls.append("cue")
         w._keep = lambda hit, kind, *a: w.calls.append(kind)
@@ -244,6 +245,15 @@ class LoopTest(unittest.TestCase):
         with mock.patch.object(wake, "CHECK_WAIT", limit):
             run(w, chunks)
         return [c if isinstance(c, str) else c[0] for c in w.calls]
+
+    def test_false_wake_makes_no_sound(self):  # 空耳で何度も鳴った（2026-12-27）。画面だけ先に出し、音は確かめてから
+        for said, want in (("おめでとうございます。", ["hint", "cancel"]), ("オーケーレイ", ["hint", "cue", "wake", "audio"])):
+            before, chunks = self.talk()
+            w = listener(confirm=True, said=said, fire_at=len(before))
+            for name in ("hint", "cue", "cancel"):
+                setattr(w, f"on_{name}", lambda w=w, name=name: w.calls.append(name))
+            run(w, chunks)
+            self.assertEqual([c if isinstance(c, str) else c[0] for c in w.calls], want, said)
 
     def test_slow_check_is_waited(self):  # 遅くても、答えが出てから決める（2026-12-26）
         self.assertEqual(self.slow_check("オーケーレイ", 10), ["cue", "wake", "pos", "audio"])

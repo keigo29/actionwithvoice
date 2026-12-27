@@ -143,6 +143,7 @@ class Check:
         self.ok = True  # 聞き直せなかったときは、呼ばれたとみなす
         self.failed = False  # 聞き直しそのものができなかった（ためない）
         self.cued = False    # 聞き直す前に合図を鳴らした（違ったら取り消す）
+        self.hinted = False  # 聞き直す前に画面だけ出した（違ったら消す）
         self.text = ""
         self.done = threading.Event()
 
@@ -150,7 +151,8 @@ class Check:
 class WakeListener:
     def __init__(self, cfg: dict, on_wake: Callable[[], None], on_audio: Callable[[bytes], None],
                  is_busy: Callable[[], bool], tap=None, transcribe=None,
-                 on_cue: Callable[[], None] | None = None, on_cancel: Callable[[], None] | None = None):
+                 on_cue: Callable[[], None] | None = None, on_cancel: Callable[[], None] | None = None,
+                 on_hint: Callable[[], None] | None = None):
         w = cfg["wake"]
         if not w["model"]:
             raise RuntimeError("wake.model にウェイクワードのモデルを指定してください（README 参照）")
@@ -170,8 +172,10 @@ class WakeListener:
         self.on_wake = on_wake
         # on_cue：合図（「ポン」と「聞いています」）。cue_first なら反応した瞬間に鳴らし、聞き直して違えば on_cancel で取り消す。
         # 確かめてから鳴らすと1.5〜3秒遅れ、「反応が遅い。空耳で鳴ってもよい」とのこと（2026-12-21）。
-        # cue_first = false なら、確かめてから鳴らす（空耳では鳴らない）
+        # cue_first = false なら、確かめてから鳴らす（空耳では鳴らない）。「空耳で何度も鳴る」とのことで、こちらを既定にした（2026-12-27）。
+        # そのときは on_hint（音なし・画面だけ「聞いています」）を反応した瞬間に出し、違えば on_cancel で消す
         self.on_cue = on_cue
+        self.on_hint = on_hint
         self.on_cancel = on_cancel
         self.on_audio = on_audio
         self.is_busy = is_busy
@@ -324,6 +328,9 @@ class WakeListener:
                     if w.get("cue_first", True) and getattr(self, "on_cue", None) is not None:
                         check.cued = True
                         self.on_cue()  # 合図はすぐ。聞き直して違ったら _cancel で取り消す
+                    elif getattr(self, "on_hint", None) is not None:
+                        check.hinted = True
+                        self.on_hint()  # 画面だけすぐ。音は確かめてから
                 else:
                     self._woke()
 
@@ -346,7 +353,7 @@ class WakeListener:
 
     def _cancel(self, check: "Check") -> None:
         """聞き直すと呼び名ではなかった：先に鳴らした合図を取り消す"""
-        if check.cued and getattr(self, "on_cancel", None) is not None:
+        if (check.cued or check.hinted) and getattr(self, "on_cancel", None) is not None:
             self.on_cancel()
 
     def _check_later(self, found: dict) -> None:
