@@ -375,6 +375,8 @@ def run(cfg: dict) -> None:
     remote.tasks = Tasks(ray_home(cfg) / "tasks")
     remote.push = Push(ray_home(cfg))  # RayChat の知らせ（鍵と送り先）
     from . import heartbeat
+    from . import mealphoto
+    mealphoto.start(cfg)  # 食事記録アプリの写真を見て、栄養の下書きを作る（[codex] が有効なときだけ）
     heartbeat.start(cfg, "server")  # 見守り：止まったらスマホに知らせてもらう（[watch] url が空なら何もしない）
     if cfg["ui"].get("usage", True):
         from .usage import UsageWatcher

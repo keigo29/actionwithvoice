@@ -314,6 +314,19 @@ AI に頼むと答えるまで時間がかかるので、黙っている間を�
 
 **Cmd の書き込みは Ray に集める**（2026-12-12 から）：Claude・Codex・Aider は Cmd の git（add・commit・pull・push）を使いません。作業の前に Ray が最新を取り込み、終わったあとに、その作業で増えた変更だけを Ray が形を確かめてコミットします（push は上のとおりまとめて）。Claude の書き込みで形が崩れていた（やることの形・日付の形）ファイルは、消さずに残し、コミットだけしません（ログの `usage.unformatted`）。Codex・Aider は前から、崩れていたら元に戻します。`[claude] ray_commits = false` で前の動き（Claude が自分でコミット・push）に戻ります
 
+## 食事の写真から栄養の下書きを作る（2026-12-27）
+
+食事記録アプリ（[Mealog](https://github.com/keigo29/Mealog)）で撮った写真を、サーバーの Ray が見て、栄養の下書きを作ります（`ray/mealphoto.py`）。
+
+1. アプリが、Cmd の `Data/shokuji-photos/` に写真（`<id>.jpg`）と `<id>.json`（`status` は「待ち」）を置く
+2. Ray が1分ごとに見に行き、Codex に写真と食品リストを渡す
+3. 答えを同じ `.json` に「下書き」として書く。3回だめなら「失敗」と理由を書く。Codex が上限なら「待ち」のまま、`[codex] rest_min` のあとにやり直す
+4. 持ち主がアプリで確かめて「記録する」を押すと、食事の記録になり、写真と `.json` は消える
+
+- Ray は `Data/shokuji.json` と食事ログを書きかえません。Cmd の作業フォルダにも触らず、`.json` 1つだけのコミットを作って送ります
+- 使うには `[codex] enabled = true` と、サーバーの Ray の起動し直しが要ります。止めるときは `[mealphoto] enabled = false`
+- 写真は OpenAI（Codex）に送られます
+
 ## 止まったら知らせる（見守り）
 
 Ray（机・iPhone 用のサーバー）は、5分ごとに Cloudflare（このリポジトリの Workers）へ「生きている」と知らせます（`ray/heartbeat.py`）。20分知らせが無ければ、スマホに ntfy で「止まっています」、戻ったら「戻りました」と届きます。送るのは「どの Ray か」だけです。設定は `config.toml` の `[watch]`（url と token）と、[Workers の README](../README.md) の「Ray の見守り」。止まっているあいだは、iPhone のショートカット「聞く」が受け皿です

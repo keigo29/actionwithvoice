@@ -290,6 +290,12 @@ cmd = true                   # false で前の動き（コードの話と Claude
 private = true               # Claude が上限のとき、持ち主のデータの話も Codex が受ける
 rest_min = 60                # Codex が上限を返したら、この分は Codex を起こさない
 
+# 食事記録アプリ（Mealog）の写真を見て、栄養の下書きを作る（サーバーの Ray だけ。[codex] enabled = true が要る）
+# 写真は OpenAI（Codex）に送られる。送りたくなければ enabled = false
+[mealphoto]
+enabled = true
+every_sec = 60               # Cmd に新しい写真が来ていないか見る間隔
+
 # Ray から n8n を呼ぶ（SwitchBot・Muse）。手順は README の「声で機器を動かす・Muse に聞く」
 [n8n]
 enabled = false
