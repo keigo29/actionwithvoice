@@ -347,6 +347,8 @@ DEFAULTS: dict = {
     "notify": {"wait_sec": 600},
     # 見守り（heartbeat.py）：数分ごとに Cloudflare（actionwithvoice の /ray/alive）へ「生きている」と知らせる。
     # 止まったら Cloudflare がスマホ（ntfy）に知らせる。url は https://actionwithvoice.〜.workers.dev、token は ACCESS_KEY と同じ
+    # 食事記録アプリの写真（mealphoto.py）：サーバーの Ray が、Cmd の Data/shokuji-photos を見張り、Codex に見せて栄養の下書きを作る
+    "mealphoto": {"enabled": True, "every_sec": 60, "branch": "main"},
     "watch": {"url": "", "token": "", "every_sec": 300},
     # RayChat の日記（diary.py）。token：iPhone の Overland が位置を送るときの合言葉（空なら Ray が作る）
     # places：名前をつける場所（{ 家 = "35.45, 139.63" }）。その場所は Google に送らず、Cmd にも緯度経度を書かない

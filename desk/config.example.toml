@@ -274,6 +274,12 @@ cmd = true                   # false で前の動き（コードの話と Claude
 private = true               # Claude が上限のとき、持ち主のデータの話も Codex が受ける
 rest_min = 60                # Codex が上限を返したら、この分は Codex を起こさない
 
+# 食事記録アプリ（Mealog）の写真を見て、栄養の下書きを作る（サーバーの Ray だけ。[codex] enabled = true が要る）
+# 写真は OpenAI（Codex）に送られる。送りたくなければ enabled = false
+[mealphoto]
+enabled = true
+every_sec = 60               # Cmd に新しい写真が来ていないか見る間隔
+
 # RayChat の日記（記録タブの「日記」）。手順は README の「RayChat の日記」
 # 位置は iPhone の Overland が送る。受け口の URL は、日記のタブの「位置の記録をはじめる」に出る
 # 写真は Google の場所の写真（keys.env に export GOOGLE_MAPS_API_KEY="…"。Places API (New) だけ使える鍵にする）
