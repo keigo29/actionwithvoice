@@ -16,9 +16,10 @@ import re
 from . import alarm as alarm_mod
 from . import actions, deck as decks, facecheck, intent, progress, cmdlog, guard, live, routine, scenes, screenlog, shots, speech, stt, visuals, waiting
 from .audio import MIN_SEC, duration, save_wav
+from . import bodylog, brain as brain_mod, route, templates
+from .rewrite import tidy
 from .brain import RESET_RE, Result, classify_reply, describe_denied, is_confirm
 
-MOOD_FIX_SEC = 60  # 気分を記録してから、言い直しを受ける秒数
 SOURCE_SHOTS = 3  # 調べたページの一覧で写真を撮る数（1件 数秒かかるので上位だけ）
 
 CONFIRMED_PROMPT = "はい、さきほど確認した操作を実行してください。終わったら結果を短く教えてください。"
@@ -212,7 +213,7 @@ class Assistant:
         self.routine = None                  # Ray から声をかける係（routine.Routine）。「今日は静かに」に使う
         self.restart = None                  # Ray を起動し直す関数。None なら使わない（サーバーの Ray など）
         self.expect: tuple[str, float] | None = None  # Ray から聞いたことへの答えを待っている（mood / sleep, 締め切り）
-        self.mood_until = 0.0  # 気分を記録したあと、この時刻までは「4ね」を言い直しとして受ける
+        self.guess: dict | None = None  # 「気分は4でよいですか？」と聞いている、体の記録の読み取り（bodylog.py）
         self.driver = None    # 操作モードの係（drive.Driver）。机の Ray だけ
         self.dictator = None  # 声で書く係（dictate.Dictator）。机の Ray だけ
         self.live = None  # カメラモードの係（live.LiveDesk）。画面があるときだけ
@@ -501,25 +502,62 @@ class Assistant:
         if self.clock() > until:
             return None
         if kind == "mood":
-            phrase = routine.mood_phrase(question)
-            if phrase:
-                self.mood_until = self.clock() + MOOD_FIX_SEC
-            return phrase
+            return routine.mood_phrase(question)
         if kind == "sleep":
             return routine.sleep_phrase(question, self.cfg["cmd_dir"], self.actions.now())
         return None
 
-    def _mood_fixed(self, question: str) -> str | None:
-        """気分を記録したすぐあとの言い直し（2026-12-30：「4ね」が雑談に回り、間違えた5が残った）。前の行を消して、記録の頼みに直す"""
-        until, self.mood_until = self.mood_until, 0.0
-        n = routine.mood_fix(question) if self.clock() < until else None
-        last = self.actions.last
-        if n is None or not last or not last[1].startswith("- 気分 "):
+    def _body_turn(self, question: str, kind: str):
+        """体の記録（気分・体重・睡眠）の、ルールで決めつけられない文と、書いたすぐあとの言い直しを読む（bodylog.py）
+        書けたら Done、聞き返したらその文、体の記録の話でなければ None（ふつうの流れへ）"""
+        guess, self.guess = self.guess, None
+        now, last = self.actions.now(), self.actions.last_body()
+        if kind == "guess" and guess:
+            reply = classify_reply(question)
+            if reply == "yes":
+                return self.actions.write_body(guess["slots"], fix=guess["type"] == "fix")
+            if reply == "no" and not bodylog.said_numbers(question):
+                return self._local(question, "やめておきますね")
+        asked = {"mood": routine.MOOD_Q, "sleep": routine.SLEEP_Q}.get(kind, "")
+        if kind == "guess" and guess:
+            asked = f"{bodylog.say(guess['slots'])}でよいですか？"
+        rule = templates.match(tidy(question), self.cfg["cmd_dir"], now)
+        if rule and rule.name == "record" and last and bodylog.NEGATE_RE.search(question):
+            same = {k for k in rule.slots if k != "date"} <= set(last)
+            return self.actions.write_body({**rule.slots, "date": last["date"]}, fix=True) if same else None
+        if rule or not (bodylog.wanted(question) or (asked and bodylog.said_numbers(question) and len(question) <= bodylog.MAX_CHARS)
+                        or (last and bodylog.maybe_fix(question))):
+            return None  # はっきりした頼み・体の記録と関係ない話
+        self.hub.set(state="thinking", question=question, text="読み取っています…")
+        got = bodylog.read(getattr(self.brain, "free", None), question, now, asked, last)
+        if got is bodylog.DOWN:
+            got = bodylog.guess_mood(question, now.date()) if kind == "mood" or (guess and "mood" in guess["slots"]) else None
+        if not got:
             return None
-        if last[1] != f"- 気分 {n}/5":
-            self.actions.undo()
-        self.mood_until = self.clock() + MOOD_FIX_SEC
-        return f"気分は{n}って記録して"
+        print(f"（体の記録として読み取りました：{json.dumps(got, ensure_ascii=False)}）")
+        if got["sure"]:
+            return self.actions.write_body(got["slots"], fix=got["type"] == "fix")
+        ask = f"{bodylog.say(got['slots'])}でよいですか？"
+        self.guess = got
+        self._local(question, ask)
+        self._expect("guess")
+        return ask
+
+    def _not_saved(self, question: str, res, began: float, confirmed: bool) -> bool:
+        """「記録しました」と答えたが、書けていないか。書けない頭（無料枠・Gemini）はその言葉だけで、書ける頭はファイルを見て決める"""
+        by = getattr(res, "by", "") or ""
+        write = bool(route.WRITE_CMD_RE.search(question) or route.WRITE_ASK_RE.search(question))
+        if by not in WORK_BY:
+            free = getattr(self.brain, "free", None)
+            if by not in {"gemini", "local"} | {t["name"] for t in (free.tiers() if hasattr(free, "tiers") else [])}:
+                return False  # Ray の部品が答えた
+            asking = re.search(r"[?？]|見せて|教えて|いつ|何|どう|どれ|どこ", question)
+            return write or not (asking or guard.PAST_RE.search(res.answer))
+        if not write or confirmed or res.is_error:
+            return False
+        root = Path(self.cfg["cmd_dir"]).expanduser()
+        roots = [root, brain_mod.self_dir(self.cfg), brain_mod.chat_code_dir(self.cfg), *brain_mod.extra_dirs(self.cfg)]
+        return not guard.changed_since([r for r in roots if r], began, skip=[root / "Data" / "ray"])  # 会話のログは、答えるたびに変わる
 
     # --- 中身 ---
     def handle_audio(self, frames: bytes, gen: int | None = None, listen: bool = False) -> None:
@@ -562,7 +600,7 @@ class Assistant:
 
     def _only_call(self, text: str) -> bool:
         w = self.cfg.get("wake", {})
-        if self.awaiting_confirm or not w.get("enabled"):  # 確かめている最中の「OK」は返事
+        if self.awaiting_confirm or self.guess or not w.get("enabled"):  # 確かめている最中の「OK」は返事
             return False
         from .wake import only_call
         return only_call(text, w.get("names") or ["レイ", "Ray"], w.get("confirm_hint", ""))
@@ -616,16 +654,17 @@ class Assistant:
         if self.live and not self.awaiting_confirm and live.START_RE.match(question):
             self.log(self.cfg, question, "（カメラモードを始めました）", extra={"brain": "gemini-live"})
             return self.live.start(question)  # 振り分けを通さず、画面が Gemini Live につなぐ
-        if self.expect and not self.awaiting_confirm:
-            phrase = self._answer_expected(question)
+        body = None  # 体の記録を、ここで書けたとき
+        if not self.awaiting_confirm and self.actions.enabled:
+            waiting_kind = self.expect[0] if self.expect and self.clock() <= self.expect[1] else ""
+            phrase = self._answer_expected(question) if self.expect else None
             if phrase:
                 print(f"（聞いたことへの答えとして記録します：{phrase}）")
                 question = phrase  # 下の「決まった頼みごと」で記録する（書けなければ Claude へ）
-        elif self.mood_until and not self.awaiting_confirm:
-            phrase = self._mood_fixed(question)
-            if phrase:
-                print(f"（気分の言い直しとして記録します：{phrase}）")
-                question = phrase
+            else:
+                body = self._body_turn(question, waiting_kind)
+                if isinstance(body, str):
+                    return body
         if self.alarm_ringing() and alarm_mod.STOP_RE.match(question.strip()):
             self.stop_alarm()
             return self._local(question, "アラームを止めました")
@@ -759,7 +798,7 @@ class Assistant:
 
         steps: list[dict] = []
         image = question.startswith("添付画像")  # 質問の中の言葉で、決まった頼みごとにしない
-        done = None if (self.awaiting_confirm or confirmed or image) else self.actions.run(question)
+        done = body or (None if (self.awaiting_confirm or confirmed or image) else self.actions.run(question))
         if done:
             # 決まった頼みごと：Ray が自分で書いた・読んだ（トークンを使わない）
             print(f"（Ray が自分で片づけました：{done.log.get('name')}）")
@@ -783,7 +822,23 @@ class Assistant:
                 if inside and hasattr(self.brain, "inside_next"):
                     self.brain.inside_next = True  # 持ち主のデータの画面の深掘り：外の無料枠・Gemini・検索に渡さない
                 self.answering = True
-                res = self.brain.ask(prompt, on_text, session_id=session, confirmed=confirmed)
+                began, held = time.time(), []  # held：「記録しました」と言い出したら、書けたかを確かめるまで話さない
+
+                def gated(t: str) -> None:
+                    if held or guard.claims_saved(t):
+                        held.append(t)
+                    else:
+                        on_text(t)
+                res = self.brain.ask(prompt, gated, session_id=session, confirmed=confirmed)
+                if guard.claims_saved(res.answer or "") and self._not_saved(question, res, began, confirmed):
+                    print(f"（書けていないのに「書いた」と答えたので、言い直します：{res.by}）")
+                    right = guard.drop_claims(res.answer)
+                    if hasattr(self.brain, "correct_last"):
+                        self.brain.correct_last(res.answer, right)
+                    res.answer = right
+                    held = [guard.drop_claims("\n".join(held))] if held else [guard.NOT_SAVED]
+                for t in held:
+                    on_text(t)
             finally:
                 self.answering = False
                 waiter.end()

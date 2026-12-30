@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 
 MAX_SENTENCES = 6
@@ -184,3 +185,66 @@ class Budget:
         self.rest += s[len(keep):]
         self.left -= len(keep)
         return "".join(keep)
+
+
+# ---------------------------------------------------------------- 書いていないのに「記録しました」と言わない（2026-12-31）
+# ファイルを書けない無料枠が、12/26 と 12/29 に「気分を3として記録しました」と答え、何も残っていなかった
+
+_SAVE = r"(?:記録|追記|登録|保存|メモ|追加|記入|書き込み)"
+SAVED_RE = re.compile(rf"{_SAVE}(?:を|は|が)?(?:いた)?(?:しました|しておきました|完了しました|できました)"
+                      r"|(?:に|へ)[^。\n]{0,24}(?:書きました|書いておきました|書き込みました|足しました|残しました|入れておきました)")
+PAST_RE = re.compile(r"昨日|一昨日|先週|先月|以前|前回|さっき|\d+[月日]|時点")
+NOT_SAVED = "すみません、これはまだ記録できていません。"
+
+
+def claims_saved(text: str) -> bool:
+    return any(SAVED_RE.search(l) for l in text.splitlines() if not l.lstrip().startswith("@"))
+
+
+def drop_claims(text: str, note: str = NOT_SAVED) -> str:
+    """「記録しました」の文を、書けていないという文に置きかえる（画面の指示の行には触らない。note は1回だけ）"""
+    said, out = False, []
+    for line in text.split("\n"):
+        if line.lstrip().startswith("@") or not SAVED_RE.search(line):
+            out.append(line)
+            continue
+        keep = []
+        for s in re.findall(r"[^。]+。?", line):
+            if not SAVED_RE.search(s):
+                keep.append(s)
+            elif not said:
+                said = True
+                keep.append(note)
+        out.append("".join(keep))
+    return "\n".join(out)
+
+
+_SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", "uploads", "screenlog", "ray.log"}
+
+
+def changed_since(roots, since: float, skip=(), limit: int = 30000) -> bool:
+    """roots の中のファイルが、since（time.time()）より後に変わったか。多すぎて見きれなければ True（うそと決めつけない）"""
+    skip = {str(p) for p in skip}
+    seen, stack = 0, [str(r) for r in roots]
+    while stack:
+        d = stack.pop()
+        try:
+            if d not in skip and os.stat(d).st_mtime >= since:
+                return True  # 足した・消した
+            entries = list(os.scandir(d))
+        except OSError:
+            continue
+        for e in entries:
+            seen += 1
+            if seen > limit:
+                return True
+            if e.name in _SKIP_DIRS or e.path in skip or e.name.endswith((".log", ".pyc")) or e.name == ".DS_Store":
+                continue
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    stack.append(e.path)
+                elif e.stat(follow_symlinks=False).st_mtime >= since:
+                    return True
+            except OSError:
+                continue
+    return False

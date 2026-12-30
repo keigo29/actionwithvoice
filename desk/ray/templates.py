@@ -119,30 +119,51 @@ def _clock(m: re.Match) -> tuple[int, int]:
     return int(m.group(1)) % 24, 30 if m.group(2) else int(m.group(3) or 0)
 
 
+_DATE_NUM = re.compile(r"\d{1,4}\s*[年月日/]\s*(?:\d{1,2}\s*(?:[月日/]|$))?")
+
+
+def body_lines(slots: dict) -> list[str]:
+    """体の記録の行（README.md の決まりの形）"""
+    out = []
+    if "weight" in slots:
+        out.append(f"- 体重 {slots['weight']}kg")
+    if "mood" in slots:
+        out.append(f"- 気分 {slots['mood']}/5")
+    if "bed" in slots:
+        out.append(f"- 睡眠 {slots['bed']}-{slots['wake']} {slots['hours']}時間")
+    elif "hours" in slots:
+        out.append(f"- 睡眠 {slots['hours']}時間")
+    return out
+
+
+def sleep_hours(bed: str, wake: str) -> str:
+    (bh, bm), (wh, wm) = ((int(x) for x in t.split(":")) for t in (bed, wake))
+    return f"{((wh * 60 + wm) - (bh * 60 + bm)) % (24 * 60) / 60:.1f}".rstrip("0").rstrip(".")
+
+
 def record(text: str, root: Path, now: datetime) -> Template | None:
     t = _n(text)
     if not _RECORD.search(t):
         return None
-    entries, slots = [], {}
+    slots: dict = {}
     if (m := _WEIGHT.search(t)):
         slots["weight"] = m.group(1)
-        entries.append(f"- 体重 {m.group(1)}kg")
     if (m := _MOOD.search(t)):
         slots["mood"] = int(m.group(1))
-        entries.append(f"- 気分 {m.group(1)}/5")
     bed, wake, hours = _BED.search(t), _WAKE.search(t), _HOURS.search(t)
     if bed and wake:
-        (bh, bm), (wh, wm) = _clock(bed), _clock(wake)
-        mins = ((wh * 60 + wm) - (bh * 60 + bm)) % (24 * 60)
-        h = f"{mins / 60:.1f}".rstrip("0").rstrip(".")
-        slots.update(bed=f"{bh}:{bm:02d}", wake=f"{wh}:{wm:02d}", hours=h)
-        entries.append(f"- 睡眠 {bh}:{bm:02d}-{wh}:{wm:02d} {h}時間")
+        b, w = (f"{h}:{m:02d}" for h, m in (_clock(bed), _clock(wake)))
+        slots.update(bed=b, wake=w, hours=sleep_hours(b, w))
     elif hours:
-        h = hours.group(1) or hours.group(2)
-        slots["hours"] = h
-        entries.append(f"- 睡眠 {h}時間")
+        slots["hours"] = hours.group(1) or hours.group(2)
+    entries = body_lines(slots)
     if not entries:
         return None  # 何を書くか抜き出せないものは、テンプレにしない
+    rest = t
+    for rx in (_WEIGHT, _MOOD, _BED, _WAKE, _HOURS, _DATE_NUM):
+        rest = rx.sub(" ", rest, count=0 if rx is _DATE_NUM else 1)
+    if re.search(r"\d", rest):
+        return None  # 使わなかった数が残った（「5段階で4」）：どれが値か決めつけず、読み取り（bodylog.py）か AI に任せる
     days = _dates(t, now)
     day = days[0] if days else now.date()
     slots["date"] = day.isoformat()
