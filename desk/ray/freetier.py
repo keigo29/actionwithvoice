@@ -38,12 +38,19 @@ STRICT_RULES = """
 - 「おそらく」「一般的には」で穴を埋めて説明を作らない
 - あなたは持ち主の記録を1つも持っていない。持ち主本人の様子・習慣・お金・体・睡眠・予定・前に言ったこと・したことを聞かれたら（「最近寝れてる？」「今月ピンチかな？」「前に言ってた店どこだっけ」）、想像で答えず、聞き返しもせず「@クロード」とだけ書く。持ち主が気持ちや出来事を話しているだけなら、これまでどおり話し相手になる"""
 
+# 自分の話を、記録を渡さずに学習しない段へ聞くとき（local._private_outside）。「@クロード」と返れば、要る記録を選ぶ段へ進む
+# （2026-12-31：「私はマーベルのキャラで誰に近い？」に、記録を見ずに「特徴は何ですか」と聞き返した）
+KNOW_ME_RULES = """
+あなたには、持ち主の記録（性格・得意なこと・好み・予定・お金・体・したこと）が渡されていません。レイは別に持っています。
+- 持ち主がどんな人か・何をしてきたかを知らないと答えられない質問（「私は誰に似てる？」「俺に向いてる仕事は？」「私の強みは？」）は、聞き返さず、想像もせず、「@クロード」とだけ書く
+- 悩み・気持ち・出来事を話しているだけのときと、だれにでも当てはまる助言で足りる相談には、「@クロード」と書かず、これまでどおり自分で答える"""
+
 # 「〇〇とは」「〇〇と〇〇の違い」と聞かれたとき（route.explain_ask）に足す決まり。上の決まりで、よく知られた言葉まで「@検索」にしない
 EXPLAIN_RULES = """
 この質問は、言葉の説明です（上の決まりより、こちらを優先する）
 - 広く知られた言葉・サービス・道具・言語で、確かに知っているものは「@検索」にせず、自分で答える
-- 1文で終わらせない。何のためのものか・何ができるか・どんなときに使うかを、2〜3文で話す
-- 最初の行に、画面の指示をかならず1つ書く（違いは table、仕組みは diagram、始め方は steps、そのほかは text）。かならず改行し、その下に話す文を書く（画面の指示だけで終わらない）
+- 1文で終わらせない。何のためのものか・何ができるか・どんなときに使うかを話す
+- 最初の行に、画面の指示をかならず書く。かならず改行し、その下に話す文を書く（画面の指示だけで終わらない）
 - 値段・版・日付・最新の数は言わない。知らない名前や、似た名前のものと迷うときは、作らずに「@検索」とだけ書く"""
 
 SHORT_REST = 3600 # 429 の retry-after がこの秒数以下なら、その日は止めずに少し休むだけ
@@ -166,7 +173,7 @@ class FreeTierBrain:
         画面は Ray が記録から描く）を渡し、段に cmd_model があればそのモデルを使う（雑談の速いモデルより確かなもの）"""
         """答えた文をつないで返す。どの段も答えなければ None（まだ何も話していない）
         timeout：返事が始まるまで待つ秒数（段ごとの timeout が無いとき。チャットは声より長く待つ）"""
-        from .local import GEMINI_PROMPT, _now_text, explain_ask, for_chat, screen_lite, speak_rules
+        from .local import GEMINI_PROMPT, _now_text, brief_ask, chatting, explain_title, for_chat, length_rules, lengthen, screen_lite, speak_rules
 
         self.last_by, self.last_usage, self.tried = None, None, []
         self.wants_search = False  # 最後の段が「@検索」（今の情報を調べないと答えられない）と返した
@@ -176,10 +183,13 @@ class FreeTierBrain:
         # Gemini と同じく、説明や手順には画面（手順・表・図）をつける
         if screen and self.cfg.get("ui", {}).get("enabled", True):
             from .brain import SCREEN_PROMPT
-            system += "\n" + SCREEN_PROMPT
+            system += "\n" + SCREEN_PROMPT + ("" if data else KNOW_ME_RULES)
         else:
             system += screen_lite(self.cfg, data)
-        explain = not data and explain_ask(text)
+        explain = "" if data else explain_title(text)
+        # 記録を渡した答え・自分の話（screen）は、それぞれの決まりのまま。「手短に」だけはどれにも効かせる
+        length = length_rules(self.cfg, text) if brief_ask(text) or not (data or screen) else ""
+        title = explain if self.cfg.get("ui", {}).get("enabled", True) and not chatting() else ""
         messages = [{"role": "system", "content": for_chat(system)}]
         for q, a in history[-self.c.get("history", 6):]:
             messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
@@ -195,13 +205,18 @@ class FreeTierBrain:
                 sent = [{"role": "system", "content": messages[0]["content"] + STRICT_RULES}] + messages[1:]
             if explain:
                 sent = [{"role": "system", "content": sent[0]["content"] + for_chat(EXPLAIN_RULES)}] + sent[1:]
+            if length:
+                system, ask = lengthen(sent[0]["content"], text, length)
+                sent = [{"role": "system", "content": system}, *sent[1:-1], {"role": "user", "content": ask}]
+            if "gpt-oss" in tier["model"] and not chatting():
+                tier = {**tier, "max_tokens": max(2048, tier.get("max_tokens", 1024))}  # 何枚かのプレゼンは、考える分も入れると 1024 では切れる
             if screen and tier.get("cmd_model"):
                 tier = {**tier, "model": tier["cmd_model"]}
                 if "gpt-oss" in tier["model"]:
                     # 記録が長いと、考えるだけで字数を使い切り、答えが空になった（2026-12-31：家計2か月分で15〜22秒かけて何も出なかった）
                     tier["body"] = {"reasoning_effort": "low", **tier.get("body", {})}
                     tier["max_tokens"] = max(2048, tier.get("max_tokens", 1024))
-            answer = self._run(tier, sent, on_text, timeout)
+            answer = self._run(tier, sent, on_text, timeout, title)
             if not answer:
                 progress.step(f"{tier['name'].capitalize()} は答えられませんでした")
             self.tried.append({"name": tier["name"], "result": "ok" if answer else self._last_result})
@@ -234,7 +249,7 @@ class FreeTierBrain:
         return None
 
     def _run(self, tier: dict, messages: list[dict], on_text: Callable[[str], None],
-             timeout: float | None = None) -> str | None:
+             timeout: float | None = None, title: str = "") -> str | None:
         from .local import _read_stream, _Sentences
 
         self._last_result, self._spoke = "error", False
@@ -289,7 +304,7 @@ class FreeTierBrain:
             # 家計の答えの途中で「str に int は足せない」で止まった）
             return "" if content is None else str(content)
 
-        out = _Sentences(on_text)
+        out = _Sentences(on_text, title)
         try:
             answer = _read_stream(resp, out, piece_of, f"{tier['name']} ")
         finally:

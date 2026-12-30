@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import facecheck, hours, intent, mail, news, pcops, progress, quickweb, recall, records, screenlog, sushida, visuals, waiting
-from .brain import LITE_MULTI, SCREEN_LITE, Result, classify_reply
+from .brain import BRIEF_RULES, LITE_MULTI, PRESENT_ASK, PRESENT_RULES, SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .codex import CodexBrain, is_limit
 from .freetier import FreeTierBrain
@@ -153,6 +153,27 @@ def screen_lite(cfg: dict, data: str = "") -> str:
     return SCREEN_LITE.replace(LITE_SPEECH, CHAT_LITE_BODY).replace(LITE_MULTI + "\n", "") if chatting() else SCREEN_LITE
 
 
+def length_rules(cfg: dict, text: str) -> str:
+    """答えの長さ：「手短に」なら1〜2文、ふだんの説明は何枚かのプレゼン。指示のいちばん後ろに足す"""
+    if brief_ask(text):
+        return BRIEF_RULES
+    return PRESENT_RULES if cfg.get("ui", {}).get("enabled", True) and not chatting() else ""
+
+
+def lengthen(system: str, text: str, length: str) -> tuple[str, str]:
+    """長さの決まりを入れた（指示, 質問）。プレゼンのときは、ぶつかる短さの決まりを外す（残すと、そちらに従って1枚で終わる）"""
+    if length != PRESENT_RULES:
+        return system + length, text
+    for a, b in PRESENT_SWAPS:
+        system = system.replace(a, b)
+    return system + length, text + PRESENT_ASK
+
+
+PRESENT_SWAPS = (("全部で3文まで。", "説明は全部で8文まで。"), ("考え方の相談に、短く分かりやすく答えて", "考え方の相談に、分かりやすく答えて"),
+                 ("最初の行に画面の指示を1行だけ書いて", "場面ごとに画面の指示を1行書いて"), (LITE_SPEECH, "必ず改行して、その下に話す文を書く"),
+                 (LITE_MULTI + "\n", ""))
+
+
 LOCAL_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま日本語で読み上げられます。
 今は{now}です。
 あなたが自分で答えてよいのは、あいさつ、お礼、ひとことの雑談、日付や時刻{data_ok}だけです。
@@ -181,6 +202,8 @@ GEMINI_PROMPT = """あなたは、机の前にいる持ち主の音声アシス�
 「どうぞ、お話しください」は、「喋っていい？」「話していい？」「ちょっと聞いて」のように、中身の話がまだ何も無い合図だけのときに使う。何か出来事や気持ちが入っている話には、決して使わないこと。
 ただし「ブロッコリーの栄養を表にして」「カレーの作り方を図で」のように、答えを表や図で見せてほしいという頼みは、レイを変える頼みではありません。一般知識なら自分で答えてください。
 {rules}{data}"""
+
+assert all(a in SPEAK_RULES + GEMINI_PROMPT + SCREEN_LITE for a, _ in PRESENT_SWAPS)  # 言い回しを変えたら、ここも直す
 
 GEMINI_SEARCH_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま日本語で読み上げられます。
 今は{now}です。
@@ -213,12 +236,18 @@ def _scene_cut(lead: str, final: bool = False) -> int | None:
 
 
 def _scene_tail(line: str) -> tuple[str, str]:
-    """「@画面 種類 {JSON}話す文」（改行を忘れた。Groq に多い）→（指示, 話す文）。JSON が読めなければ、そのまま"""
+    """「@画面 種類 {JSON}話す文」（改行を忘れた。Groq に多い）→（指示, 話す文）。
+    JSON が書き崩れて読めなければ、指示は捨てて（空）、最後の括弧のあとの話す文だけ残す（2026-12-31：空の表と「画面に出しました」だけになった）"""
+    from .scenes import DIRECTIVE_RE, loads_loose
     brace = line.find("{")
     try:
         end = brace + json.JSONDecoder().raw_decode(line[brace:])[1] if brace >= 0 else len(line)
     except json.JSONDecodeError:
-        return line, ""
+        m = DIRECTIVE_RE.match(line)
+        if m and loads_loose(m[2] or ""):
+            return line, ""  # 括弧の数ずれだけ：画面の側で直して読める
+        print("（画面の指示が書き崩れていたので、その画面は出しません）")
+        return "", re.sub(r"^.*[}\]]", "", line).strip() if re.search(r"[}\]]", line) else ""
     tail = line[end:].strip()
     return (line[:end], tail) if re.match(r"[^\W_]", tail) else (line, "")
 
@@ -226,8 +255,9 @@ def _scene_tail(line: str) -> tuple[str, str]:
 class _Sentences:
     """流れてくる文字を文に区切って話す。最初の文の前に「@クロード」が来たら、他に回す合図"""
 
-    def __init__(self, on_text: Callable[[str], None]):
+    def __init__(self, on_text: Callable[[str], None], title: str = ""):
         self.on_text = on_text
+        self.title = title  # 言葉の説明（route.explain_title）：画面の指示が無ければ、1文目を要点の画面にする
         self.spoken: list[str] = []
         self.breaks: list[str] = []  # その文のあとの区切り（空白・改行・空行）（チャットの箇条書き・表を、つなぎ直すときに崩さない）
         self.buf = ""
@@ -282,8 +312,11 @@ class _Sentences:
             self._flush_scene()
             self.scene, tail = _scene_tail(lead[:cut].replace("\n", " ").strip())
             lead = "\n".join(x for x in (tail, lead[cut + 1:]) if x)
+        broken = lead.strip() == "" and self.scene == ""
         r = self._emit(lead)
         self.buf = ""
+        if r == "go" and not self.spoken and broken:
+            return "handoff"  # 画面の指示が書き崩れ、話す文も無い：答えになっていないので、ほかに回す
         if r == "go" and not self.spoken and self.scene:
             # 画面の指示だけで、話す文が無い（Groq に多い）：題から一言つけて、答えたことにする
             for s in _SENTENCE_END.sub(lambda m: m[0] + "\0", scene_line(self.scene)).split("\0"):
@@ -310,6 +343,8 @@ class _Sentences:
             self.breaks[-1] = "\n\n" if (self.breaks[-1] + lead).count("\n") > 1 else "\n"
         self.spoken.append(s)
         self.breaks.append("\n" if sentence.endswith("\n") else " ")
+        if self.title and not self.scene and len(self.spoken) == 1 and not s.endswith(("？", "?")):
+            self.scene = f"{SCENE_MARK} text " + json.dumps({"title": self.title, "body": s}, ensure_ascii=False)
         if self.scene:
             s, self.scene = f"{self.scene}\n{s}", None
         self.on_text(s)
@@ -566,6 +601,9 @@ class GeminiBrain(_Cancelable):
             system = GEMINI_PROMPT.format(now=_now_text(self.now()), rules=speak_rules(), data=(
                 f"\n持ち主の体調・健康の記録（これを元に答える。聞かれた期間だけの話をする。数は書いてあるものをそのまま使い、自分で計算しない。無いことは無いと言う）：\n{data}" if data else ""))
             system += screen_lite(self.cfg, data)  # 説明や手順には、画面（手順・表・図）をつける
+            if not data:
+                system, ask = lengthen(system, text, length_rules(self.cfg, text))
+                contents[-1] = {"role": "user", "parts": [{"text": ask}]}
         return self._run(for_chat(system), contents, on_text, search)
 
     def spend(self, model: str = "") -> bool:
@@ -857,7 +895,7 @@ class HybridBrain:
         safe = self.free.no_training()
         budget = len(safe) if chatting() else self.cfg.get("free", {}).get("voice_max_tiers", 2)
         timeout = self.cfg.get("free", {}).get("chat_timeout", 10) if chatting() else None
-        answer = self.free.ask(history, text, on_text, max_tiers=budget, cut=self.cut, only=safe, timeout=timeout)
+        answer = self.free.ask(history, text, on_text, max_tiers=budget, cut=self.cut, only=safe, timeout=timeout, screen=True)
         self.wants_search = False
         if answer and self.free.last_by and not invented_amount(text, answer):
             print(f"（持ち主の話なので、学習しない段（{self.free.last_by}）だけに聞きました）")

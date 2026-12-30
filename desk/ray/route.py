@@ -628,15 +628,41 @@ EXPLAIN_NOT_RE = re.compile(r"これ|それ|あれ|この|その|あの|ここ|�
                             r"|[っいしん][ただ](?!い)|てる|ている|画面|(?<![a-z])(?:ray|cmd)(?![a-z])|レイ(?![ア-ンー])", re.I)
 
 
+# 「〇〇について」：画面の付け方だけに使う（ノートと同じ名前なら、ノートの話かもしれないので、振り分けは変えない）
+ABOUT_RE = re.compile(r"^(?P<term>[^、。？?]{2,30}?)(?:について|のこと)(?:を)?(?:教えて|説明して)?(?:ください)?[。？?！!\s]*$")
+
+
+# 「手短に」：短い答えを求めている（それ以外の説明は、何枚かのプレゼンにする）。「簡単に作れる料理」「短く切る」は含めない
+BRIEF_ASK_RE = re.compile(r"手短に?|簡潔に?|(?:ひとこと|一言)(?:で|だけ)|ざっくり(?:と)?|(?:さくっと|サクッと)|要点だけ|結論だけ"
+                          r"|(?:簡単|かんたん|短め|軽く|短く)に?(?=(?:教え|説明|言って|言うと|答え|まとめ|話し))")
+
+
+def brief_ask(text: str) -> bool:
+    return bool(BRIEF_ASK_RE.search(text))
+
+
+def _explains(t: str, m) -> bool:
+    return bool(m) and not (EXPLAIN_NOT_RE.search(t) or PRIVATE_RE.search(t) or personal(t) or health_kinds(t)
+                            or OWNER_REPORT_RE.search(t) or needs_search(t)
+                            or EDIT_RE.search(re.sub(r"コミット|プッシュ|push", "", t, flags=re.I))  # 「コミットとは」は言葉の説明
+                            or is_weather(t) or (OWN_TOPIC_RE.search(t) and OWN_CUE_RE.search(t)))
+
+
 def explain_ask(text: str) -> bool:
     """一般的な説明の質問か。ノートの題や作業の言葉（ギット・コードなど）と同じ名前が入っていても、Groq に聞いてよい（2026-12-31 決定）。
     お金・予定・自分・体・番号の話、書きかえの頼み、調べものは、これまでどおり（ここでは False）"""
-    t = text.strip()
-    m = EXPLAIN_RE.match(t)
-    return bool(m) and not (EXPLAIN_NOT_RE.search(t) or PRIVATE_RE.search(t) or personal(t) or health_kinds(t)
-                            or OWNER_REPORT_RE.search(t) or needs_search(t)
-                            or EDIT_RE.search(re.sub(r"コミット|プッシュ|push", "", t, flags=re.I))  # 「コミットとは」は言葉の説明 or is_weather(t)
-                            or (OWN_TOPIC_RE.search(t) and OWN_CUE_RE.search(t)))
+    t = BRIEF_ASK_RE.sub("", text).strip("、, 　")
+    return _explains(t, EXPLAIN_RE.match(t))
+
+
+def explain_title(text: str) -> str:
+    """説明の質問なら、画面の題（「kaggle」「〇〇と〇〇の違い」）。そうでなければ空"""
+    t = BRIEF_ASK_RE.sub("", text).strip("、, 　")
+    m = EXPLAIN_RE.match(t) or ABOUT_RE.match(t)
+    if not _explains(t, m):
+        return ""
+    d = m.groupdict()
+    return (d.get("term") or f"{d.get('a')}と{d.get('b')}の違い").strip()
 
 
 # URL を送られた（リール・記事など）：検索の言葉にしても見つからない（2026-12-22：Instagram の URL を Tavily に投げて
