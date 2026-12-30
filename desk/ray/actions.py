@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import cmdlog, outfit, templates, visuals
+from . import bodylog, cmdlog, outfit, templates, visuals
 
 UNDO_RE = re.compile(r"^(?:今の|いまの|さっきの)?(?:取り消して|取り消し|とりけして|なしにして|無しにして|やっぱりなし|やっぱり無し)[。.!！]?$")
 UNDO_SEC = 600          # 取り消せるのは、足してからこの秒数まで
@@ -176,6 +176,7 @@ class Actions:
         self.pull, self.push = pull, push
         self.capture = None  # 画面を撮る関数（テストで差し替える。None なら outbox.capture_screen）
         self.last: tuple[Path, str, float] | None = None  # 直前に足した行（取り消し用）
+        self.body: dict | None = None  # 直前の体の記録（言い直し用。bodylog.py）{"path", "slots", "at"}
         from .kagglevoice import KaggleVoice
         self.kaggle = KaggleVoice(cfg)  # Kaggle を声で動かす（[kaggle] username があるときだけ）
         from .wakelog import WakeVoice
@@ -362,6 +363,7 @@ class Actions:
             return None  # 作れなかった（テンプレートが無いなど）：Claude に任せる
         self.pull(root)
         text = path.read_text(encoding="utf-8")
+        self.body = {"path": path, "slots": {k: v for k, v in s.items() if k != "lines"}, "at": self.clock()}
         lines = [l for l in s["lines"] if l not in text.split("\n")]
         if not lines:
             return Done("その記録は、もう書いてあります。", {"skipped": "already"})
@@ -380,6 +382,44 @@ class Actions:
         if "hours" in s:
             said.append(f"睡眠{s['hours']}時間")
         return Done(f"{'、'.join(said)}を、{say_day(day, self.now().date())}のデイリーに書きました。", {"file": rel, "line": lines})
+
+    def last_body(self) -> dict | None:
+        """言い直せる、直前の体の記録の中身"""
+        return self.body["slots"] if self.body and self.clock() - self.body["at"] < bodylog.FIX_SEC else None
+
+    def write_body(self, slots: dict, fix: bool = False) -> Done | None:
+        """読み取った値を書く。fix：直前の記録の行を書きかえる。書けなければ None"""
+        try:
+            done = self._fix_body(slots) if fix else self._record({**slots, "lines": templates.body_lines(slots)})
+        except (OSError, UnicodeError, ValueError) as e:
+            print(f"（体の記録を書けませんでした：{e}）")
+            return None
+        if done:
+            done.log = {"name": "record", "slots": dict(slots), **({"fix": True} if fix else {}), **done.log}
+        return done
+
+    def _fix_body(self, slots: dict) -> Done | None:
+        if not self.last_body():
+            return None
+        path, before = self.body["path"], templates.body_lines(self.body["slots"])
+        self.pull(Path(self.cfg["cmd_dir"]))
+        rows = path.read_text(encoding="utf-8").split("\n")
+        changed = []
+        for line in templates.body_lines(slots):
+            old = next((b for b in before if b.split()[1] == line.split()[1]), None)
+            if old is None or old not in rows:
+                return None  # 直す行が見つからない：決めつけて書かない
+            if old != line:
+                rows[len(rows) - 1 - rows[::-1].index(old)] = line
+                changed.append((line, old))
+        self.body = {**self.body, "slots": {**self.body["slots"], **slots}, "at": self.clock()}
+        if not changed:
+            return Done("その記録は、もうそう書いてあります。", {"skipped": "already"})
+        path.write_text("\n".join(rows), encoding="utf-8")
+        self._wrote(path, changed[0][0], f"Ray：記録を直す {slots['date']}", old=changed[0][1])
+        if len(changed) > 1:
+            self.last = None  # 取り消しは1行ずつしか戻せないので、いくつも直したときは受けない
+        return Done(f"{bodylog.say(slots)}に直しました。", {"file": str(path.relative_to(self.cfg["cmd_dir"])), "line": [c[0] for c in changed]})
 
     # --- 予定の確認（読むだけ） ---
     def _schedule(self, s: dict) -> Done:
@@ -617,6 +657,7 @@ class Actions:
         self.push(self.cfg, path, message)
 
     def undo(self) -> Done | None:
+        self.body = None
         if not self.last or self.clock() - self.last[2] > UNDO_SEC:
             return None  # Ray が足したものではない：Claude に任せる
         path, block, _, old = self.last

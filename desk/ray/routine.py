@@ -64,36 +64,21 @@ def idle_seconds(run=subprocess.run) -> float | None:
 
 # ---------------------------------------------------------------- 答えを読む
 
-# 「5段階で4」「5点満点中4」「5分の4」「4/5」の 5 は、ものさしで、答えではない（2026-12-30：「5段階で4」を5と記録した）
-SCALE_RE = re.compile(r"[5五]\s*(?:段階|点満点|点中|分の|のうち)(?:評価)?(?:の?うち|中)?[での]?|/\s*5(?!\d)")
-SCORE_RE = re.compile(r"(?<![\d.])([1-5](?:\.\d)?)(?!\.?\d)(?!\s*(?:時|分|日|月|年|人|回|個|セット|キロ|kg))")
-# 記録したすぐあとの、数字だけのひとこと（「4ね」「違う、4」「4だよ」）は言い直し
-MOOD_FIX_RE = re.compile(r"(?:(?:いや|いいえ|違う|違います|ちがう|じゃなくて|ではなくて|気分は)[、。\s]*)*[1-5](?:\.\d)?点?"
-                         r"(?:だよ|だって|だってば|です|ですよ|だ|ね|よ)*[。.!！]?")
+_MOOD_TAIL = r"(?:点)?(?:かな|くらい|ぐらい|です|だよ|だね|だ|で|ね|よ)*[。.!！]?"
 
 
 def parse_mood(text: str) -> int | None:
-    """気分の答え。言い直したら（「3かな、いや4」）最後の数。小数は四捨五入（記録は1〜5の整数）"""
-    t = SCALE_RE.sub(" ", unicodedata.normalize("NFKC", text)).strip()
-    found = SCORE_RE.findall(t)
-    if found:
-        return min(5, int(float(found[-1]) + 0.5))
-    for k, v in KANJI.items():
-        if k in t:
-            return v
-    bare = re.sub(r"[。、！？!?\s]|かな$|です$|くらい$|ぐらい$", "", t)
-    return KANA.get(bare)
+    """数が1つだけの、はっきりした答え。それ以外（「5段階で4」「3かな、いや4」）は None（bodylog.py が読む）"""
+    t = re.sub(r"^(?:今日の)?気分は?[、\s]*", "", unicodedata.normalize("NFKC", text).strip())
+    m = re.fullmatch(rf"([1-5]|[一二三四五]|{'|'.join(KANA)}){_MOOD_TAIL}", t)
+    if not m:
+        return None
+    return int(m[1]) if m[1].isdigit() else KANJI.get(m[1]) or KANA[m[1]]
 
 
 def mood_phrase(text: str) -> str | None:
     n = parse_mood(text)
     return f"気分は{n}って記録して" if n else None
-
-
-def mood_fix(text: str) -> int | None:
-    """記録したばかりの気分の言い直しなら、その数"""
-    t = unicodedata.normalize("NFKC", text).strip()
-    return parse_mood(t) if MOOD_FIX_RE.fullmatch(t) else None
 
 
 def sleep_phrase(text: str, cmd_dir: str, now: dt.datetime) -> str | None:

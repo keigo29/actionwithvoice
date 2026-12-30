@@ -1005,6 +1005,13 @@ class HybridBrain:
         self.local.warm()  # 次から使えるように読み込んでおく
         return False
 
+    def correct_last(self, wrong: str, right: str) -> None:
+        """直前の答えを直したとき、続きの話に使う記録も直す（「記録しました」を本当だと思い続けない）"""
+        if self.history and self.history[-1][1] == wrong:
+            self.history[-1] = (self.history[-1][0], right, *self.history[-1][2:])
+        if self.unseen and self.unseen[-1][1] == wrong:
+            self.unseen[-1] = (self.unseen[-1][0], right)
+
     def _done(self, text: str, answer: str, by: str, search: dict | None = None) -> Result:
         print(f"（{ {'local': 'ローカル', 'gemini': 'Gemini'}.get(by, by)}で答えました）")
         self.history.append((text, answer, by))

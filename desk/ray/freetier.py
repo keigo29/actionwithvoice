@@ -286,6 +286,29 @@ class FreeTierBrain:
         self._last_result = "ok" if answer else "handoff"
         return answer
 
+    def plain(self, prompt: str, max_tokens: int = 700, timeout: float = 6, tiers: int = 2) -> str:
+        """会話ではない短い頼み（値の読み取りなど）を、学習に使わない段だけに聞く。答えられなければ空"""
+        ok = set(self.no_training())
+        for tier in [t for t in self.available() if t["name"] in ok][:tiers]:
+            body = {"model": tier.get("cmd_model") or tier["model"], "messages": [{"role": "user", "content": prompt}],
+                    "temperature": 0, "max_tokens": max_tokens, **tier.get("body", {})}
+            if "gpt-oss" in body["model"]:
+                body["reasoning_effort"] = "low"  # 考えこむと6秒を超えた。少なくしても、ログの言い方20件の読み取りは全部合った（2026-12-31）
+            req = urllib.request.Request(self.url(tier), json.dumps(body).encode(), headers={
+                "Content-Type": "application/json", "Authorization": f"Bearer {self.key(tier)}", "User-Agent": USER_AGENT,
+                **tier.get("headers", {})})
+            self.count(tier)
+            try:
+                with self.urlopen(req, timeout=timeout) as r:
+                    choice = json.loads(r.read())["choices"][0]
+                out = str(choice["message"].get("content") or "").strip()
+            except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
+                print(f"（{tier['name']} で読み取れませんでした：{getattr(e, 'code', type(e).__name__)}）")
+                continue
+            if out:
+                return out
+        return ""
+
     def count(self, tier: dict) -> None:
         """1回使ったことを数える（声で書く dictate.py など、ask を通らない頼み）"""
         self._st(tier)["count"] += 1
