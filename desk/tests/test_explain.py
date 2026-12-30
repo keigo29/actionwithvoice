@@ -95,6 +95,75 @@ class SpeechTest(unittest.TestCase):
         got, answer = self.run_('@画面 table {"title":"違い"}}\n話します。')
         self.assertEqual(answer, "話します。")
 
+    BROKEN = '@画面 table {"title":"キャラ","columns":["名前","特徴"],"rows":[["A","金持ち"],["B",強い],["C","若い]]}'
+
+    def test_broken_scene_is_dropped_but_the_speech_is_kept(self):
+        for sep in (" ", "\n", "\n\n"):
+            got, answer = self.run_(self.BROKEN + sep + "どんな特徴がありますか。")
+            self.assertEqual(got, ["どんな特徴がありますか。"])
+
+    def test_broken_scene_alone_is_not_an_answer(self):
+        for end in ("", "\n"):
+            got = []
+            out = local._Sentences(got.append)
+            out.feed(self.BROKEN + end)
+            self.assertEqual((out.finish(), got), ("handoff", []))
+
+    def test_explanation_without_a_scene_gets_one(self):
+        got = []
+        out = local._Sentences(got.append, "Kaggle")
+        out.feed("大会のサイトです。学べます。")
+        out.finish()
+        self.assertEqual(got, ['@画面 text {"title": "Kaggle", "body": "大会のサイトです。"}\n大会のサイトです。', "学べます。"])
+        self.assertEqual(out.answer, "大会のサイトです。 学べます。")
+
+    def test_titles(self):
+        for q, want in [("kaggleとは", "kaggle"), ("トニースタークについて", "トニースターク"), ("AとBの違いは", "AとBの違い"),
+                        ("明日の予定について", ""), ("私について", ""), ("やかんの作り方", "")]:
+            self.assertEqual(route.explain_title(q), want, q)
+        self.assertFalse(route.explain_ask("kaggleについて"))  # ノートの話かもしれない：振り分けは変えない
+
+
+class LengthTest(unittest.TestCase):
+    """ふだんの説明は何枚かのプレゼン、「手短に」なら短く（2026-12-31 決定）"""
+    CFG = {"ui": {"enabled": True}}
+
+    def test_brief_words(self):
+        for q in ["手短に教えて", "kaggleとは？手短に", "簡単に説明して", "ひとことで言うと何", "短く教えて", "ざっくり教えて"]:
+            self.assertTrue(route.brief_ask(q), q)
+        for q in ["簡単に作れるケーキ", "髪を短く切りたい", "kaggleとは", "軽く運動したい"]:
+            self.assertFalse(route.brief_ask(q), q)
+        self.assertTrue(route.explain_ask("手短にkaggleとは"))
+        self.assertEqual(route.explain_title("kaggleとは？手短に"), "kaggle")
+
+    def sent(self, q):
+        http = FakeHttp({"groq": [["答えです。"]]})
+        h, _ = hybrid(FakeGeminiHttp([]), http)
+        h.cfg["ui"] = {"enabled": True}
+        h.free.cfg["ui"] = {"enabled": True}
+        h.ask(q, lambda t: None)
+        m = http.calls[0][1]["messages"]
+        return m[0]["content"], m[-1]["content"]
+
+    def test_default_is_a_presentation_without_the_short_rules(self):
+        system, ask = self.sent("光が曲がる仕組みは？")
+        self.assertIn(local.PRESENT_RULES, system)
+        self.assertNotIn("全部で3文まで。", system)
+        self.assertTrue(ask.startswith("光が曲がる仕組みは？") and ask.endswith(local.PRESENT_ASK))
+
+    def test_brief_is_short(self):
+        system, ask = self.sent("光が曲がる仕組みを手短に教えて")
+        self.assertIn(local.BRIEF_RULES, system)
+        self.assertIn("全部で3文まで。", system)
+        self.assertEqual(ask, "光が曲がる仕組みを手短に教えて")
+
+    def test_chat_keeps_its_own_rules(self):
+        local.STYLE.chat = True
+        try:
+            self.assertEqual(local.length_rules(self.CFG, "光が曲がる仕組みは？"), "")
+        finally:
+            local.STYLE.chat = False
+
 
 if __name__ == "__main__":
     unittest.main()
