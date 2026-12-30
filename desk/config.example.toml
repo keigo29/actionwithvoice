@@ -7,6 +7,10 @@ work_timeout = 1800          # Claude・Codex が答えたあとは、この秒�
 auto_continue = true         # 長い返事も「続き」「次」を待たずに最後まで話して見せる（キーで止まる）。false で6文で止める
 share_answers = true          # 頭（Groq・Gemini・Claude・Codex）が切り替わっても話を引き継ぐ。Claude の答えも、持ち主のデータらしいものがなければ無料枠に渡す（false で渡さない）
 
+[present]
+enabled = true               # 説明のパネルを画面に残して並べ、話しているパネルに寄せる（false で1場面ずつ）
+ask = true                   # パネルが2つ以上の説明の終わりに「深掘りしますか？」と聞く
+
 [self_improve]
 enabled = true               # 頼まれたら Ray が自分のコード（このリポジトリ）を書きかえてよい。コミット・push は確認してから
 dir = ""                     # 空ならこのリポジトリ

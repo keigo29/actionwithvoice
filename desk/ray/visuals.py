@@ -553,14 +553,15 @@ def diff(root: Path, params: dict, run=subprocess.run) -> dict:
 # ---------------------------------------------------------------- 入口
 
 # Claude が書いた中身をそのまま使うもの
-PASSTHROUGH = {"web", "sources", "table", "steps", "calc", "confirm", "text", "diagram", "chart"}
+PASSTHROUGH = {"web", "sources", "table", "steps", "calc", "confirm", "text", "diagram", "chart", "image", "timeline", "comparison"}
 KINDS = {"calendar", "note", "todos", "habits", "body", "kakei", "workout", "weather", "diff"} | PASSTHROUGH
 ALIASES = {"予定": "calendar", "カレンダー": "calendar", "ノート": "note", "やること": "todos", "タスク": "todos",
            "習慣": "habits", "毎日確認": "habits", "体重": "body", "気分": "body", "家計": "kakei",
            "筋トレ": "workout", "天気": "weather", "変更": "diff", "ウェブ": "web", "出典": "sources",
            "表": "table", "比較": "table", "グラフ": "chart", "graph": "chart", "bar": "chart", "line": "chart", "手順": "steps", "計算": "calc", "確認": "confirm",
            "mermaid": "diagram", "マーメイド": "diagram", "図": "diagram", "フロー": "diagram",
-           "図解": "diagram", "workstation": "diagram"}
+           "図解": "diagram", "link": "web", "リンク": "web", "画像": "image", "写真": "image", "年表": "timeline",
+           "結論": "text", "要点": "text", "対比": "comparison", "workstation": "diagram"}
 
 
 def build(kind: str, params: dict, cfg: dict) -> dict:
@@ -572,6 +573,8 @@ def build(kind: str, params: dict, cfg: dict) -> dict:
             data = wsdiagram.resolve(root, params)  # Cmd に置いた Workstation の図（file / name）も読む
         elif kind in PASSTHROUGH:
             data = dict(params)
+            if kind == "web" and params.get("link"):  # 場面データの書き方（link・body）でも受ける
+                data = {"url": params["link"], "quote": params.get("body", ""), **{k: v for k, v in params.items() if k not in ("link", "body")}}
         elif kind == "weather":
             data = weather(cfg, params)
         elif kind in KINDS:

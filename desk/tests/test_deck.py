@@ -1,0 +1,319 @@
+"""場面データ（台本）と、パネルを並べて残す画面・深掘り（ray/deck.py。2026-12-30）"""
+
+import json
+import tempfile
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+from ray import app, brain, deck, local, scenes
+from ray.ui import StateHub, serve
+from tests import test_screen
+from tests.test_ray import FakeBrain, cfg
+
+CHROMIUM = "/opt/pw-browsers/chromium"  # クラウドの環境に入っているもの。無ければ playwright の Chromium
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "present.json"
+TWO = ('@画面 text {"title":"結論","body":"水出しが向いています","subtitle":"まず結論","deepen":["産地を詳しく"]}\nまず結論です。\n'
+       '@画面 table {"title":"比べ","columns":["a"],"rows":[["1"],["2"]],"highlight":[0]}\n1行目です。\n'
+       '@画面 table {"title":"比べ","columns":["a"],"rows":[["1"],["2"]],"highlight":[1]}\n2行目です。')
+
+
+def built(text):
+    sc = scenes.parse(text)
+    for s in sc:
+        if s.kind:
+            s.visual = {"kind": s.kind, "data": dict(s.params)}
+    return deck.build(sc)
+
+
+class ScriptTest(unittest.TestCase):
+    def test_shape(self):
+        s = built(TWO)
+        self.assertEqual(set(s[0]), {"id", "index", "total", "title", "speech", "subtitle", "panel", "focus", "highlight", "deepen_candidates"})
+        self.assertEqual(set(s[0]["panel"]), {"id", "type", "title", "body", "image", "link", "data"})
+        self.assertEqual((s[0]["id"], s[0]["index"], s[0]["total"]), ("scene-1", 1, 3))
+        self.assertEqual((s[0]["subtitle"], s[1]["subtitle"]), ("まず結論", "1行目です。"))  # 省いたら speech
+        self.assertEqual((s[0]["panel"]["body"], s[0]["panel"]["data"], s[0]["highlight"]), ("水出しが向いています", None, None))
+        self.assertEqual(s[0]["deepen_candidates"], ["産地を詳しく"])
+        self.assertTrue(s[1]["deepen_candidates"])  # 書いてこなければ、種類ごとの候補
+        self.assertNotIn("status", json.dumps(s))  # 状態は台本に入れない
+
+    def test_same_panel_when_only_highlight_differs(self):
+        s = built(TWO)
+        self.assertEqual(s[1]["panel"], s[2]["panel"])
+        self.assertEqual((s[1]["highlight"], s[2]["highlight"]), ([0], [1]))
+        self.assertEqual(s[2]["focus"], s[1]["panel"]["id"])
+        self.assertEqual(len(deck.panels(s)), 2)
+
+    def test_existing_kinds_have_a_type(self):
+        from ray import visuals
+        for k in visuals.KINDS - {"confirm"}:
+            self.assertIn(deck.TYPE_OF[k], deck.PANEL_TYPES)
+        s = built('@画面 kakei {"month":"2026-12"}\n家計です。')
+        self.assertEqual((s[0]["panel"]["type"], s[0]["panel"]["data"]["view"]), ("chart", "kakei"))
+
+    def test_speech_only_scene_keeps_focus(self):
+        s = built("前置きです。\n" + TWO)
+        self.assertEqual((s[0]["panel"], s[0]["focus"]), (None, None))
+
+    def test_links_must_be_http(self):
+        s = built('@画面 web {"title":"x","url":"javascript:alert(1)"}\nページです。')
+        self.assertIsNone(s[0]["panel"]["link"])
+
+    def test_statuses(self):
+        self.assertEqual(deck.statuses(3, 1, 1, True), ["done", "now", "todo"])
+        self.assertEqual(deck.statuses(3, 0, 2, True), ["now", "done", "done"])  # 戻って話している
+        self.assertEqual(deck.statuses(2, 1, 1, False), ["done", "done"])
+
+    def test_json_round_trip(self):
+        raw = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+        got = deck.build(deck.from_json(raw))
+        for a, b in zip(raw, got, strict=True):
+            for k in ("id", "index", "total", "speech", "focus", "highlight", "panel", "deepen_candidates"):
+                self.assertEqual(a[k], b[k], (a["id"], k))
+            self.assertEqual(b["subtitle"], a["subtitle"] or a["speech"])
+
+    def test_json_mistakes(self):
+        ok = {"speech": "a", "panel": {"id": "p", "type": "text"}}
+        for bad in ("{", [], [{}], [{**ok, "focus": "none"}], [{"speech": "a", "panel": {"id": "p", "type": "video"}}],
+                    [{"speech": "a", "panel": {"id": "p", "type": "table", "data": [1]}}],
+                    [{"speech": "a", "panel": {"id": "p", "type": "table", "data": {"view": "nothing"}}}]):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                deck.from_json(bad)
+
+    def test_local_image_stays_in_cmd(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, out = Path(d) / "cmd", Path(d) / "out"
+            root.mkdir()
+            (root / "a.jpg").write_bytes(b"x")
+            (root / "a.md").write_text("x")
+            (Path(d) / "b.png").write_bytes(b"x")
+            self.assertRegex(deck.local_image("a.jpg", root, out), r"^/shot/[0-9a-f]{16}\.jpg$")
+            for bad in ("../b.png", str(Path(d) / "b.png"), "a.md", "none.png"):
+                self.assertIsNone(deck.local_image(bad, root, out))
+
+
+class DeepenWordsTest(unittest.TestCase):
+    def ask(self, text, target="panel-2", asked=False):
+        got = deck.deepen(built(TWO), target, text, asked)
+        return got and got[1]["title"], got and got[0]
+
+    def test_what_it_points_to(self):
+        self.assertEqual(self.ask("そこ詳しく")[0], "比べ")
+        self.assertEqual(self.ask("そこ、もう少し詳しく教えて。")[0], "比べ")
+        self.assertEqual(self.ask("そこ詳しく", "panel-1")[0], "結論")
+        self.assertEqual(self.ask("1番を詳しく")[0], "結論")
+        self.assertEqual(self.ask("結論を詳しく")[0], "結論")
+        self.assertEqual(self.ask("産地を詳しく"), ("結論", "さっきの説明の「結論」について、産地を詳しく教えて"))
+        self.assertEqual(self.ask("「結論」の理由を詳しく"), ("結論", "さっきの説明の「結論」について、理由を詳しく教えて"))
+
+    def test_short_words_only_right_after_asking(self):
+        for t in ("1", "一番", "結論", "詳しく"):
+            self.assertEqual(self.ask(t), (None, None), t)
+            self.assertIsNotNone(self.ask(t, asked=True)[0], t)
+
+    def test_plain_questions_are_left_alone(self):
+        for t in ("明日の天気は？", "1番近い駅は？", "3分タイマー", "9番を詳しく", "結論から言うと何？", "これは何？"):
+            self.assertEqual(self.ask(t, asked=True), (None, None), t)
+
+
+class BoardTest(unittest.TestCase):
+    setUp, tearDown, make = (test_screen.PresentTest.setUp, test_screen.PresentTest.tearDown, test_screen.PresentTest.make)
+
+    def test_plays_then_asks_then_deepens(self):
+        a, b, s, hub, shown = self.make([TWO, "理由はこうです。"])
+        plays, orig = [], hub.set
+        hub.set = lambda **kw: (orig(**kw), kw.get("play") and plays.append(kw["play"]))
+        a.handle_text("お茶の選び方")
+        self.assertEqual([p["status"] for p in plays[:3]], [["now"] + ["todo"] * 2, ["done", "now", "todo"], ["done", "done", "now"]])
+        self.assertEqual([p["focus"] for p in plays[:3]], ["panel-1", "panel-2", "panel-2"])
+        self.assertEqual(s.said[-1], app.ASK_DEEPEN)
+        last = hub.state["play"]
+        self.assertEqual((last["ask"], last["focus"], last["target"]), (True, None, "panel-2"))  # 全体を見せる
+        self.assertEqual(len(hub.state["deck"]["scenes"]), 3)
+        # 押したパネルが「そこ」になる
+        self.assertTrue(a.pick_panel("panel-1"))
+        self.assertFalse(a.pick_panel("nothing"))
+        a.handle_text("はい")
+        self.assertEqual(b.calls[-1]["text"], "さっきの説明の「結論」について、詳しく教えて")
+        self.assertIsNone(hub.state["deck"])  # 新しい返事では、前のパネルを片づける
+
+    def test_no_goes_back_to_talk(self):
+        for word in ("いいえ", "大丈夫です", "通常の対話に戻る"):
+            a, b, s, hub, shown = self.make([TWO])
+            a.handle_text("お茶の選び方")
+            a.handle_text(word)
+            self.assertEqual((len(b.calls), hub.state["scene"], hub.state["deck"]), (1, None, None), word)
+
+    def test_other_question_is_plain(self):
+        a, b, s, hub, shown = self.make([TWO, "晴れです"])
+        a.handle_text("お茶の選び方")
+        a.handle_text("明日の天気は？")
+        self.assertEqual(b.calls[-1]["text"], "明日の天気は？")
+
+    def test_does_not_ask(self):
+        a, b, s, hub, shown = self.make([TWO + "\nどちらにしますか？"])
+        a.handle_text("お茶の選び方")
+        self.assertNotIn(app.ASK_DEEPEN, s.said)
+        a, b, s, hub, shown = self.make(['@画面 table {"title":"x","columns":["a"],"rows":[["1"]]}\nこうです。'])
+        a.handle_text("お茶の選び方")  # パネル1つ
+        self.assertNotIn(app.ASK_DEEPEN, s.said)
+        a, b, s, hub, shown = self.make([TWO])
+        with a.chatting():  # RayChat
+            a.handle_text("お茶の選び方")
+        self.assertNotIn(app.ASK_DEEPEN, s.said)
+
+    def test_off_for_phone(self):
+        a, b, s, hub, shown = self.make([TWO])
+        a.board = False
+        a.handle_text("お茶の選び方")
+        self.assertIsNone(hub.state.get("deck"))
+        self.assertIsNone(hub.state.get("play"))
+        self.assertEqual([x[:2] for x in shown], [("text", 0), ("table", 1), ("table", 2)])
+        self.assertNotIn(app.ASK_DEEPEN, s.said)
+
+    def test_navigation_keeps_panels(self):
+        a, b, s, hub, shown = self.make([TWO])
+        a.handle_text("お茶の選び方")
+        a.handle_text("戻って")
+        self.assertEqual((hub.state["play"]["status"], hub.state["play"]["focus"]), (["done"] * 3, "panel-2"))
+        a.handle_text("戻って")
+        self.assertEqual(hub.state["play"]["focus"], "panel-1")
+
+    def test_example_plays_without_ai(self):
+        a, b, s, hub, shown = self.make([])
+        self.assertEqual(a.present(EXAMPLE.read_text(encoding="utf-8")), 5)
+        self.assertEqual(len(s.said), 6)
+        self.assertEqual(b.calls, [])
+
+    def test_outside_image_is_not_loaded_for_owner_talk(self):
+        a, *_ = self.make([])
+        def image(asking):
+            a.asking = asking
+            sc = scenes.Scene(kind="image", params={"title": "写真", "image": "https://example.com/x.png"})
+            a._prepare(sc)
+            return deck.build([sc])[0]["panel"]
+        self.assertEqual(image("富士山の写真")["image"], "https://example.com/x.png")
+        p = image("今月の家計は？")
+        self.assertEqual((p["image"], p["link"]), (None, "https://example.com/x.png"))
+
+
+class InsideTest(unittest.TestCase):
+    """持ち主のデータの画面の深掘りは、題だけでは持ち主の話と分からなくても、外の無料枠・Gemini・検索に渡さない"""
+
+    def brain(self):
+        c = cfg()
+        b = local.HybridBrain(c, claude=mock.Mock())
+        for n in ("_outside", "_private_outside", "_search", "_search_later"):
+            setattr(b, n, mock.Mock(side_effect=AssertionError(n)))
+        b.free.ask = b.gemini.ask = mock.Mock(side_effect=AssertionError("外"))
+        b._codex_cmd_ready = lambda: True
+        b._ask_codex = mock.Mock(return_value=brain.Result(answer="はい", by="codex_cmd"))
+        return b
+
+    def test_goes_only_to_codex(self):
+        b = self.brain()
+        text = "さっきの説明の「大きい支出」について、内訳を詳しく教えて"
+        b.inside_next = True
+        b.ask(text, lambda t: None)
+        self.assertEqual(b._ask_codex.call_args.kwargs["where"], "cmd")
+        self.assertFalse(b.inside_next)  # 1回だけ
+        self.assertFalse(b._share_ok(text, "短い答え", "codex_cmd"))  # そのあとの話でも、外に渡さない
+
+    def test_assistant_marks_owner_panels(self):
+        c = cfg()
+        for by, title, inside in (("groq", "お茶", False), ("codex_cmd", "今月の家計", True), ("ray", "お茶", True)):
+            fake = FakeBrain([TWO.replace("結論", title), "はい。"])
+            ask = fake.ask
+            def named(*x, _ask=ask, _by=by, **k):
+                r = _ask(*x, **k)
+                r.by = _by
+                return r
+            fake.ask, fake.inside_next = named, False
+            fake._share_ok = lambda q, a, b: True
+            a = app.Assistant(c, fake, test_screen.FakeSpeaker(), StateHub(), log=lambda *x, **k: None)
+            a.handle_text("お茶の選び方")
+            a.handle_text("そこ詳しく")
+            self.assertEqual(fake.inside_next, inside, by)
+
+
+class PromptTest(unittest.TestCase):
+    def test_multi_scene_rule_is_for_voice_only(self):
+        c = {"ui": {"enabled": True}}
+        self.assertIn(brain.LITE_MULTI, local.screen_lite(c))
+        local.STYLE.chat = True
+        try:
+            self.assertNotIn(brain.LITE_MULTI, local.screen_lite(c))
+        finally:
+            local.STYLE.chat = False
+
+    def test_new_kinds_are_known(self):
+        for k in ("image", "timeline", "comparison"):
+            self.assertIn(f"- {k} ", brain.SCREEN_PROMPT)
+            self.assertTrue(scenes.has_directive(f'@{k} {{"title":"x"}}'))
+            got = []
+            s = local._Sentences(got.append)
+            s.feed(f'@{k} {{"title":"x"}}\n話す文。')
+            s.finish()
+            self.assertTrue(got[0].startswith(f"@画面 {k}"), got)
+
+
+class ApiTest(unittest.TestCase):
+    def test_pick_from_the_page(self):
+        got = []
+        srv = serve(StateHub(), 0, local={"ask": print, "stop": print, "present": lambda p: got.append(p) or True})
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        r = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/api/present", json.dumps({"panel": "a"}).encode(),
+                                   {"Content-Type": "application/json", "X-Ray": "1"})
+        with urllib.request.urlopen(r) as f:
+            self.assertTrue(json.load(f)["ok"])
+        self.assertEqual(got, ["a"])
+
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+
+
+@unittest.skipUnless(sync_playwright, "playwright が無い")
+class PageTest(unittest.TestCase):
+    def test_board_on_the_page(self):
+        hub = StateHub()
+        srv = serve(hub, 0)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        script = deck.build(deck.from_json(EXAMPLE.read_text(encoding="utf-8")))
+        def at(pos, speaking=True, focus=None):
+            hub.set(state="speaking" if speaking else "idle", scene={"kind": "text", "data": {}, "index": pos, "total": 5},
+                    deck={"id": 1, "scenes": script},
+                    play={"deck": 1, "status": deck.statuses(5, pos, pos, speaking), "focus": focus or (script[pos]["focus"] if speaking else None),
+                          "target": script[pos]["focus"], "ask": not speaking})
+        with sync_playwright() as p:
+            b = p.chromium.launch(executable_path=CHROMIUM if Path(CHROMIUM).exists() else None)
+            page = b.new_page(viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(f"http://127.0.0.1:{srv.server_address[1]}/", wait_until="domcontentloaded")
+            for pos, n in ((0, 1), (2, 2), (4, 4)):  # 同じグラフの2場面は1枚。前のパネルは残る
+                at(pos)
+                page.wait_for_function(f"document.querySelectorAll('.bp').length === {n}")
+                box = page.locator(".bp.now").bounding_box()
+                self.assertLess(abs(box["x"] + box["width"] / 2 - 640), 4)  # 説明中のパネルが、まん中に来る
+                self.assertTrue(page.locator(".dbar").is_hidden())
+            at(4, speaking=False)
+            page.wait_for_selector(".dbar button")
+            for i in range(4):  # 終わったら、全部が画面に入る
+                box = page.locator(".bp").nth(i).bounding_box()
+                self.assertTrue(box["x"] >= 0 and box["y"] >= 0 and box["x"] + box["width"] <= 1280 and box["y"] + box["height"] <= 800, box)
+            hub.set(scene=None, deck=None, play=None)
+            page.wait_for_function("!document.querySelector('.bp')")
+            self.assertEqual(errors, [])
+            b.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

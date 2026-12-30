@@ -30,6 +30,7 @@ FONTS = Path(__file__).resolve().parent / "ui" / "fonts"
 VENDOR = Path(__file__).resolve().parent / "ui" / "vendor"  # Workstation から写した図を描く部分（ray/wsdiagram.py）
 FONT_TYPES = {".otf": "font/otf", ".ttf": "font/ttf", ".woff": "font/woff", ".woff2": "font/woff2"}
 IMAGE_DIR = Path(__file__).resolve().parent / "uploads"
+SHOT_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
 LOCATION_MAX = 4 * 1024 * 1024  # 日記の位置（Overland）の1回の大きさ
 IMAGE_TYPES = {"image/png": (".png", b"\x89PNG\r\n\x1a\n"), "image/jpeg": (".jpg", b"\xff\xd8\xff"),
                "image/webp": (".webp", b"RIFF")}
@@ -424,6 +425,13 @@ def serve(hub: StateHub, port: int, host: str = "127.0.0.1",
                     d = {}
                 self._json(200, to["face"](d if isinstance(d, dict) else {}))
                 return
+            if path == "/api/present":  # 画面のパネルを押した：そこに寄せる（{"panel": ""} で全体に戻す）
+                try:
+                    d = json.loads(body.decode("utf-8") or "{}")
+                except (UnicodeDecodeError, ValueError):
+                    d = {}
+                self._json(200, {"ok": bool(to["present"](str(d.get("panel") or "") if isinstance(d, dict) else ""))})
+                return
             if path == "/api/gesture":  # 手で操作するモードの入り切り（画面の G キー・手が見えなくなったとき）
                 try:
                     d = json.loads(body.decode("utf-8") or "{}")
@@ -563,6 +571,7 @@ def serve(hub: StateHub, port: int, host: str = "127.0.0.1",
                           "/api/live/look", "/api/live/look_save", "/api/live/look_last", "/api/live/box", "/api/live/locate",
                           "/api/live/turn", "/api/live/hear", "/api/live/form") if local and local.get("live") else ()
             live_paths += ("/api/gesture",) if local and local.get("gesture") else ()
+            live_paths += ("/api/present",) if local and local.get("present") else ()
             live_paths += ("/api/face",) if local and local.get("face") else ()
             live_paths += ("/api/timer",) if local and local.get("timer") else ()
             live_paths += ("/api/screen",) if local and local.get("screen") else ()
@@ -765,12 +774,13 @@ def serve(hub: StateHub, port: int, host: str = "127.0.0.1",
             elif self.path.startswith("/shot/"):
                 name = self.path[len("/shot/"):]
                 f = shots.SHOT_DIR / name
-                if "/" in name or ".." in name or not name.endswith(".png") or not f.exists():
+                kind = SHOT_TYPES.get(Path(name).suffix)
+                if "/" in name or ".." in name or not kind or not f.exists():
                     self.send_error(404)
                     return
                 body = f.read_bytes()
                 self.send_response(200)
-                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Type", kind)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)

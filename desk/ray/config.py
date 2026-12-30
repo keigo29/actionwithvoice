@@ -29,6 +29,8 @@ DEFAULTS: dict = {
                 # style：raw（そのまま）/ light（軽め）/ strong（しっかり・書く先のアプリに合わせる）。language："" は [stt] と同じ・"auto" は自動
                 # free_max_sec：キーを2回押して両手をあけて話すときの長さ（終わる1分前に知らせ、切れるときは自動で入れる）
                 "style": "light", "language": "", "free_max_sec": 1200, "file": "~/.ray/dictate.json"},
+    # 画面を見せながら話す（deck.py）：enabled = false で、パネルを残さず1場面ずつ見せる前の形に戻す。ask：終わりに「深掘りしますか？」と聞く
+    "present": {"enabled": True, "ask": True},
     # 操作モード（drive.py）：声で Mac をその場で動かす。右 Option を2回押すか「操作モードにして」で入る
     # candidates：画面の部品の名前を送ってよい先だけ（学習に使わない段・Codex）。speed：slow / normal / fast。instructions：いつもの決まり
     "drive": {"enabled": True, "candidates": ["tier:cloudflare:@cf/openai/gpt-oss-20b", "tier:cloudflare:@cf/openai/gpt-oss-120b", "codex"],

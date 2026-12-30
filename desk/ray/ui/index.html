@@ -193,6 +193,37 @@
   #stage { flex: 1; overflow: auto; padding: 22px max(clamp(28px, 3vw, 64px), calc((100% - 1600px) / 2)) 28px; font-size: clamp(14px, .35vw + 8px, 18px); animation: fade .35s ease; }
   body.zoom header.bar { display: none; }
   body.zoom #stage { font-size: 125%; }
+  /* ---- パネルを並べて残す画面（board）。説明中のパネルへ、世界（.world）ごと動かして寄せる ---- */
+  #stage.board { position: relative; overflow: hidden; padding: 0; animation: none; }
+  .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .bp { position: absolute; padding: 24px; border-radius: 24px; background: var(--panel); border: 1px solid var(--line); cursor: pointer; }
+  .bp::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+    box-shadow: 0 0 0 2px var(--hi), 0 0 48px color-mix(in srgb, var(--hi) 40%, transparent), 0 24px 64px rgba(0, 0, 0, .28); }
+  .world.move, .world.move .bp { transition: transform .75s cubic-bezier(.2, .85, .25, 1), left .75s cubic-bezier(.2, .85, .25, 1), top .75s cubic-bezier(.2, .85, .25, 1), opacity .4s ease; }
+  .bp::after { transition: opacity .25s ease; }
+  .world.near .bp:not(.now) { opacity: .5; transform: scale(.94); }
+  .bp.now { transform: scale(1.02); z-index: 1; }
+  .bp.now::after { opacity: calc(.55 + .45 * var(--voice, 0)); }
+  .world:not(.near) .bp.target::after { opacity: .4; }
+  .bp:focus-visible { outline: 2px solid var(--fg); outline-offset: 4px; }
+  .bp .st { position: absolute; right: 24px; top: 24px; display: flex; align-items: center; gap: 8px; font-size: 16px; line-height: 24px; color: var(--muted); }
+  .bp .st svg { width: 24px; height: 24px; }
+  .bp h2.ttl { padding-right: 144px; }
+  .bp .ptext, .bp .pimg { white-space: pre-line; }
+  .bp .card:has(> table), .bp .hb-panel { overflow-x: auto; }
+  .ptext { font-size: 20px; line-height: 1.6; } .pimg img { display: block; max-width: 100%; max-height: 60vh; border-radius: 12px; margin: 0 auto; } .pimg p { margin: 16px 0 0; }
+  .tline { list-style: none; margin: 0; padding: 0; } .tline li { display: grid; grid-template-columns: minmax(80px, auto) 1fr; gap: 24px; padding: 12px 16px; border-left: 2px solid var(--line); }
+  .tline b { font-variant-numeric: tabular-nums; }
+  .cmp { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; } .cmp .col { background: var(--panel2); border-radius: 16px; padding: 16px; } .cmp ul { margin: 8px 0 0; padding-left: 20px; } .cmp li { margin: 8px 0; }
+  .dbar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 2; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; width: max-content; max-width: calc(100% - 32px);
+    padding: 8px 8px 8px 16px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0, 0, 0, .16); font-size: 16px; }
+  .dbar[hidden] { display: none; }
+  body.typing .dbar { bottom: 80px; }
+  .dbar button { min-height: 48px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--panel2); color: var(--fg); font: 400 16px/24px var(--font); cursor: pointer; }
+  .dbar button.back { background: none; color: var(--muted); }
+  .dbar button:disabled { opacity: .5; cursor: default; }
+  .dbar button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .world.move, .world.move .bp, .bp::after { transition: none; } }
   @keyframes fade { from { opacity: 0; transform: translateY(8px); } }
   /* プレゼンテーションを終えるとき：絵と字を先に消してから、円を真ん中へ戻す */
   #stage, header.bar .say, header.bar .meta { transition: opacity .25s ease, transform .25s ease; }
@@ -1014,6 +1045,12 @@
     [data-theme="blueprint"] header.bar .meta { display: none; }
     .chead .now { font-size: 28px; }
   }
+  /* パネルを並べる画面：パネルそのものが白いカード。中のカードは枠と影を外す（カードの中にカードを重ねない） */
+  [data-theme="blueprint"] #stage.board { padding: 0; }
+  [data-theme="blueprint"] #stage .bp { border: 0; box-shadow: var(--shadow); }
+  [data-theme="blueprint"] #stage .bp::after { box-shadow: 0 0 0 1px rgba(24, 24, 24, .10), 0 24px 64px rgba(24, 24, 24, .20), 0 0 40px rgba(63, 219, 237, .45); }
+  [data-theme="blueprint"] #stage .bp > .pbody > :is(.card:not(.mm), .cal-month, .ws), [data-theme="blueprint"] #stage .bp .hb-panel { padding: 0; box-shadow: none; background: none; border-radius: 0; }
+  [data-theme="blueprint"] #stage .bp :is(.row, .step:not(.now), .kpi, .hour) { box-shadow: none; background: var(--panel2); }
   /* 下の入力欄とボタン：白いピル・白い角丸の四角（影はひかえめ、枠はつけない） */
   [data-theme="blueprint"] body.stage-on :is(#homebtn, #powerbar button, #remote button) { background: #fff; border: 0; box-shadow: 0 1px 3px rgba(24, 24, 24, .06); color: #181818; }
   [data-theme="blueprint"] body.stage-on #remote input#ask { background: #fff; border: 0; box-shadow: 0 1px 3px rgba(24, 24, 24, .06); border-radius: 999px; }
@@ -1608,7 +1645,21 @@ R.diagram = (d) => {
   return `<h2 class="ttl">${esc(d.title || "")}</h2><div class="diagram card${Array.isArray(d.nodes) ? "" : " mm"}" id="${id}"><span class="muted">図を描いています…</span></div>`;
 };
 
-R.text = (d) => d.error ? `<div class="err">${esc(d.error)}</div>` : `<div class="card">${esc(d.body || d.text || "")}</div>`;
+R.text = (d) => d.error ? `<div class="err">${esc(d.error)}</div>` : `${d.title ? `<h2 class="ttl">${esc(d.title)}</h2>` : ""}<div class="card ptext">${esc(d.body || d.text || "")}</div>`;
+
+/* 場面データ（ray/deck.py）の種類：画像・年表・対比。画像の外のアドレスには、どの画面から来たかを渡さない */
+const webUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : "");
+R.image = (d) => `${d.title ? `<h2 class="ttl">${esc(d.title)}</h2>` : ""}<div class="card pimg">
+  ${d.image ? `<img src="${esc(d.image)}" alt="${esc(d.title || "")}" referrerpolicy="no-referrer">` : ""}${d.body ? `<p>${esc(d.body)}</p>` : ""}
+  ${webUrl(d.link) ? `<p><a href="${esc(d.link)}" target="_blank" rel="noopener noreferrer">画像を開く</a></p>` : ""}</div>`;
+R.timeline = (d) => { const hl = [].concat(d.highlight ?? []);
+  return `<h2 class="ttl">${esc(d.title)}</h2>${d.body ? `<p class="muted">${esc(d.body)}</p>` : ""}<ol class="tline">${(d.items || []).map((x, i) => {
+    const time = x && x.time, text = x && typeof x === "object" ? x.text || x.title : x;
+    return `<li class="${hl.includes(i) || hits(hl.filter((h) => typeof h === "string"), String(time || ""), String(text || "")) ? "hl" : ""}"><b>${esc(time)}</b><span>${esc(text)}</span></li>`; }).join("")}</ol>`; };
+R.comparison = (d) => { const hl = [].concat(d.highlight ?? []);
+  if (!Array.isArray(d.items)) return R.table({ ...d, highlight: hl });
+  return `<h2 class="ttl">${esc(d.title)}</h2>${d.body ? `<p class="muted">${esc(d.body)}</p>` : ""}<div class="cmp">${d.items.map((x, i) =>
+    `<div class="col ${hl.includes(i) || hl.includes(x.name) ? "hl" : ""}"><b>${esc(x.name)}</b><ul>${(x.points || []).map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>`).join("")}</div>`; };
 
 function render(scene) {
   const d = scene.data || {};
@@ -1795,6 +1846,143 @@ function setStage(on) {
   }
 }
 
+/* ---------- パネルを並べて残す画面 ----------
+   Ray が台本（s.deck）と再生の状態（s.play）を送ってくる。まだ話していない場面は出さず、話した場面のパネルを残して並べ、
+   説明中のパネル（s.play.focus）へ寄せる。focus が無ければ全体を見せる。パネルが1つだけの返事は、これまでの画面のまま */
+const BOARD = { id: null, els: new Map(), now: null, focus: null, pan: 0, world: null, raf: 0, ro: null };
+const ST_ICON = { now: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
+  done: '<path d="M20 6 9 17l-5-5"/>' };
+function boardOf(s) {  // 出すパネルの並び。この画面を使わないときは null
+  if (window.RAY_REMOTE || !s.deck || !s.play || s.play.deck !== s.deck.id || !s.scene || s.scene.kind === "confirm") return null;
+  const all = s.deck.scenes, st = s.play.status || [];
+  if (new Set(all.filter((x) => x.panel).map((x) => x.panel.id)).size < 2) return null;
+  const out = new Map();
+  all.forEach((x, i) => {
+    if (!x.panel || !st[i] || st[i] === "todo") return;
+    const p = out.get(x.panel.id);
+    if (!p) out.set(x.panel.id, { sc: x, st: st[i], no: out.size + 1 });
+    else if (p.st !== "now") { p.sc = x; p.st = st[i]; }  // 同じパネルを何度も使う：いま話している場面の光らせ方にする
+  });
+  return out.size ? out : null;
+}
+function panelData(sc) {  // 台本のパネル → 描く側（R）のデータ
+  const p = sc.panel, d = { ...(p.data || {}) }, kind = d.view || (p.type === "link" ? "web" : p.type);
+  delete d.view;
+  if (p.title) d.title = p.title;
+  if (kind === "web") Object.assign(d, { url: webUrl(p.link), quote: p.body, shot: p.image });
+  else for (const k of ["body", "image", "link"]) if (p[k]) d[k] = p[k];
+  if (sc.highlight != null) d[kind === "steps" ? "current" : "highlight"] = kind === "steps" ? sc.highlight : [].concat(sc.highlight);
+  return { kind, data: d };
+}
+function boardHide() {
+  if (BOARD.id === null) return;
+  BOARD.ro?.disconnect(); cancelAnimationFrame(BOARD.raf);
+  Object.assign(BOARD, { id: null, now: null, focus: null, world: null, ro: null, raf: 0, pan: 0 });
+  BOARD.els.clear();
+  $("stage").classList.remove("board"); $("stage").innerHTML = "";
+}
+function boardShow(panels, s) {
+  const st = $("stage"), first = BOARD.id !== s.deck.id;
+  if (first) {
+    boardHide();
+    BOARD.id = s.deck.id;
+    st.classList.add("board"); st.scrollTop = 0;
+    st.innerHTML = '<div class="world"></div><div class="dbar" role="group" aria-label="深掘り" hidden></div>';
+    BOARD.world = st.firstChild;
+    BOARD.ro = new ResizeObserver(() => { if (!BOARD.raf) BOARD.raf = requestAnimationFrame(() => { BOARD.raf = 0; boardLayout(); }); });  // 図や写真があとから入って、高さが変わる
+    BOARD.ro.observe(st);
+  }
+  let added = 0;
+  for (const [id, p] of panels) {
+    let el = BOARD.els.get(id);
+    if (!el) {
+      el = document.createElement("section");
+      el.className = "bp"; el.dataset.panel = id; el.tabIndex = 0; el.setAttribute("role", "group");
+      el.innerHTML = '<div class="st"></div><div class="pbody"></div>';
+      BOARD.world.appendChild(el); BOARD.els.set(id, el); BOARD.ro.observe(el); added++;
+      if (!calm()) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 450, easing: "ease-out" });
+    }
+    el.setAttribute("aria-label", `${p.no}番：${p.sc.panel.title || ""}`);
+    const v = panelData(p.sc), key = JSON.stringify(v);
+    if (el.key !== key) { el.key = key; el.lastChild.innerHTML = render(v); }
+    const word = p.st === "now" ? "説明中" : "済み";
+    if (el.word !== word) { el.word = word; el.firstChild.innerHTML = `<b>${p.no}</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ST_ICON[p.st]}</svg><span>${word}</span>`; }
+    el.classList.toggle("target", id === s.play.target);
+  }
+  const want = BOARD.els.has(s.play.focus) ? s.play.focus : null;
+  if (want !== BOARD.focus) BOARD.pan = 0;
+  BOARD.focus = want;
+  BOARD.now = want ? BOARD.els.get(want) : null;
+  for (const el of BOARD.els.values()) { el.classList.toggle("now", el === BOARD.now); if (el !== BOARD.now) el.style.removeProperty("--voice"); }
+  BOARD.world.classList.toggle("near", !!want);
+  boardBar(panels, s);
+  boardLayout(first);
+}
+function boardBar(panels, s) {  // 深掘りの候補と、ふつうの対話に戻るボタン（話し終えたあとだけ）
+  const bar = $("stage").querySelector(".dbar"), p = panels.get(s.play.focus || s.play.target);
+  const on = s.state === "idle" && !!p && (s.play.ask || !!s.play.focus);
+  const key = on ? JSON.stringify([p.sc.panel.id, p.sc.deepen_candidates, !!s.play.focus]) : "";
+  if (bar.key === key) return;
+  bar.key = key; bar.hidden = !on;
+  const title = p?.sc.panel.title;
+  bar.innerHTML = !on ? "" : `<span>${title ? `「${esc(title)}」を` : ""}深掘りしますか？</span>${title ? p.sc.deepen_candidates.map((c) =>
+    `<button type="button" data-say="${esc(`「${title}」の${c}`)}">${esc(c)}</button>`).join("") : '<button type="button" data-say="そこ詳しく">詳しく</button>'}
+    ${s.play.focus ? '<button type="button" class="back" data-whole="1">全体を見る</button>' : ""}<button type="button" class="back" data-say="通常の対話に戻る">通常の対話に戻る</button>`;
+}
+function boardLayout(jump) {
+  const W0 = $("stage").clientWidth, H0 = $("stage").clientHeight, w = BOARD.world;
+  if (!w || !W0) return;
+  const bar = $("stage").querySelector(".dbar"), typing = document.body.classList.contains("typing");
+  const H = Math.max(160, H0 - (typing ? 80 : 0) - (bar.hidden ? 0 : bar.offsetHeight + 16));
+  const els = [...BOARD.els.values()], pw = Math.round(Math.min(W0 - 48, Math.max(560, Math.min(W0 * .66, 1040)))), gap = 32;
+  const cols = els.length > 4 && W0 > H * 1.3 ? 3 : 2, y = Array(cols).fill(0);
+  els.forEach((el, i) => {
+    const c = i % cols;
+    el.style.width = pw + "px"; el.style.left = c * (pw + gap) + "px"; el.style.top = y[c] + "px";
+    el.y = y[c]; el.x = c * (pw + gap); y[c] += el.offsetHeight + gap;
+  });
+  const n = Math.min(cols, els.length), bw = n * pw + (n - 1) * gap, bh = Math.max(...y) - gap;
+  let z, tx, ty;
+  if (BOARD.now) {
+    const el = BOARD.now, h = el.offsetHeight, room = H - 48;
+    z = Math.min(1, Math.max(.7, room / h));  // 高いパネルは 0.7 倍まで縮める。それでも入らなければ、光らせた所へ合わせる（ホイールでも動く）
+    tx = (W0 - pw * z) / 2 - el.x * z;
+    const over = Math.max(0, h * z - room), mark = over ? el.querySelector(".hl, .step.now") : null;
+    let up = 0;
+    if (mark) { const a = mark.getBoundingClientRect(), b = el.getBoundingClientRect(), k = h / (b.height || h); up = (a.top - b.top + a.height / 2) * k * z - room / 2; }
+    BOARD.pan = Math.max(-Math.min(over, Math.max(0, up)), Math.min(over - Math.min(over, Math.max(0, up)), BOARD.pan));
+    ty = (over ? 24 - Math.min(over, Math.max(0, up)) - BOARD.pan : (H - h * z) / 2) - el.y * z;
+  } else {
+    z = Math.min(1, (W0 - 48) / bw, (H - 48) / bh);
+    tx = (W0 - bw * z) / 2; ty = (H - bh * z) / 2;
+  }
+  if (jump) w.classList.remove("move");
+  w.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${z.toFixed(4)})`;
+  if (!w.classList.contains("move")) { w.offsetHeight; w.classList.add("move"); }
+}
+function boardPick(el) {
+  if (!lastApplied || lastApplied.state !== "idle") return;
+  post("/api/present", { panel: el && el.dataset.panel !== BOARD.focus ? el.dataset.panel : "" }).catch(() => {});
+}
+$("stage").addEventListener("click", (e) => {
+  if (BOARD.id === null) return;
+  const b = e.target.closest(".dbar button");
+  if (b) {
+    if (b.dataset.whole) return boardPick(null);
+    b.parentElement.querySelectorAll("button").forEach((x) => { x.disabled = true; });  // 2回押して、2回頼まないように
+    post("/api/ask", { text: b.dataset.say }).then((ok) => ok || Promise.reject()).catch(() => b.parentElement?.querySelectorAll("button").forEach((x) => { x.disabled = false; }));
+    return;
+  }
+  if (!e.target.closest("a, .dbar")) boardPick(e.target.closest(".bp"));
+});
+$("stage").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && BOARD.id !== null && e.target.classList.contains("bp")) boardPick(e.target);
+});
+$("stage").addEventListener("wheel", (e) => {
+  if (BOARD.id === null || !BOARD.now) return;
+  e.preventDefault(); BOARD.pan += e.deltaY; boardLayout(true);
+}, { passive: false });
+
 /* ---------- 発音に合わせて内側を光らせる ---------- */
 // Ray は鳴らし始めに、声の大きさの並び（step ミリ秒ごと、0〜1）を送ってくる。届いた時から並びをなぞる
 let voice = null, voiceId = 0, voiceT0 = 0, voiceLevel = 0, speaking = false;
@@ -1809,6 +1997,7 @@ function voiceFrame(now) {
   for (const id of ["orb", "orb2"]) {
     const el = $(id);
     el.style.setProperty("--voice", voiceLevel.toFixed(3));
+    if (id === "orb" && BOARD.now) BOARD.now.style.setProperty("--voice", voiceLevel.toFixed(3));  // 説明中のパネルも、声に合わせて光る
     el.classList.toggle("voiced", (!!voice && speaking) || (typeof LIVE !== "undefined" && LIVE.on && liveBusy()));
   }
   if (typeof LIVE !== "undefined" && LIVE.on) liveWave(now);
@@ -2289,10 +2478,16 @@ function apply(s) {
   const on = (!!s.scene && homeFor === null) || LIVE.on || tv;  // カメラモードの間も、プレゼンの形（円は上のバー）にする
   tvShown = tv && on;
   setStage(on);
+  const bp = on && !tvShown && !LIVE.on ? boardOf(s) : null;
+  if (!bp) { if (BOARD.id !== null) { boardHide(); lastScene = ""; } }
   if (tvShown) {
     $("page").textContent = "";
     timerStage();
     lastScene = "timer";
+  } else if (bp) {
+    tvKey = ""; lastScene = "board";
+    $("page").textContent = `${s.scene.index + 1} / ${s.scene.total}`;
+    boardShow(bp, s);
   } else if (on && !LIVE.on && s.scene) {
     tvKey = "";
     $("page").textContent = s.scene.total > 1 ? `${s.scene.index + 1} / ${s.scene.total}` : "";

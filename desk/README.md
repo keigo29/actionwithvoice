@@ -415,6 +415,8 @@ python -m ray --text 今日のデイリー読んで     # マイクなしで1回
 | diff | 変えたファイルの前と後、git の状態 | Cmd の git |
 | web / sources | ページの写真と引用カード、使ったページの一覧 | WebSearch・WebFetch |
 | table / steps / calc | 比較の表、1つずつ進む手順、式と答え | Claude が考えた中身 |
+| text / timeline / comparison | 結論や要点、年表、案を横に並べた比べ | AI が考えた中身 |
+| image | 画像と短い説明 | Cmd の中の画像か、ウェブの画像 |
 | diagram | 仕組み・流れ・関係の図（Mermaid：フローチャート・シーケンス図・マインドマップ・タイムライン・ガントなど）。話している所のノードを光らせる | Claude が書いた Mermaid。ライブラリは Workstation から写した手元のもの（11.17）。無いときだけネットから |
 | diagram（図解） | Workstation の図解と同じ形の図（四角・ひし形・データベース・アイコンの箱・枠・ER図のテーブル・クラスなど）。話している所の図形を光らせる | Claude が書いた図形と線、または Workstation で描いて Cmd に置いた図（下の「Workstation の図解を出す」） |
 | confirm | 「確認です。〜よいですか？」のときのカード | Ray の確認待ち |
@@ -427,6 +429,35 @@ python -m ray --text 今日のデイリー読んで     # マイクなしで1回
   pip install playwright && playwright install chromium
   ```
 - 天気の場所は `config.toml` の `[weather]`（`place`・`latitude`・`longitude`）で変えられます
+
+### パネルを並べて残す（2026-12-30）
+
+パネルが2つ以上ある返事では、前のパネルを消さずに並べ、いま説明しているパネルを光らせて、画面をそこへ寄せます。話し終わると全体を見せて「気になる所を、深掘りしますか？」と聞きます。
+
+- **深掘り**：「はい」「そこ詳しく」「2番」「結論を詳しく」、または画面のボタン。パネルを押すと、そのパネルに寄り、「そこ」がそのパネルになります。「そこ詳しく」「2番を詳しく」は、聞かれていないときでも使えます
+- **ふつうの対話に戻る**：「いいえ」「大丈夫」「通常の対話に戻る」。そのまま別のことを聞いてもかまいません
+- 光らせる所だけが違う場面は、1枚のパネルにまとめます。入りきらない長いパネルは、光らせた所に合わせ、ホイールでも動かせます
+- 机の Ray だけの画面です。iPhone と RayChat は、これまでどおりです。パネルが1つだけの返事も、これまでの画面のままです
+- 持ち主のデータの画面の深掘りは、無料枠・Gemini・検索に回さず、Codex か Claude だけに渡します。外の画像は、持ち主の話でないときだけ読みこみます
+- `config.toml` の `[present]`：`enabled = false` で前の1場面ずつの画面に、`ask = false` で終わりに聞かなくなります
+
+場面データ（台本）は `ray/deck.py` が作る JSON です。見本は `examples/present.json`。AI を呼ばずに再生して確かめられます：
+
+```sh
+python -m ray --present examples/present.json          # 声つき
+python -m ray --present examples/present.json --quiet  # 声なし
+```
+
+| 項目 | 中身 |
+|---|---|
+| `id`・`index`・`total` | 場面の名前と順番（再生するときに、並び順から付け直す） |
+| `title`・`speech`・`subtitle` | 題・話す文・字幕（字幕を省くと `speech`） |
+| `panel` | `id`・`type`・`title`・`body`・`image`・`link`・`data`。話すだけの場面は `null` |
+| `panel.type` | `text` `image` `link` `chart` `table` `timeline` `comparison`。予定や家計など、これまでの種類は `data.view` に元の種類の名前が入る |
+| `focus`・`highlight` | 寄せるパネルの id・パネルの中の光らせる所 |
+| `deepen_candidates` | 深掘りの候補。AI が書かなければ、種類ごとの候補を入れる |
+
+「まだ／説明中／済み」は台本に入れず、再生の状態（`play`）として別に画面へ送ります。
 
 しくみ：Claude Code の返事の中の `@画面 種類 {JSON}` の行で場面を区切り、その下の文を読み上げます（指示の行は読み上げない）。場面はまとめて読み上げの順番待ちに入れ、次の場面の声は今の場面を話している間に作っておきます。画面は、その場面の声が鳴り始めたときに切り替わります（場面の間に間があかない）。グラフやカレンダーの中身は Ray が Cmd から集めるので、Claude が大きなデータを書く必要はありません。
 
@@ -1001,6 +1032,7 @@ python3 -m unittest discover -s tests -t .   # マイク・スピーカーなし
 | `ray/hands.py` | Ray の手（段階A：読むだけ）：RayScreen に前面の窓の部品の一覧を頼む・伏せ字・AI の試験（`--hands-look`・`--hands-bench`） |
 | `ray/usage.py` | 画面の右下に出す、Claude（Pro の5時間枠・1週間枠の残り％）と Gemini（無料枠の残り回数）。`[ui] usage = false` で消せる |
 | `ray/scenes.py` | 返事を `@画面` の行で場面に分ける |
+| `ray/deck.py` | 場面データ（台本の JSON）を作る・読む。深掘りの言い方を見分ける |
 | `ray/visuals.py` | 場面の絵のデータを Cmd から作る（カレンダー・やること・習慣など） |
 | `ray/sushida.py` | 「寿司打をプレイして」：お題のローマ字を Mac の中（Vision）で読んで打つ（AI は使わない。「高級」「お手軽」でコース、「止めて」で止まる。広告と登録は押さない） |
 | `ray/mail.py` | 「メールの下書きを作って」：宛先が分からなければ Cmd とウェブの公式ページで調べ、出どころを見せて確かめてから、Gmail の新規作成の画面を開く（送信はしない・受信箱は読まない） |

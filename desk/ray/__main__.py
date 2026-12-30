@@ -528,6 +528,7 @@ def run(cfg: dict, use_ui: bool) -> None:
                 vision.start_face()
             assistant.vision = vision
             local["face"] = assistant.finish_face
+            local["present"] = assistant.pick_panel
             if vision is not None and cfg["face"].get("enabled", True) and cfg["face"].get("auto", True):
                 assistant.face_watch()  # 言わなくても、画面の前に顔が映れば測る
             local["gesture"] = lambda on: assistant.set_gesture(on, quiet=True)
@@ -793,10 +794,60 @@ def wake_cli(cfg: dict, a) -> int:
     return 0
 
 
+def present(cfg: dict, path: Path, quiet: bool = False, hold: bool = True) -> int:
+    """台本の JSON を1つ再生する（画面の確かめ・手で書いた台本）。Ray が動いていれば、別の番号で画面を開く"""
+    from . import deck
+    try:
+        raw = path.expanduser().read_text(encoding="utf-8")
+        deck.from_json(raw)
+    except (OSError, ValueError) as e:
+        print(f"台本を再生できません：{e}")
+        return 1
+
+    class Reader:
+        """--quiet・声の無い所：読む長さだけ待って、画面を進める"""
+        def say(self, t, on_start=None):
+            on_start and on_start()
+            time.sleep(min(6.0, .8 + len(t) * .12))
+        def stop(self): pass
+        def wait(self, timeout=None): return True
+
+    hub = StateHub()
+    hub.set(theme=cfg["ui"].get("theme", "blueprint"))
+    ids = iter(range(1, 10**9))
+    speaker = Reader() if quiet or not shutil.which("say") else Speaker(
+        cfg, on_voice=lambda env, step: hub.set(voice={"id": next(ids), "step": step, "env": env}))
+    assistant = Assistant(cfg, None, speaker, hub, log=lambda *x, **kw: None)
+
+    def ask(text: str) -> None:  # 画面のボタン：頭がいないので、戻ることだけできる
+        if deck.BACK_RE.match(text):
+            assistant._to_talk(text)
+        else:
+            hub.set(state="idle", text="台本の再生だけなので、答えは作りません。ふだんの Ray で聞いてください", play=dict(hub.state.get("play") or {}, ask=False, focus=None))
+
+    server = serve(hub, 0, local={"ask": ask, "stop": lambda: None, "present": assistant.pick_panel})
+    url = f"http://localhost:{server.server_address[1]}/"
+    print(f"画面：{url}（Ctrl+C で終わる）")
+    if hold and cfg["ui"].get("open_browser"):
+        open_page(url, cfg["ui"].get("browser", ""))
+        time.sleep(2)  # 画面が開くのを待つ
+    try:
+        assistant.present(raw)
+        while hold:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        speaker.stop()
+        server.shutdown()
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="ray", description="デスク常駐型の音声アシスタント")
     p.add_argument("--config", help="設定ファイル（既定：desk/config.toml）")
     p.add_argument("--text", nargs="+", help="マイクを使わずに、この文で1回だけ聞く")
+    p.add_argument("--present", metavar="FILE", help="場面データ（台本の JSON）を、画面と声で再生する。AI は呼ばない（例：examples/present.json）")
     p.add_argument("--check", action="store_true", help="準備ができているか確かめる")
     p.add_argument("--no-ui", action="store_true", help="状態の画面を出さない")
     p.add_argument("--quiet", action="store_true", help="--text のとき読み上げない")
@@ -872,6 +923,8 @@ def main(argv=None) -> int:
         if a.intent_check:
             print(intent.check_report(cfg, a.days or 14))
         return 0
+    if a.present:
+        return present(cfg, Path(a.present), quiet=a.quiet)
     if a.text:
         class Silent:
             def say(self, t, on_start=None): on_start and on_start()

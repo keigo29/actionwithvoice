@@ -104,7 +104,7 @@ class PlayTest(unittest.TestCase):
             def cancel(self): pass
 
         s = FakeSpeaker()
-        a = Assistant(cfg(), B(), s, StateHub(), log=lambda *x, **k: None)
+        a = Assistant(cfg(present={"ask": False}), B(), s, StateHub(), log=lambda *x, **k: None)  # 終わりの問いかけは test_deck で見る
         a.handle_text("やることは？")
         self.assertEqual(s.said, ["ひとつめ。", "続きの文。", "ふたつめ。"])
         self.assertEqual([sc.speech for sc in a.deck], ["ひとつめ。続きの文。", "ふたつめ。"])
