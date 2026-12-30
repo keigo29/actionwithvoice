@@ -14,6 +14,7 @@ Gemini 無料枠のあとに、OpenAI 互換の無料枠（Groq・Mistral・Clou
 from __future__ import annotations
 
 import json
+import time
 import os
 import urllib.error
 import urllib.request
@@ -51,8 +52,10 @@ EXPLAIN_RULES = """
 - 広く知られた言葉・サービス・道具・言語で、確かに知っているものは「@検索」にせず、自分で答える
 - 1文で終わらせない。何のためのものか・何ができるか・どんなときに使うかを話す
 - 最初の行に、画面の指示をかならず書く。かならず改行し、その下に話す文を書く（画面の指示だけで終わらない）
+- 人の名前・会社・作品・日付・出来事は、確かに知っているものだけを言う。少しでもあやしければ言わずに済ませる（枚数を増やすために作らない）
 - 値段・版・日付・最新の数は言わない。知らない名前や、似た名前のものと迷うときは、作らずに「@検索」とだけ書く"""
 
+WAIT_HERE = 6.0   # 上限がこの秒数以下で戻るなら、その場で待ってもう一度聞く（Codex に回すと12秒かかり、答えも短い。2026-12-31）
 SHORT_REST = 3600 # 429 の retry-after がこの秒数以下なら、その日は止めずに少し休むだけ
 
 
@@ -168,11 +171,12 @@ class FreeTierBrain:
 
     def ask(self, history: list[tuple[str, str]], text: str, on_text: Callable[[str], None],
             max_tiers: int | None = None, data: str = "", cut=None, only=None, skip=None,
-            timeout: float | None = None, screen: bool = False) -> str | None:
+            timeout: float | None = None, screen: bool = False, facts: str = "") -> str | None:
         """screen：Cmd の記録を渡して答えさせる（local._stage_safe_cmd）。Codex と同じ画面の決まり（予定・体重・筋トレ・家計の
         画面は Ray が記録から描く）を渡し、段に cmd_model があればそのモデルを使う（雑談の速いモデルより確かなもの）"""
         """答えた文をつないで返す。どの段も答えなければ None（まだ何も話していない）
         timeout：返事が始まるまで待つ秒数（段ごとの timeout が無いとき。チャットは声より長く待つ）"""
+        from . import facts as wiki
         from .local import GEMINI_PROMPT, _now_text, brief_ask, chatting, explain_title, for_chat, length_rules, lengthen, screen_lite, speak_rules
 
         self.last_by, self.last_usage, self.tried = None, None, []
@@ -189,6 +193,8 @@ class FreeTierBrain:
         explain = "" if data else explain_title(text)
         # 記録を渡した答え・自分の話（screen）は、それぞれの決まりのまま。「手短に」だけはどれにも効かせる
         length = length_rules(self.cfg, text) if brief_ask(text) or not (data or screen) else ""
+        if facts == wiki.NONE:
+            length = ""
         title = explain if self.cfg.get("ui", {}).get("enabled", True) and not chatting() else ""
         messages = [{"role": "system", "content": for_chat(system)}]
         for q, a in history[-self.c.get("history", 6):]:
@@ -203,8 +209,11 @@ class FreeTierBrain:
             sent = messages
             if tier.get("strict", tier["name"] == "groq"):
                 sent = [{"role": "system", "content": messages[0]["content"] + STRICT_RULES}] + messages[1:]
-            if explain:
+            if explain and facts != wiki.NONE:
                 sent = [{"role": "system", "content": sent[0]["content"] + for_chat(EXPLAIN_RULES)}] + sent[1:]
+            if facts:  # ウィキペディアの資料（facts.py）
+                note = wiki.NONE_RULES if facts == wiki.NONE else wiki.RULES + facts
+                sent = [{"role": "system", "content": sent[0]["content"] + note}] + sent[1:]
             if length:
                 system, ask = lengthen(sent[0]["content"], text, length)
                 sent = [{"role": "system", "content": system}, *sent[1:-1], {"role": "user", "content": ask}]
@@ -217,6 +226,13 @@ class FreeTierBrain:
                     tier["body"] = {"reasoning_effort": "low", **tier.get("body", {})}
                     tier["max_tokens"] = max(2048, tier.get("max_tokens", 1024))
             answer = self._run(tier, sent, on_text, timeout, title)
+            rest = self.rest.get(tier["name"])
+            left = (rest - self.now()).total_seconds() if self._last_result == "limit" and rest else 0
+            if not answer and 0 < left <= WAIT_HERE:
+                progress.step(f"{tier['name'].capitalize()} を{left:.0f}秒待っています")
+                if not self._pause(left, cut):
+                    self.rest.pop(tier["name"], None)
+                    answer = self._run(tier, sent, on_text, timeout, title)
             if not answer:
                 progress.step(f"{tier['name'].capitalize()} は答えられませんでした")
             self.tried.append({"name": tier["name"], "result": "ok" if answer else self._last_result})
@@ -247,6 +263,13 @@ class FreeTierBrain:
             if self._spoke:
                 return None
         return None
+
+    def _pause(self, sec: float, cut=None) -> bool:
+        """少し待つ。待つ間に止められたら True"""
+        if cut is not None:
+            return cut.wait(sec)
+        time.sleep(sec)
+        return False
 
     def _run(self, tier: dict, messages: list[dict], on_text: Callable[[str], None],
              timeout: float | None = None, title: str = "") -> str | None:

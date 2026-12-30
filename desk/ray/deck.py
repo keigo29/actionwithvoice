@@ -212,6 +212,17 @@ NUM_RE = re.compile(r"^(\d{1,2}|[一二三四五六七八九十])(?:番目?|つ�
 QUOTED_RE = re.compile(r"^「(.+?)」[：:の、\s]*(.+?)[。！!\s]*$")
 BACK_RE = re.compile(r"^(?:通常の?(?:対話|会話)|ふつうの?(?:対話|会話)|普通の?(?:対話|会話)|対話|会話)に?(?:戻る|戻って|戻して|もどる|もどって)(?:ください)?[。！!\s]*$")
 DONE_RE = re.compile(r"^(?:いい(?:です|よ)?|大丈夫(?:です)?|もういい(?:です|よ)?|終わり(?:で|です)?|おわり|十分(?:です)?|なし|ない(?:です)?|結構(?:です)?)[。！!\s]*$")
+_NO_HEAD_RE = re.compile(r"^(?:いいえ|いえいえ|いえ|いや|ううん)[、。,\s]*")
+
+
+def after_no(text: str) -> str:
+    """「いいえ、〇〇して」の〇〇して（深掘りは断って、別の頼みを続けて言った）。断っただけなら空
+    （2026-12-31：「いいえプロジェクト減量を消しこのプランを入れて」が、断りとだけ取られて頼みが消えた）"""
+    m = _NO_HEAD_RE.match(text.strip())
+    rest = text.strip()[m.end():] if m else ""
+    return rest if len(rest) >= 6 and not DONE_RE.match(rest) and not re.match(r"(?:もう)?(?:いらない|要らない|しなくて|やめ|大丈夫|結構|いい)", rest) else ""
+
+
 _KANJI = {c: i for i, c in enumerate("一二三四五六七八九十", 1)}
 
 

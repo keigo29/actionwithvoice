@@ -138,6 +138,7 @@ DEFAULTS: dict = {
         "chat_timeout": 10,      # チャット（RayChat）のときの上限（秒）。チャットは段をぜんぶ試す（voice_max_tiers は使わない）
         # Gemini より先に試す段（検索のいらない、ふつうの話だけ）。Groq は出だし約0.5秒（Gemini は1〜6秒。2026-12-05 に測定）
         "first": ["groq"],
+        "facts": True,           # 「〇〇について」「〇〇とは」は、ウィキペディアを先に読ませる（facts.py。名前や会社を作らないように。2026-12-31）
         "history": 6,
         "tiers": [
             # Groq：gpt-oss-120b は無料で1日1,000回（llama-3.3-70b は終了予定の一覧に入ったので使わない）。考える量は少なめ（速さ優先）

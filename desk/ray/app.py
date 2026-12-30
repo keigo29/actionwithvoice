@@ -1073,6 +1073,8 @@ class Assistant:
         asked, self_asked = self.clock() < self.deepen_until, bool(self.deck and self.hub.state.get("scene"))
         if not self_asked or local.chatting():  # RayChat のチャットは、机の画面とは別の話
             return None
+        if asked and decks.after_no(question):
+            return None  # 断ったあとに、別の頼みを言っている：ふつうの頼みとして受ける
         if decks.BACK_RE.match(question) or (asked and (decks.DONE_RE.match(question) or classify_reply(question) == "no")):
             return False
         script = decks.build(self.deck[:max(self.seen, self.pos) + 1])

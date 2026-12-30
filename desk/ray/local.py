@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import facecheck, hours, intent, mail, news, pcops, progress, quickweb, recall, records, screenlog, sushida, visuals, waiting
+from . import facecheck, facts, hours, intent, mail, news, pcops, progress, quickweb, recall, records, screenlog, sushida, visuals, waiting
 from .brain import BRIEF_RULES, LITE_MULTI, PRESENT_ASK, PRESENT_RULES, SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .codex import CodexBrain, is_limit
@@ -222,6 +222,9 @@ def _scene_cut(lead: str, final: bool = False) -> int | None:
     brace = lead.find("{", 0, first + 1)
     if brace < 0:
         return first
+    head = re.sub(r'"(?:[^"\\]|\\.)*"', "", lead[brace:first]).rstrip()
+    if head.endswith("}") and sum(map(head.count, "}]")) >= sum(map(head.count, "{[")):
+        return first  # 括弧が多い（「]]]}」）：もう閉じている。続きを待つと、あとの話す文と場面まで飲み込む（2026-12-31）
     pos = first
     while True:
         try:
@@ -858,7 +861,8 @@ class HybridBrain:
         first = list(self.free.c.get("first") or [])
         if first and budget > 0:
             # 速い段（Groq）を Gemini より先に。答えなければ、いつもの順（Gemini → 残りの段）
-            answer = self.free.ask(self._first_history(history), text, on_text, max_tiers=1, data=data, cut=self.cut, only=first, timeout=timeout)
+            answer = self.free.ask(self._first_history(history), text, on_text, max_tiers=1, data=data, cut=self.cut, only=first, timeout=timeout,
+                                   **self._facts(text, data))
             if answer and self.free.last_by and invented_amount(text, answer):
                 return None  # 聞かれていない金額を作って答えた：Claude へ
             if answer and self.free.last_by:
@@ -1355,12 +1359,21 @@ class HybridBrain:
             return None  # 何にも当たっていない：いつもの軽い段が、同じ段に聞く
         t.cut_by = "local"
         answer = self.free.ask(self._first_history(t.outside_ok), t.text, t.on_text, max_tiers=1, cut=self.cut, only=first,
-                               timeout=self.cfg.get("free", {}).get("chat_timeout", 10) if chatting() else None)
+                               timeout=self.cfg.get("free", {}).get("chat_timeout", 10) if chatting() else None,
+                               **({} if t.private else self._facts(t.text)))
         self.wants_search = False
         if not (answer and self.free.last_by):
             return None
         self.explained.add(t.text)
         return self._done(t.text, answer, self.free.last_by)
+
+    def _facts(self, text: str, data: str = "") -> dict:
+        """「〇〇について」なら、名前だけをウィキペディアで引いた資料（facts.py）。持ち主の話かもしれない質問・ノートと同じ名前では引かない"""
+        terms = explain_terms(text)
+        if not terms or data or not self.cfg.get("free", {}).get("facts", False) or maybe_owner(text, self.cfg["cmd_dir"]):
+            return {}
+        progress.step("ウィキペディアを見ています")
+        return {"facts": facts.lookup(terms) or facts.NONE}
 
     def _first_history(self, outside_ok: list[tuple[str, str]]) -> list[tuple[str, str]]:
         """速い段に渡すやり取り：自分が答えた説明（_stage_explain）は、もう知っているので足す（「もっと詳しく」が通じるように）"""
