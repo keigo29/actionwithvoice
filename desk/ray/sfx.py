@@ -1,36 +1,27 @@
-"""効果音：近未来のホログラムの画面のような電子音を、その場で合成して鳴らす
+"""効果音：短く丸い電子音を、その場で合成して鳴らす
 
 音はファイルを持たず、Python だけで作る（numpy などは使わない）。一度作った音は
 一時フォルダに取っておき、次の起動からはそれを使う。鳴らすのは macOS の afplay。
+（画面の Web Audio で鳴らさないのは、一度も押していない画面の音を Safari が止めるため）
 
-SF らしさを作っている要素（映画の HUD の録画の分析と、この種の音の定番から）と、ここでの作り方：
+決まり（2026-12-30。前は、画面が変わるたびに、声に重ねて同じ「開く」音を鳴らしていた）：
+  - 状態は言葉と画面で伝える。音は、始まり・終わり・失敗などの大事な出来事だけ。場面が進むだけなら無音
+  - 0.12〜0.25 秒（起動と終了だけ長い）。声よりずっと小さく。高い音とノイズは使わない
+  - 声が出ている間は鳴らさない（talking）。音が鳴り終わるまで、声は待つ（left を speech.Speaker が見る）
+  - 同じ出来事は、音色をそろえて高さと長さだけ変えた VARIANTS 個から、前と違うものを選ぶ
 
-  1 金属的でこの世のものでない響き  … FM 合成で、整数でない倍音（ベルやガラスのような響き）
-  2 光がちらつく感じ               … 速いトレモロ（20 Hz 前後の音量のゆれ）
-  3 きらめき・厚み                 … 少しずらした2つの音のうなり（デチューン）
-  4 デジタルの粗さ                 … ビットクラッシュ（音の段を粗くし、ざらつかせる）
-  5 データが処理されている感じ     … ランダムな高さの短い粒が速く並ぶ（サンプル＆ホールド）
-  6 画面が「ズッ」と開く感じ       … 共鳴の強いフィルターを、ノイズに対して速く動かす
-  7 カチッという立ち上がり         … 録画では 2.7 秒に 14 回。短いクリックを要所に置く
-  8 ずっと鳴っている高い電子音     … 録画では 6〜10 kHz に持続音。起動の最後に細く残す
-  9 グリッチ                       … ごく短い切れ端を3回くり返す
- 10 空間に投影された広がり         … 左右に跳ねるディレイと、残響（リバーブ）
-
-グリッチ（起動以外の短い音）：同じ切れ端のくり返し・一瞬の途切れ・一瞬のデジタルの粗さ・逆再生・
-テープが止まるような速度の落ち方。切れ目は数ミリ秒でなめらかにつなぎ、「カチッ」にしない。
-
-音の手ざわりは「カチッ」ではなく「ファン」：立ち上がりを丸くし、明るさがふくらんでから閉じ、
-息の音を重ね、高いところを削り、残響を多めにする（_bloom・_breath）。7 と 9 は今は使っていない。
-
-  boot   起動したとき
-  open   画面（カード）を出すとき
-  close  画面を閉じるとき
-  listen 聞き取りを始めたとき
-  ack    聞き取れて、考え始めたとき
+  boot   起動：低い音が広がる          quit   終了：起動の音がすぼまる
+  listen 聞き取り開始                  open   返事の最初のパネルが出る
+  lock   自分で選んだパネルへ移る      mark   同じパネルの中で、光らせる所が変わる
+  tick   表・年表・手順の現在の行が進む  ask    深掘りの候補・知らせ・確認
+  done   完了                          error  失敗
+  close・ack は iPhone の画面が使う（机の Ray では鳴らさない）。ack は記録の入り切りのキーの返事にも使う
+  alarm  タイマーのアラーム（気づいてもらう音なので、上の決まりの外）
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import math
 import random
 import shutil
@@ -38,14 +29,15 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 import wave
 from pathlib import Path
 
 RATE = 44100
-VERSION = 11  # 音の作り方を変えたら上げる（取っておいた音を作り直す）
-PITCH = 0.5  # 音の高さの倍率（0.5 で1オクターブ下）。config の sfx.pitch で変えられる
+VERSION = 12  # 音の作り方を変えたら上げる（取っておいた音を作り直す）
+PITCH = 0.5  # 音の高さの倍率。0.5 が下の「音」に書いた高さ（1 で1オクターブ上）。config の sfx.pitch で変えられる
 _pitch = PITCH
-NAMES = ("boot", "open", "close", "listen", "ack", "alarm")
+VARIANTS = 3
 TAU = 2 * math.pi
 
 
@@ -69,30 +61,7 @@ def _env(n: int, attack: float, curve: float = 4.0) -> list[float]:
 
 
 def _hz(f: float, fixed: bool) -> float:
-    return f if fixed else f * _pitch
-
-
-def _tone(dur, f0, f1=None, attack=0.005, curve=4.0, amp=1.0, detune=0.0, fixed=False,
-          trem=0.0, trem_depth=0.0) -> list[float]:
-    """f0→f1 に動く音。detune（セント）で2つの音のうなり、trem（Hz）でちらつき"""
-    n = _n(dur)
-    f0 = _hz(f0, fixed)
-    f1 = f0 if f1 is None else _hz(f1, fixed)
-    env = _env(n, attack, curve)
-    ratios = [1.0] if not detune else [2 ** (-detune / 1200), 2 ** (detune / 1200)]
-    phs = [0.0] * len(ratios)
-    out = []
-    for i in range(n):
-        f = f0 * (f1 / f0) ** (i / max(1, n - 1))
-        v = 0.0
-        for k, r in enumerate(ratios):
-            phs[k] += TAU * f * r / RATE
-            v += math.sin(phs[k])
-        v /= len(ratios)
-        if trem:
-            v *= 1 - trem_depth * (0.5 + 0.5 * math.sin(TAU * trem * i / RATE))
-        out.append(v * env[i] * amp)
-    return out
+    return f if fixed else f * _pitch / PITCH
 
 
 def _fm(dur, carrier, ratio=1.41, index=3.0, attack=0.002, curve=5.0, amp=1.0, index_decay=4.0,
@@ -115,63 +84,6 @@ def _fm(dur, carrier, ratio=1.41, index=3.0, attack=0.002, curve=5.0, amp=1.0, i
             v *= 1 - trem_depth * (0.5 + 0.5 * math.sin(TAU * trem * i / RATE))
         out.append(v * env[i] * amp)
     return out
-
-
-def _zip(dur, f0, f1, q=8.0, attack=0.01, curve=4.0, amp=1.0, seed=0, fixed=False) -> list[float]:
-    """共鳴の強いフィルター（状態変数フィルター）をノイズに通し、f0→f1 に速く動かす。「ズッ」「シュイン」"""
-    rnd = random.Random(seed)
-    n = _n(dur)
-    f0, f1 = _hz(f0, fixed), _hz(f1, fixed)
-    env = _env(n, attack, curve)
-    low = band = 0.0
-    damp = 1 / q
-    out = []
-    for i in range(n):
-        f = f0 * (f1 / f0) ** (i / max(1, n - 1))
-        k = 2 * math.sin(math.pi * min(f, RATE / 6) / RATE)
-        x = rnd.uniform(-1, 1)
-        low += k * band
-        high = x - low - damp * band
-        band += k * high
-        out.append(band * env[i] * amp * 0.5)
-    return out
-
-
-def _crush(src: list[float], bits: int = 6, hold: int = 4) -> list[float]:
-    """ビットクラッシュ：音の段を粗くし（bits）、同じ値を hold 個ずつ続ける。デジタルのざらつき"""
-    levels = 2 ** (bits - 1)
-    out, last = [], 0.0
-    for i, v in enumerate(src):
-        if i % hold == 0:
-            last = round(v * levels) / levels
-        out.append(last)
-    return out
-
-
-def _data(dur, lo, hi, step=(0.018, 0.045), seed=1, amp=1.0, crush=True) -> list[float]:
-    """データ処理の粒：ランダムな高さの短い FM の音を、速く並べる（サンプル＆ホールド）"""
-    rnd = random.Random(seed)
-    out: list[float] = []
-    t = 0.0
-    while t < dur:
-        f = rnd.uniform(lo, hi)
-        blip = _fm(rnd.uniform(0.012, 0.03), f, ratio=rnd.choice([1.41, 2.76, 3.5]), index=rnd.uniform(1, 4),
-                   curve=7, amp=amp * rnd.uniform(0.5, 1.0))
-        _mix(out, blip, t)
-        t += rnd.uniform(*step)
-    return _crush(out, 7, 3) if crush else out
-
-
-def _click(amp=1.0, freq=3000.0) -> list[float]:
-    """カチッ。とても短い、高い音の立ち上がり"""
-    return _tone(0.008, freq, freq * 0.5, attack=0.0003, curve=10, amp=amp, fixed=True)
-
-
-def _stutter(src: list[float], at: float, length: float = 0.025, times: int = 3) -> list[float]:
-    """グリッチ：at 秒からの短い切れ端を times 回くり返して差し込む"""
-    s, ln = int(at * RATE), _n(length)
-    piece = src[s:s + ln]
-    return src[:s] + piece * times + src[s + ln:]
 
 
 def _mix(dst: list[float], src: list[float], at: float = 0.0, gain: float = 1.0) -> None:
@@ -255,8 +167,6 @@ def _write(path: Path, left: list[float], right: list[float], peak_db: float = -
     return path
 
 
-# ---------------------------------------------------------------- やわらかい音（「ファン」）の部品
-
 def _lowpass(src: list[float], cutoff: float) -> list[float]:
     """高いところを削って、輪郭をやわらげる（1次のローパス）"""
     a = math.exp(-TAU * cutoff / RATE)
@@ -280,227 +190,78 @@ def _swell(n: int, attack: float, curve: float = 3.0) -> list[float]:
     return out
 
 
-def _bloom(dur, f0, f1=None, attack=0.06, curve=3.0, ratio=1.0, index=1.6, open_at=0.3, detune=7.0,
-           air=0.35, air_q=3.0, fixed=False, trem=0.0, trem_depth=0.0) -> list[float]:
-    """「ファン」：明るさ（FM の倍音）がふくらんでから閉じていく音に、同じ高さの息の音を重ねる。
-    少しずらした2つの音でうなりを出し、全体を丸く削る"""
+def _soft(dur: float, f0: float, f1: float | None = None, attack: float = 0.025, curve: float = 3.0, warm: float = 0.15) -> list[float]:
+    """丸い電子音：ほぼ正弦波に、1オクターブ上を少しだけ（warm）。立ち上がりも丸い"""
     n = _n(dur)
-    a0 = _hz(f0, fixed)
-    a1 = a0 if f1 is None else _hz(f1, fixed)
-    env = _swell(n, attack, curve)
-    rs = (2 ** (-detune / 1200), 2 ** (detune / 1200))
-    pc, pm = [0.0, 0.0], [0.0, 0.0]
-    rnd = random.Random(int(f0))
-    low = band = 0.0
-    out = []
+    a, b = _hz(f0, False), _hz(f0 if f1 is None else f1, False)
+    env, ph, out = _swell(n, attack, curve), 0.0, []
     for i in range(n):
-        t = i / max(1, n - 1)
-        f = a0 * (a1 / a0) ** t
-        # 明るさは open_at でいちばん開き、そのあと閉じる（「ファ」→「ン」）
-        bright = math.sin(math.pi * min(1.0, t / (2 * open_at))) if t < 2 * open_at else 0.15
-        v = 0.0
-        for k in (0, 1):
-            pm[k] += TAU * f * rs[k] * ratio / RATE
-            pc[k] += TAU * f * rs[k] / RATE
-            v += math.sin(pc[k] + index * bright * math.sin(pm[k]))
-        v *= 0.5
-        # 息：同じ高さのまわりだけ通したノイズ
-        k2 = 2 * math.sin(math.pi * min(f * 2, RATE / 6) / RATE)
-        low += k2 * band
-        band += k2 * (rnd.uniform(-1, 1) - low - band / air_q)
-        v += band * air * (0.4 + 0.6 * bright)
-        if trem:
-            v *= 1 - trem_depth * (0.5 + 0.5 * math.sin(TAU * trem * i / RATE))
-        out.append(v * env[i])
-    return _lowpass(out, _hz(f0, fixed) * 6 + 1500)
-
-
-def _breath(dur, lo, hi, attack=0.15, curve=3.0, seed=0) -> list[float]:
-    """空気が流れるような「フワッ」。丸い立ち上がりのノイズを、低い方から高い方へ通す"""
-    rnd = random.Random(seed)
-    n = _n(dur)
-    env = _swell(n, attack, curve)
-    low = band = 0.0
-    out = []
-    for i in range(n):
-        f = _hz(lo, False) * ((hi / lo) ** (i / max(1, n - 1)))
-        k = 2 * math.sin(math.pi * min(f, RATE / 6) / RATE)
-        low += k * band
-        band += k * (rnd.uniform(-1, 1) - low - band / 2.0)
-        out.append(band * env[i] * 0.6)
+        ph += TAU * a * (b / a) ** (i / max(1, n - 1)) / RATE
+        out.append((math.sin(ph) + warm * math.sin(2 * ph)) * env[i])
     return out
 
 
-# ---------------------------------------------------------------- 音
-
-def boot() -> list[float]:
+def _seq(*parts: tuple) -> list[float]:
+    """(始まりの秒, 大きさ, 音) を重ねる"""
     out: list[float] = []
-    # 低いうなりが、うなりを伴ってゆっくりふくらむ（Mac のスピーカーでも聞こえる高さに固定）
-    _mix(out, _tone(2.0, 80, 160, attack=0.9, curve=2.2, detune=12, fixed=True), 0.0, 0.45)
-    _mix(out, _tone(2.0, 120, 240, attack=0.9, curve=2.2, detune=8, fixed=True), 0.0, 0.16)
-    # 空気が吸い込まれていく
-    _mix(out, _breath(1.3, 200, 3000, attack=1.0, curve=6, seed=3), 0.0, 0.5)
-    # データの粒は、遠くでやわらかく
-    _mix(out, _lowpass(_data(0.7, 1400, 3200, step=(0.03, 0.06), seed=7, crush=False), 2500), 0.45, 0.12)
-    # 開く：「ファーン」と和音がふくらむ。ゆっくりしたちらつきで、光の投影のように
-    for f, g in ((440, 0.4), (659.3, 0.3), (880, 0.22), (1318.5, 0.1)):
-        _mix(out, _bloom(2.0, f, f * 1.01, attack=0.12, curve=2.6, ratio=1.41, index=1.4, open_at=0.18,
-                         trem=7, trem_depth=0.18), 1.05, g)
-    _mix(out, _breath(1.2, 800, 5000, attack=0.1, curve=4, seed=4), 1.03, 0.25)
+    for at, gain, src in parts:
+        _mix(out, src, at, gain)
     return out
 
 
-# 起動以外は、0.5 秒で終わるさりげない音。楽器のように「音符から音符へ」跳ねると近未来感が消えるので、
-# 決まった高さを持たない音で作る：
-#   ・響きの強いフィルターが、息（ノイズ）と金属的な FM の混ざった音を一気に通り過ぎる（「フィッ」）
-#   ・リングモジュレーションで、少しだけ金属のざらつき
-#   ・左から右へ（閉じるときは右から左へ）音が動く
-#   ・起動と同じ、遠くのデータの粒とゆらぎ
-# 高すぎないよう、フィルターの行き先は 2 kHz 前後までにし、全体の高いところも削る
+# ---------------------------------------------------------------- 音（k：高さの倍率、d：長さの倍率。変化をつけるため）
 
-def _fwip(dur, f0, f1, q=6.0, attack=0.02, curve=4.0, noise=0.25, ring=90.0, ring_mix=0.3, shape=0.5,
-          seed=0) -> list[float]:
-    """フィッ：共鳴フィルター（f0→f1、決まった高さを持たない）を、ノイズと FM の混ざった音に通す。
-    shape が小さいほど、最初に速く動いてあとはゆっくり（すっと抜ける感じ）"""
-    rnd = random.Random(seed)
-    n = _n(dur)
-    env = _swell(n, attack, curve)
-    low = band = 0.0
-    pc = pm = 0.0
-    out = []
-    for i in range(n):
-        t = i / max(1, n - 1)
-        f = f0 * (f1 / f0) ** (t ** shape)
-        # 音のもと：ノイズと、フィルターの少し下で鳴る、整数でない倍音の FM
-        pm += TAU * f * 0.5 * 2.76 / RATE
-        pc += TAU * f * 0.5 / RATE
-        src = noise * rnd.uniform(-1, 1) + (1 - noise) * math.sin(pc + 2.0 * math.sin(pm))
-        k = 2 * math.sin(math.pi * min(f, RATE / 6) / RATE)
-        low += k * band
-        band += k * (src - low - band / q)
-        v = band * (1 - ring_mix + ring_mix * math.sin(TAU * ring * i / RATE))  # リングモジュレーション
-        out.append(v * env[i])
-    return _lowpass(out, 4000)
+def boot(k=1.0, d=1.0) -> list[float]:
+    """低い音から、5度・オクターブ・その上へ広がる"""
+    return _seq(*((at * d, g, _soft((1.3 - at) * d, f * k * .97, f * k, attack=0.25, curve=2.5, warm=0.25))
+                  for at, g, f in ((0.0, 1.0, 131), (0.15, 0.7, 196), (0.32, 0.5, 262), (0.5, 0.3, 392))))
 
 
-def _grains(dur, n_grains, lo, hi, seed=0, order: str | None = None) -> list[float]:
-    """起動と同じ、遠くのデータの粒（やわらかく）。order が "up" なら低い粒から高い粒へ、"down" ならその逆"""
-    out: list[float] = []
-    rnd = random.Random(seed)
-    if order:
-        fs = sorted((rnd.uniform(lo, hi) for _ in range(n_grains)), reverse=(order == "down"))
-    for k in range(n_grains):
-        f = fs[k] if order else rnd.uniform(lo, hi)
-        g = _bloom(0.05, f, f * rnd.uniform(0.9, 1.15), attack=0.02, curve=6, ratio=2.76, index=1.2, air=0.08,
-                   fixed=True, open_at=0.2)
-        _mix(out, g, dur * k / max(1, n_grains), rnd.uniform(0.6, 1.0))
-    return _lowpass(out, 3000)
+def quit_(k=1.0, d=1.0) -> list[float]:
+    """起動の逆：上の音から順に消え、低い1つの音に集まる"""
+    return _seq(*((0.0, g, _soft(ln * d, f * k, end * k, attack=0.06, curve=2.5, warm=0.25))
+                  for ln, g, f, end in ((0.4, 0.3, 392, 262), (0.6, 0.5, 262, 196), (0.75, 0.7, 196, 131), (0.9, 1.0, 131, 98))))
 
 
-# ---------------------------------------------------------------- グリッチ（壊れかけたデジタルの感じ）
-# どれも切れ目を数ミリ秒でなめらかにつなぎ、「カチッ」にならないようにする
-
-def _fade_edges(seg: list[float], ms: float = 3.0) -> list[float]:
-    f = max(1, _n(ms / 1000))
-    out = list(seg)
-    for i in range(min(f, len(out))):
-        g = i / f
-        out[i] *= g
-        out[-1 - i] *= g
-    return out
+def listen(k=1.0, d=1.0) -> list[float]:
+    return _seq((0, 0.8, _soft(0.08 * d, 523 * k)), (0.06 * d, 1.0, _soft(0.1 * d, 659 * k)))
 
 
-def _g_repeat(src, at, length, times):
-    """同じ切れ端をくり返す（どもる）"""
-    s, ln = _n(at), _n(length)
-    piece = _fade_edges(src[s:s + ln])
-    return src[:s] + piece * times + src[s + ln:]
+def open_(k=1.0, d=1.0) -> list[float]:
+    return _soft(0.2 * d, 330 * k, 494 * k, attack=0.05)
 
 
-def _g_drop(src, at, length):
-    """一瞬だけ音が途切れる"""
-    s, ln, f = _n(at), _n(length), _n(0.003)
-    out = list(src)
-    for i in range(s, min(len(out), s + ln)):
-        d = min(i - s, s + ln - i)
-        out[i] *= 1 - min(1.0, d / f)
-    return out
+def close(k=1.0, d=1.0) -> list[float]:
+    return _soft(0.18 * d, 494 * k, 330 * k, attack=0.03)
 
 
-def _g_crush(src, at, length, bits=4, hold=12):
-    """一瞬だけデジタルが粗くなる（ビットクラッシュとサンプルレートの低下）"""
-    s, ln = _n(at), _n(length)
-    seg = _lowpass(_crush(src[s:s + ln], bits, hold), 5000)  # 粗くしても、耳に刺さらないよう少し削る
-    f = max(1, _n(0.004))
-    out = list(src)
-    for i, v in enumerate(seg):
-        if s + i >= len(out):
-            break
-        w = min(1.0, i / f, (len(seg) - i) / f)
-        out[s + i] = out[s + i] * (1 - w) + v * w
-    return out
+def lock(k=1.0, d=1.0) -> list[float]:
+    return _seq((0, 0.6, _soft(0.06 * d, 330 * k)), (0.05 * d, 1.0, _soft(0.09 * d, 440 * k, curve=5)))
 
 
-def _g_reverse(src, at, length):
-    """切れ端を逆さに再生する"""
-    s, ln = _n(at), _n(length)
-    piece = _fade_edges(src[s:s + ln][::-1])
-    return src[:s] + piece + src[s + ln:]
+def mark(k=1.0, d=1.0) -> list[float]:
+    return _soft(0.135 * d, 698 * k, curve=5, warm=0.05)
 
 
-def _g_speed(src, at, length, start=1.0, end=0.3):
-    """速度がずれる（テープが止まるように、だんだん遅く・低く）"""
-    s, ln = _n(at), _n(length)
-    seg = src[s:s + ln]
-    out_seg, pos = [], 0.0
-    while pos < len(seg) - 1:
-        t = len(out_seg) / max(1, ln)
-        rate = start + (end - start) * min(1.0, t)
-        i = int(pos)
-        frac = pos - i
-        out_seg.append(seg[i] * (1 - frac) + seg[i + 1] * frac)
-        pos += rate
-    return src[:s] + _fade_edges(out_seg, 5) + src[s + ln:]
+def tick(k=1.0, d=1.0) -> list[float]:
+    """目盛りを刻む：短い粒を3つ"""
+    return _seq(*((i * 0.045 * d, g, _soft(0.05 * d, 587 * k, attack=0.022, curve=5)) for i, g in enumerate((0.5, 0.7, 1.0))))
 
 
-# 起動以外の4つは、「聞き取れた」をお手本にそろえる：
-#   データの粒が走り、その一つが逆さに戻って、粗いデジタルの尾を引く。
-#   粒の並び（上がる・下がる）と数・速さで区別する
-
-def ack() -> list[float]:
-    """聞き取れた（お手本）：データの粒が走り、その一つが逆さに戻って、粗いデジタルの尾を引く"""
-    out: list[float] = []
-    _mix(out, _grains(0.12, 3, 1000, 1800, seed=22), 0.01, 1.0)
-    out = _g_reverse(out, 0.05, 0.03)
-    out = _g_crush(out, 0.1, 0.05, bits=5, hold=8)
-    return out
+def ask(k=1.0, d=1.0) -> list[float]:
+    return _seq((0, 1.0, _soft(0.22 * d, 440 * k, attack=0.05)), (0.03 * d, 0.6, _soft(0.19 * d, 659 * k, attack=0.05)))
 
 
-def listen() -> list[float]:
-    """聞き始め：2つの粒が上がり、2つ目が逆さに戻る（お手本より短く、軽く）"""
-    out: list[float] = []
-    _mix(out, _grains(0.07, 2, 800, 1500, seed=21, order="up"), 0.01, 1.0)
-    out = _g_reverse(out, 0.045, 0.025)
-    out = _g_crush(out, 0.075, 0.035, bits=5, hold=8)
-    return out
+def done(k=1.0, d=1.0) -> list[float]:
+    return _seq((0, 0.7, _soft(0.08 * d, 523 * k)), (0.055 * d, 0.8, _soft(0.08 * d, 659 * k)), (0.11 * d, 1.0, _soft(0.115 * d, 784 * k)))
 
 
-def open_() -> list[float]:
-    """画面を開く：4つの粒が下から上へ走り、最後の一つが逆さに戻って、粗い尾を引く。音は左から右へ"""
-    out: list[float] = []
-    _mix(out, _grains(0.16, 4, 900, 2000, seed=11, order="up"), 0.01, 1.0)
-    out = _g_reverse(out, 0.13, 0.03)
-    out = _g_crush(out, 0.17, 0.05, bits=5, hold=8)
-    return out
+def error(k=1.0, d=1.0) -> list[float]:
+    return _seq((0, 1.0, _soft(0.1 * d, 247 * k, warm=0.4)), (0.1 * d, 1.0, _soft(0.12 * d, 196 * k, 185 * k, warm=0.4)))
 
 
-def close() -> list[float]:
-    """画面を閉じる：4つの粒が上から下へ走り、最後の一つが逆さに戻って、粗い尾を引く。音は右から左へ"""
-    out: list[float] = []
-    _mix(out, _grains(0.16, 4, 800, 1900, seed=13, order="down"), 0.01, 1.0)
-    out = _g_reverse(out, 0.13, 0.03)
-    out = _g_crush(out, 0.17, 0.05, bits=5, hold=8)
-    return out
+def ack(k=1.0, d=1.0) -> list[float]:
+    return _soft(0.14 * d, 587 * k, curve=4)
 
 
 def alarm() -> list[float]:
@@ -512,27 +273,20 @@ def alarm() -> list[float]:
     return out
 
 
-SOUNDS = {"boot": boot, "open": open_, "close": close, "listen": listen, "ack": ack, "alarm": alarm}
-PAN = {"open": (-0.6, 0.6, 0.3), "close": (0.6, -0.6, 0.3)}  # 名前 → (始めの位置, 終わりの位置, 動く秒数)。-1 が左
+SOUNDS = {"boot": boot, "quit": quit_, "listen": listen, "open": open_, "close": close, "lock": lock, "mark": mark,
+          "tick": tick, "ask": ask, "done": done, "error": error, "ack": ack, "alarm": alarm}
+NAMES = tuple(SOUNDS)
+PEAK_DB = {"boot": -11.0, "quit": -13.0, "mark": -20.0, "tick": -20.0, "lock": -18.0, "error": -14.0, "alarm": -4.0}
+PEAK = -16.0  # 上に無い音。声（VOICEVOX は -3 くらい）より、ずっと小さく
+VARY = ((1.0, 1.0), (1.0595, 0.92), (0.9439, 1.08))  # (高さ, 長さ)。半音ずつ。大きく変えると、同じ出来事に聞こえなくなる
+ALWAYS = ("listen", "boot", "quit")  # 押した・呼んだ返事と、始まり・終わり：声を止めた直後でも鳴らす
+GAP = 1.0  # 前の音から、この秒数は次を鳴らさない（完了→パネルが開く、などが続けて鳴らないように）
+TAIL = 0.1  # afplay が鳴り始めるまでの遅れ
 
 
-def _pan(left, right, p0, p1, dur):
-    """音を左右に動かす（-1 が左、1 が右）"""
-    n = _n(dur)
-    out_l, out_r = [], []
-    for i, (l, r) in enumerate(zip(left, right)):
-        p = p0 + (p1 - p0) * min(1.0, i / n)
-        a = (p + 1) * math.pi / 4
-        out_l.append(l * math.cos(a) * 1.41)
-        out_r.append(r * math.sin(a) * 1.41)
-    return out_l, out_r
-
-
-PEAK_DB = {"open": -9.0, "close": -10.0, "listen": -10.0, "ack": -12.0, "alarm": -4.0}  # 起動以外はさりげなく（小さめ）
-SPACE = {  # 名前 → (残りの響きの長さ, ディレイの量, リバーブの量)
-    "boot": (1.0, 0.3, 0.45), "open": (0.24, 0.12, 0.16), "close": (0.24, 0.12, 0.16),
-    "listen": (0.26, 0.1, 0.14), "ack": (0.3, 0.1, 0.12), "alarm": (0.2, 0.05, 0.08),
-}
+def files(name: str) -> list[str]:
+    """音のファイルの名前。1つ目は「名前.wav」（iPhone はこれを取りに来る）"""
+    return [name] + ([] if name == "alarm" else [f"{name}-{i}" for i in range(2, VARIANTS + 1)])
 
 
 def render(folder: Path, pitch: float = PITCH) -> dict[str, Path]:
@@ -542,21 +296,36 @@ def render(folder: Path, pitch: float = PITCH) -> dict[str, Path]:
     folder.mkdir(parents=True, exist_ok=True)
     paths = {}
     for name, make in SOUNDS.items():
-        tail, wet, verb = SPACE[name]
-        left, right = _space(make(), tail, wet=wet, verb=verb)
-        if name in PAN:
-            left, right = _pan(left, right, *PAN[name])
-        paths[name] = _write(folder / f"{name}.wav", left, right, peak_db=PEAK_DB.get(name, -3.0))
+        for f, (k, d) in zip(files(name), VARY):
+            if name == "alarm":
+                left, right = _space(make(), 0.2, wet=0.05, verb=0.08)
+            else:
+                left = right = _lowpass(make(k, d), 2200)
+            paths[f] = _write(folder / f"{f}.wav", left, right, peak_db=PEAK_DB.get(name, PEAK))
     return paths
+
+
+def night_span(text: str) -> tuple[dt.time, dt.time] | None:
+    """「22:00-07:00」→ 始まりと終わり。空・読めない形なら None（夜だけ小さくするのをやめる）"""
+    try:
+        a, b = (dt.time.fromisoformat(x.strip().zfill(5)) for x in str(text).split("-"))
+        return a, b
+    except ValueError:
+        return None
 
 
 class Sfx:
     """効果音を鳴らす。afplay が無い（Mac 以外）ときや、切ってあるときは何もしない"""
 
-    def __init__(self, cfg: dict, popen=subprocess.Popen, which=shutil.which, folder: Path | None = None):
+    def __init__(self, cfg: dict, popen=subprocess.Popen, which=shutil.which, folder: Path | None = None,
+                 now=dt.datetime.now, clock=time.monotonic):
         c = cfg.get("sfx", {})
         self.enabled = bool(c.get("enabled", True)) and bool(which("afplay"))
         self.volume = float(c.get("volume", 0.5))
+        self.night, self.night_volume = night_span(c.get("night", "")), float(c.get("night_volume", 0.25))
+        self.now, self.clock = now, clock
+        self.talking = lambda: False  # 声が出ているか（__main__ が Speaker をつなぐ）
+        self.until, self.used = -1e9, {}  # いまの音が終わる時刻・出来事ごとに前に使った音
         self.pitch = float(c.get("pitch", PITCH))
         self.popen = popen
         self.paths: dict[str, Path] = {}
@@ -567,7 +336,7 @@ class Sfx:
 
     def _prepare(self, folder: Path) -> None:
         try:
-            have = {n: folder / f"{n}.wav" for n in NAMES}
+            have = {f: folder / f"{f}.wav" for n in NAMES for f in files(n)}
             if all(p.exists() for p in have.values()):  # 前に作った音があれば使う
                 self.paths = have
             else:
@@ -577,21 +346,39 @@ class Sfx:
         finally:
             self.ready.set()
 
+    def level(self) -> float:
+        """いまの音量。夜の間は night_volume（ふだんの音量より大きくはしない）"""
+        if self.night:
+            (a, b), t = self.night, self.now().time()
+            if (a <= t < b) if a <= b else (t >= a or t < b):
+                return min(self.volume, self.night_volume)
+        return self.volume
+
+    def left(self) -> float:
+        """いまの音が鳴り終わるまでの秒数。声は、これを待ってから話し始める"""
+        return max(0.0, self.until - self.clock())
+
     def play(self, name: str, wait: float = 0.0) -> None:
-        if not self.enabled:
+        if not self.enabled or self.level() <= 0:
+            return
+        if name not in ALWAYS and (self.talking() or self.clock() < self.until + GAP):  # 声にも、前の音にも重ねない
             return
         if wait:
             self.ready.wait(wait)
-        p = self.paths.get(name)
-        if not p:
+        some = [f for f in files(name) if f in self.paths] if name in SOUNDS else []
+        if not some:
             return
+        pick = random.choice([f for f in some if f != self.used.get(name)] or some)
+        self.used[name], p = pick, self.paths[pick]
         print(f"（音：{name}）")  # 何の音がいつ鳴ったかを、ログで確かめられるように（2026-12-27）
         if p.exists():
+            with wave.open(str(p)) as w:
+                self.until = self.clock() + w.getnframes() / w.getframerate() + TAIL
             self._afplay(p)
         elif self.ready.is_set():
             # 起動中に一時フォルダの音が消えた：裏で作り直してから鳴らす（会話は待たせない）
             self.ready.clear()
-            threading.Thread(target=self._restore, args=(name,), daemon=True).start()
+            threading.Thread(target=self._restore, args=(pick,), daemon=True).start()
 
     def _restore(self, name: str) -> None:
         self._prepare(self.folder)
@@ -600,7 +387,7 @@ class Sfx:
             self._afplay(p)
 
     def _afplay(self, p: Path, volume: float | None = None):
-        return self.popen(["afplay", "-v", str(self.volume if volume is None else volume), str(p)],
+        return self.popen(["afplay", "-v", f"{self.level() if volume is None else volume:g}", str(p)],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def start(self, name: str, volume: float | None = None):

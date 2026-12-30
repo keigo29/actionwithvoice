@@ -46,6 +46,13 @@ class LeaveTest(unittest.TestCase):
         brain.cancel.assert_called_once()
         brain.close.assert_called_once()
 
+    def test_closing_sound_only_when_ending(self):
+        for name, want in (("quit", ["quit"]), ("restart", [])):  # 起動し直すだけなら、終了の音は鳴らさない
+            sfx = mock.Mock()
+            with mock.patch.object(m, "quit_now"), mock.patch.object(m, "restart"), mock.patch.object(m.cmdlog.SYNC, "flush"):
+                m.screen_controls(mock.Mock(), mock.Mock(), spawn=lambda f: f(), sfx=sfx)[name]()
+            self.assertEqual([c.args[0] for c in sfx.play.call_args_list], want)
+
 
 class ScreenButtonTest(unittest.TestCase):
     def start(self, **kw):

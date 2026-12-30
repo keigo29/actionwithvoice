@@ -427,7 +427,13 @@ def quit_now(exit_=os._exit) -> None:
     exit_(0)
 
 
-def screen_controls(speaker, brain, spawn=None) -> dict:
+def join_sound(speaker, sfx) -> None:
+    """声と効果音を重ねない：声の間は鳴らさず、音が終わるまで声を待たせる"""
+    sfx.talking = lambda: bool(getattr(speaker, "voicing", False))
+    speaker.hold = sfx.left
+
+
+def screen_controls(speaker, brain, spawn=None, sfx=None) -> dict:
     """画面の「再起動」「停止」。画面へ返事を返してから動く。2回押されても1回だけ"""
     once = threading.Lock()
     steps = [speaker.stop, brain.cancel, lambda: cmdlog.SYNC.flush(force=True)]
@@ -438,7 +444,12 @@ def screen_controls(speaker, brain, spawn=None) -> dict:
         if once.acquire(blocking=False):
             (spawn or (lambda f: threading.Timer(0.3, f).start()))(lambda: leave(steps, then))
 
-    return {"restart": lambda: later(restart), "quit": lambda: later(quit_now)}
+    def end() -> None:
+        if sfx:
+            sfx.play("quit")  # afplay は別のプロセスなので、Ray が終わっても最後まで鳴る
+        quit_now()
+
+    return {"restart": lambda: later(restart), "quit": lambda: later(end)}
 
 
 def run(cfg: dict, use_ui: bool) -> None:
@@ -456,6 +467,7 @@ def run(cfg: dict, use_ui: bool) -> None:
     voice_no = iter(range(1, 10**9))
     speaker = Speaker(cfg, on_voice=lambda env, step: hub.set(voice={"id": next(voice_no), "step": step, "env": env}))
     sfx = Sfx(cfg)
+    join_sound(speaker, sfx)
     brain = make_brain(cfg)
     assistant = Assistant(cfg, brain, speaker, hub, sfx=sfx)
     assistant.restart = restart
@@ -499,7 +511,7 @@ def run(cfg: dict, use_ui: bool) -> None:
             typed.tasks = Tasks(ray_home(cfg) / "tasks")  # 頼みごとの記録
             local = {"ask": typed.ask, "stop": typed.stop, "log": talk.since, "brains": getattr(brain, "choices", None), "chats": typed.chats,
                      "tasks": typed.tasks, "views": Views(cfg), "push": typed.push,
-                     **screen_controls(speaker, brain)}
+                     **screen_controls(speaker, brain, sfx=sfx)}
             if cfg["live"].get("enabled", True):  # 「カメラで見て」：画面が Gemini Live につなぐ
                 from .live import LiveDesk
                 from .live import engine_of, speaker_of
@@ -657,6 +669,8 @@ def run(cfg: dict, use_ui: bool) -> None:
         try:
             listener.join()
         except KeyboardInterrupt:
+            speaker.stop()
+            sfx.play("quit")
             print("おしまい")
 
 
@@ -820,7 +834,11 @@ def present(cfg: dict, path: Path, quiet: bool = False, hold: bool = True) -> in
     ids = iter(range(1, 10**9))
     speaker = Reader() if quiet or not shutil.which("say") else Speaker(
         cfg, on_voice=lambda env, step: hub.set(voice={"id": next(ids), "step": step, "env": env}))
-    assistant = Assistant(cfg, None, speaker, hub, log=lambda *x, **kw: None)
+    sfx = None
+    if isinstance(speaker, Speaker):
+        sfx = Sfx(cfg)
+        join_sound(speaker, sfx)
+    assistant = Assistant(cfg, None, speaker, hub, log=lambda *x, **kw: None, sfx=sfx)
 
     def ask(text: str) -> None:  # 画面のボタン：頭がいないので、戻ることだけできる
         if deck.BACK_RE.match(text):

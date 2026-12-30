@@ -760,7 +760,7 @@ class Driver:
             self.pending = p
         self._show(gen, state="confirm", note=describe(st, snap), confirm={"what": describe(st, snap), "why": why, "where": f"{snap.get('app', '')}　{snap.get('title', '')}".strip(), "text": text})
         if self.sfx:
-            self.sfx.play("ack")
+            self.sfx.play("ask")
         if not p["event"].wait(self.c.get("confirm_sec", CONFIRM_SEC)):
             with self.lock:
                 self.pending = None
