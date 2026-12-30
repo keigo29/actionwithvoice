@@ -129,6 +129,17 @@ def build(deck: list[Scene]) -> list[dict]:
     return out
 
 
+def side(row: dict, no: int = 1) -> str:
+    """パネルが出る側（left・right。中央と下は空）。画面（index.html の panelRole）と同じ決まり。効果音の向きに使う"""
+    p = row["panel"] or {}
+    title, kind = p.get("title") or "", p.get("type")
+    if re.search(r"人物|プロフィール|略歴|補足|参考|メモ|注意|豆知識", title) or kind == "link":
+        return "right"
+    if kind == "text":
+        return "left" if no == 1 or re.search(r"結論|要点|答え|まとめ", title) else "right"
+    return ""
+
+
 def subtitle(sc: Scene) -> str:
     return _text(sc.params.get("subtitle")) or sc.speech
 

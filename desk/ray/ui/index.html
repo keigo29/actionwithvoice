@@ -1936,7 +1936,7 @@ const ST_WORD = { held: "途中", now: "説明中", done: "済み", next: "次",
 const stIcon = (st) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ST_ICON[st]}</svg>`;
 const ERR_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>';
 /* パネルの置き場所：中身の種類で決める */
-function panelRole(sc, no) {
+function panelRole(sc, no) {  // 効果音の向きも同じ決まり（deck.py の side）。変えるときは両方
   const p = sc.panel, t = p.title || "";
   if (/人物|プロフィール|略歴|補足|参考|メモ|注意|豆知識/.test(t) || p.type === "link") return "right";
   if (p.type === "timeline") return "bottom";
@@ -2326,7 +2326,8 @@ function boardLayout() {
 function boardPick(el) {
   const to = el && el.dataset.panel !== BOARD.focus ? el.dataset.panel : "";
   if (!to && lastApplied.state === "speaking") return;  // 話している途中に押したら、話を止めてその場面へ（サーバー側）。余白を押しただけでは止めない
-  post("/api/present", { panel: to }).catch(() => {});
+  const r = to && el.at ? el.getBoundingClientRect() : null, x = r ? (r.left + r.width / 2) / innerWidth : .5;
+  post("/api/present", { panel: to, side: x < .4 ? "left" : x > .6 ? "right" : "" }).catch(() => {});
 }
 $("stage").addEventListener("click", (e) => {
   if (BOARD.id === null) return;

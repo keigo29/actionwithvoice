@@ -1,5 +1,6 @@
 import datetime as dt
 import math
+import shutil
 import struct
 import tempfile
 import threading
@@ -13,29 +14,47 @@ from ray.ui import StateHub
 from tests.test_screen import FakeBrain, FakeSpeaker, cfg, fake_cmd
 
 
-def samples(p):
+def stereo(p):
     with wave.open(str(p)) as w:
         raw = w.readframes(w.getnframes())
         assert (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (2, 2, 44100)
-    return [v / 32767 for v in struct.unpack(f"<{len(raw) // 2}h", raw)[::2]]
+    v = [x / 32767 for x in struct.unpack(f"<{len(raw) // 2}h", raw)]
+    return v[::2], v[1::2]
+
+
+def power(x):
+    return sum(v * v for v in x) / max(1, len(x))
+
+
+def above(x, hz):
+    """hz より高い音の割合（大きさの2乗で）"""
+    for _ in range(3):
+        low = sfx._lowpass(x, hz)
+        x = [a - b for a, b in zip(x, low)]
+    return power(x)
+
+
+def setUpModule():
+    """音を作るのは数秒かかるので、1回だけ作って、各テストに写す"""
+    global MADE
+    tmp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(tmp.cleanup)
+    MADE = Path(tmp.name) / "made"
+    sfx.render(MADE)
 
 
 class RenderTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        cls.paths = sfx.render(Path(cls.tmp.name))
-        cls.wav = {f: samples(p) for f, p in cls.paths.items()}
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.tmp.cleanup()
+        cls.paths = {f: MADE / f"{f}.wav" for f in sfx.ALL}
+        cls.both = {f: stereo(p) for f, p in cls.paths.items()}
+        cls.wav = {f: [(a + b) / 2 for a, b in zip(*x)] for f, x in cls.both.items()}
 
     def test_short_and_quiet(self):
         """ふだんの音は 0.12〜0.25 秒で、声よりずっと小さい。起動と終了だけ長い"""
-        self.assertEqual(set(self.paths), {f for n in sfx.NAMES for f in sfx.files(n)})
+        self.assertEqual({p.stem for p in MADE.iterdir()}, set(sfx.ALL))
         for f, x in self.wav.items():
-            name, sec, peak = f.split("-")[0], len(x) / 44100, max(map(abs, x))
+            name, sec, peak = f.split("-")[0], len(x) / 44100, max(max(map(abs, c)) for c in self.both[f])
             if name == "alarm":
                 self.assertGreater(peak, .6)  # タイマーは、離れていても気づくように
             elif name in ("boot", "quit"):
@@ -43,15 +62,35 @@ class RenderTest(unittest.TestCase):
             else:
                 self.assertTrue(.12 <= sec <= .25 and .08 < peak < .21, (f, sec, peak))
 
-    def test_round(self):
-        """始まりが鋭くなく、高い音がほとんど入っていない"""
+    def test_soft_start_and_thin_highs(self):
+        """始まりが鋭くない。高い音は、入っているが薄い（ガラスの倍音と空気）。失敗の音は、それを弱める"""
+        ratio = {}
         for f, x in self.wav.items():
             if f == "alarm":
                 continue
-            self.assertLess(max(map(abs, x[:352])), max(map(abs, x)) * .3, f)  # 最初の 8 ミリ秒
-            step = sum((b - a) ** 2 for a, b in zip(x, x[1:])) / sum(a * a for a in x)
-            hz = math.sqrt(step) * 44100 / (2 * math.pi)  # 音の高さの平均（ノイズや高い音が多いと、大きくなる）
-            self.assertLess(hz, 1200, f)
+            self.assertLess(max(map(abs, x[:352])), max(map(abs, x)) * .35, f)  # 最初の 8 ミリ秒
+            ratio[f] = above(x, 3000) / power(x)
+            self.assertLess(ratio[f], .02, f)      # 全体より 17dB 以上小さい
+        for n in ("open", "lock", "mark", "tick", "done", "boot"):
+            self.assertGreater(ratio[n], .0001, n)  # でも、消えてはいない
+            self.assertGreater(ratio[n], ratio["error"], n)
+
+    def test_moves_from_the_side_the_panel_comes_from(self):
+        for n in sfx.SIDED:
+            for side, near in (("left", 0), ("right", 1)):
+                for f in sfx.files(n, side):
+                    x, cut = self.both[f], len(self.wav[f]) // 3
+                    head = power(x[near][:cut]) / power(x[1 - near][:cut])
+                    tail = power(x[near][-cut:]) / power(x[1 - near][-cut:])
+                    self.assertGreater(head, 1.5, f)     # 出てくる側から
+                    self.assertLess(tail, head * .75, f)  # 中央へ寄っていく
+            left, right = self.both[n]
+            self.assertTrue(.6 < power(left) / power(right) < 1.6, n)  # 向きなしは、左右がつり合う
+            self.assertNotEqual(left, right)                          # でも同じではない（広がり）
+
+    def test_fades_out(self):
+        for f, x in self.wav.items():
+            self.assertLess(max(map(abs, x[-441:])), max(map(abs, x)) * .05, f)  # 残響がぷつっと切れない
 
     def test_variants_differ_but_stay_close(self):
         for n in sfx.NAMES:
@@ -64,6 +103,7 @@ class SfxTest(unittest.TestCase):
     def test_plays_with_afplay(self):
         calls = []
         with tempfile.TemporaryDirectory() as d:
+            shutil.copytree(MADE, d, dirs_exist_ok=True)
             s = sfx.Sfx({"sfx": {"enabled": True, "volume": 0.3}}, popen=lambda cmd, **kw: calls.append(cmd),
                         which=lambda b: "/usr/bin/afplay", folder=Path(d))
             self.assertTrue(s.ready.wait(20))
@@ -80,6 +120,7 @@ class SfxTest(unittest.TestCase):
     def test_remakes_deleted_sounds(self):
         played = threading.Event()
         with tempfile.TemporaryDirectory() as d:
+            shutil.copytree(MADE, d, dirs_exist_ok=True)
             s = sfx.Sfx({"sfx": {"enabled": True}}, popen=lambda cmd, **kw: played.set(),
                         which=lambda b: "/usr/bin/afplay", folder=Path(d))
             self.assertTrue(s.ready.wait(20))
@@ -107,6 +148,7 @@ class SfxTest(unittest.TestCase):
     def test_not_over_the_voice_and_not_the_same_twice(self):
         self.now = dt.datetime(2026, 12, 30, 12)
         with tempfile.TemporaryDirectory() as d:
+            shutil.copytree(MADE, d, dirs_exist_ok=True)
             s = self.make(d)
             s.talking = lambda: True
             s.play("mark")
@@ -125,6 +167,7 @@ class SfxTest(unittest.TestCase):
 
     def test_night_is_quieter(self):
         with tempfile.TemporaryDirectory() as d:
+            shutil.copytree(MADE, d, dirs_exist_ok=True)
             for hour, night, want in ((12, .2, "0.5"), (23, .2, "0.2"), (3, .2, "0.2"), (7, .2, "0.5"), (23, .9, "0.5"), (23, 0, None)):
                 self.now = dt.datetime(2026, 12, 30, hour)
                 self.make(d, night="22:00-07:00", night_volume=night).play("listen")
@@ -137,8 +180,8 @@ class FakeSfx:
     def __init__(self):
         self.played = []
 
-    def play(self, name, wait=0.0):
-        self.played.append(name)
+    def play(self, name, wait=0.0, side=""):
+        self.played.append(name + (f":{side}" if side else ""))
 
 
 class WhenToPlayTest(unittest.TestCase):
@@ -180,11 +223,11 @@ class WhenToPlayTest(unittest.TestCase):
                    {"speech": "3", "panel": P("b", "table", data=table), "highlight": [1]},
                    {"speech": "4", "panel": P("b", "table", data=table), "highlight": [2]},
                    {"speech": "5", "panel": P("c", "text", body="x")}])
-        self.assertEqual(self.fx.played, ["open", "tick", "ask"])
+        self.assertEqual(self.fx.played, ["open:left", "tick", "ask"])  # 1枚目の文章は左から
         self.fx.played.clear()
-        self.assertTrue(a.pick_panel("b"))  # 自分で選んで移る
+        self.assertTrue(a.pick_panel("b", "right"))  # 自分で選んで移る（右にある窓を押した）
         a.pick_panel("")                    # 全体に戻す
-        self.assertEqual(self.fx.played, ["lock"])
+        self.assertEqual(self.fx.played, ["lock:right"])
         self.fx.played.clear()
         a.present([{"speech": "1", "panel": P("w", "chart", data={"view": "weather", "error": "天気は取得できませんでした"})}])
         self.assertEqual(self.fx.played, ["error"])

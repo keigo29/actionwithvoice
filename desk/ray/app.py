@@ -68,7 +68,7 @@ MARK_GAP = 8.0  # 光らせる所の音は、この秒数に1回まで
 
 
 class _NoSfx:
-    def play(self, name: str, wait: float = 0.0) -> None:
+    def play(self, name: str, wait: float = 0.0, side: str = "") -> None:
         pass
 
 
@@ -947,8 +947,8 @@ class Assistant:
         if self.board_of is self.deck and any(x is sc for x in self.deck) and self.hub.state.get("scene"):
             self.hub.set(**self._board())
 
-    def pick_panel(self, pid: str) -> bool:
-        """画面でパネルを押した：そのパネルに寄せる（空なら全体に戻す）。話している途中なら、話を止めてその場面へ"""
+    def pick_panel(self, pid: str, side: str = "") -> bool:
+        """画面でパネルを押した：そのパネルに寄せる（空なら全体に戻す）。side は、押したパネルのある側。話している途中なら、話を止めてその場面へ"""
         state = self.hub.state.get("state")
         if self.board_of is not self.deck or not self.deck or state not in ("idle", "listening", "speaking") or (state == "speaking" and not pid):
             return False
@@ -963,7 +963,7 @@ class Assistant:
                 self.brain.cancel()
             self.hub.set(state="idle", text="")
         if pid:
-            self.sfx.play("lock")
+            self.sfx.play("lock", side=side)
         self.picked = pid or None
         self.hub.set(**self._play_state(focus=self.picked, ask=self.clock() < self.deepen_until))
         return True
@@ -1068,10 +1068,10 @@ class Assistant:
                 self.deepen_until = self.clock() + ASK_DEEPEN_SEC
                 self._follow_up()
 
-    def _screen(self, kind: str | None) -> None:
+    def _screen(self, kind: str | None, side: str = "") -> None:
         """画面が無い所に出たときだけ、開く音を鳴らす。種類が変わる・閉じるだけなら鳴らさない"""
         if kind and not self.on_screen:
-            self.sfx.play("open")
+            self.sfx.play("open", side=side)
         self.on_screen = kind
 
     def _cue_say(self, name: str) -> None:
@@ -1080,7 +1080,8 @@ class Assistant:
 
     def _cue_scene(self, i: int, kind: str | None) -> None:
         """場面の音：失敗・最初のパネル・同じパネルで光らせる所が変わったとき。次のパネルへ進むだけなら無音"""
-        row = decks.build(self.deck)[i]
+        script = decks.build(self.deck)
+        row = script[i]
         was, self.cued = self.cued, (self.deck, row["focus"], row["highlight"])
         if was[0] is self.deck and was[1:] == self.cued[1:]:  # 写真があとから入った、など
             self.on_screen = kind
@@ -1092,8 +1093,8 @@ class Assistant:
             if self.clock() - self.marked >= MARK_GAP:  # 1文ごとに進む手順でも、同じ間隔で鳴り続けないように
                 self.marked = self.clock()
                 self.sfx.play("tick" if self.deck[i].kind in ("table", "timeline", "steps") else "mark")
-        else:
-            self._screen(kind)
+        else:  # パネルが1つだけの返事は、画面いっぱいに出るので、向きなし
+            self._screen(kind, decks.side(row) if self.board and len(decks.panels(script)) > 1 else "")
 
     def _play(self, start: int, stop: int | None = None, budget: guard.Budget | None = None) -> None:
         """start の場面から順に、読み上げの順番待ちに入れる。budget があれば、その文の数まで

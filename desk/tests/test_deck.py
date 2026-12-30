@@ -419,6 +419,11 @@ class PageTest(unittest.TestCase):
                     self.assertTrue(has("conclusion", "height"))  # 前の窓は、縦も横もなめらかに縮む
                     self.assertTrue(any(m["pseudo"] == "::before" for m in moved))  # 四隅のカギが寄る
                     self.assertLessEqual(max(m["end"] for m in moved), 1100)  # 声を待たせない
+                for row in (*script, {"panel": {"type": "text", "title": "まとめ"}}, {"panel": {"type": "text", "title": "話"}},
+                            {"panel": {"type": "link", "title": "x"}}, {"panel": {"type": "chart", "title": "補足"}}):
+                    for no in (1, 3):  # 効果音の向きは、画面の置き場所と同じ決まり
+                        role = page.evaluate("([s, n]) => panelRole(s, n)", [row, no])
+                        self.assertEqual(deck.side(row, no), role if role in ("left", "right") else "")
                 self.apart(page, 2)
                 self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('.bp.now')).clipPath"), "none")
                 at(4, focus=None)
