@@ -491,7 +491,7 @@ def weather(cfg: dict, params: dict, fetch=None) -> dict:
         try:
             dd = json.loads((fetch or _get)(url))["daily"]
         except Exception as e:  # noqa: BLE001
-            return {"error": f"天気を取れませんでした（{e}）", "place": place, "date": day.isoformat()}
+            return {"error": failed("天気は取得できませんでした", e), "place": place, "date": day.isoformat()}
         days = [{"date": d, "dow": "月火水木金土日"[dt.date.fromisoformat(d).weekday()], "sky": WEATHER_CODES.get(c, ""),
                  "max": round(hi), "min": round(lo), "pop": pp or 0}
                 for d, c, hi, lo, pp in zip(dd["time"], dd["weather_code"], dd["temperature_2m_max"],
@@ -505,7 +505,7 @@ def weather(cfg: dict, params: dict, fetch=None) -> dict:
         raw = (fetch or _get)(url)
         h = json.loads(raw)["hourly"]
     except Exception as e:  # noqa: BLE001 ネットが無くても画面は出す
-        return {"error": f"天気を取れませんでした（{e}）", "place": place, "date": day.isoformat()}
+        return {"error": failed("天気は取得できませんでした", e), "place": place, "date": day.isoformat()}
     hours = [{"time": t[11:16], "temp": round(tp), "pop": pp or 0, "sky": WEATHER_CODES.get(c, "")}
              for t, tp, pp, c in zip(h["time"], h["temperature_2m"], h["precipitation_probability"], h["weather_code"])]
     every = int(params.get("every", 3))
@@ -533,7 +533,7 @@ def diff(root: Path, params: dict, run=subprocess.run) -> dict:
         status = run(["git", "-C", str(repo), "status", "--short", "--branch"],
                      capture_output=True, text=True, timeout=15).stdout
     except Exception as e:  # noqa: BLE001
-        return {"error": f"git を動かせませんでした（{e}）"}
+        return {"error": failed("ファイルの変更は取得できませんでした", e)}
     lines = out.splitlines()
     if not head and lines:
         head, lines = lines[0], lines[1:]
@@ -564,6 +564,16 @@ ALIASES = {"予定": "calendar", "カレンダー": "calendar", "ノート": "no
            "結論": "text", "要点": "text", "対比": "comparison", "workstation": "diagram"}
 
 
+def name_ja(kind: str) -> str:
+    return next((ja for ja, k in ALIASES.items() if k == kind and not ja.isascii()), "この画面")
+
+
+def failed(message: str, e: Exception) -> str:
+    """画面に出すのは、やさしいひとことだけ。くわしい理由（HTTP Error 404 など）はログに残す"""
+    print(f"（{message}：{type(e).__name__}: {e}）")
+    return message
+
+
 def build(kind: str, params: dict, cfg: dict) -> dict:
     kind = ALIASES.get(kind, kind)
     root = Path(cfg["cmd_dir"]).expanduser()
@@ -582,5 +592,7 @@ def build(kind: str, params: dict, cfg: dict) -> dict:
         else:
             return {"kind": "text", "data": {"error": f"知らない種類です：{kind}"}}
     except Exception as e:  # noqa: BLE001 絵が作れなくても話は続ける
-        data = {"error": f"{kind} を作れませんでした（{e}）"}
+        data = {"error": failed(f"{name_ja(kind)}は表示できませんでした", e)}
+    if data.get("error") and not data.get("title"):  # 失敗しても、何のパネルかは分かるように
+        data["title"] = params.get("title") or name_ja(kind)
     return {"kind": kind, "data": data}

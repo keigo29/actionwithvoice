@@ -1,5 +1,7 @@
 """場面データ（台本）と、パネルを並べて残す画面・深掘り（ray/deck.py。2026-12-30）"""
 
+import contextlib
+import io
 import json
 import tempfile
 import time
@@ -260,6 +262,16 @@ class PromptTest(unittest.TestCase):
             self.assertTrue(got[0].startswith(f"@画面 {k}"), got)
 
 
+class ErrorTest(unittest.TestCase):
+    def test_raw_error_stays_in_the_log(self):
+        from ray import visuals
+        out = io.StringIO()
+        with mock.patch.object(visuals, "_get", side_effect=OSError("HTTP Error 404")), contextlib.redirect_stdout(out):
+            v = visuals.build("weather", {}, cfg())
+        self.assertEqual((v["data"]["error"], v["data"]["title"]), ("天気は取得できませんでした", "天気"))
+        self.assertIn("HTTP Error 404", out.getvalue())
+
+
 class ApiTest(unittest.TestCase):
     def test_pick_from_the_page(self):
         got = []
@@ -281,6 +293,12 @@ except ImportError:
 
 @unittest.skipUnless(sync_playwright, "playwright が無い")
 class PageTest(unittest.TestCase):
+    def inside(self, page, n):
+        """どのパネルも、画面の外に切れない"""
+        for i in range(n):
+            box = page.locator(".bp").nth(i).bounding_box()
+            self.assertTrue(box["x"] >= 0 and box["y"] >= 0 and box["x"] + box["width"] <= 1280 and box["y"] + box["height"] <= 800, box)
+
     def test_board_on_the_page(self):
         hub = StateHub()
         srv = serve(hub, 0)
@@ -302,13 +320,33 @@ class PageTest(unittest.TestCase):
                 at(pos)
                 page.wait_for_function(f"document.querySelectorAll('.bp').length === {n}")
                 box = page.locator(".bp.now").bounding_box()
-                self.assertLess(abs(box["x"] + box["width"] / 2 - 640), 4)  # 説明中のパネルが、まん中に来る
+                self.assertTrue(.6 <= box["width"] / 1280 <= .78, box)  # いまのパネルは、画面の幅の 6〜8 割
+                self.assertGreater(box["height"], 400)
+                self.inside(page, n)
+                cap = page.locator("#say").bounding_box()  # 字幕は下の中央で、パネルに重ならない
+                self.assertLess(abs(cap["x"] + cap["width"] / 2 - 640), 2)
+                self.assertGreaterEqual(cap["y"], box["y"] + box["height"])
+                self.assertEqual(page.locator(".nx").is_visible(), pos < 4)  # 次に見るパネルの入口
                 self.assertTrue(page.locator(".dbar").is_hidden())
             at(4, speaking=False)
             page.wait_for_selector(".dbar button")
-            for i in range(4):  # 終わったら、全部が画面に入る
-                box = page.locator(".bp").nth(i).bounding_box()
-                self.assertTrue(box["x"] >= 0 and box["y"] >= 0 and box["x"] + box["width"] <= 1280 and box["y"] + box["height"] <= 800, box)
+            self.inside(page, 4)
+            self.assertFalse(page.locator(".nx").is_visible())
+            # 長い表：光らせる行の前後だけを大きく、全体は小さい一覧で。40行を超えても画面に収まる
+            rows = [[str(i), "x"] for i in range(60)]
+            long = deck.build(deck.from_json([{"speech": "a", "panel": {"id": "t", "type": "text", "body": "a"}},
+                                              {"speech": "b", "highlight": [30], "panel": {"id": "l", "type": "table", "title": "表", "data": {"columns": ["a", "b"], "rows": rows}}}]))
+            hub.set(state="speaking", scene={"kind": "table", "data": {}, "index": 1, "total": 2}, deck={"id": 2, "scenes": long},
+                    play={"deck": 2, "status": ["done", "now"], "focus": "l", "target": "l", "ask": False})
+            page.wait_for_selector(".tmap")
+            self.assertEqual(page.locator(".txc td:first-child").all_inner_texts(), ["28", "29", "30", "31", "32"])
+            self.assertEqual(page.locator(".tmap li").count(), 60)
+            self.assertEqual(page.locator(".pbody.over").count(), 0)
+            step = deck.build(deck.from_json([{"speech": "a", "panel": {"id": "t", "type": "text", "body": "a"}},
+                                              {"speech": "b", "highlight": 1, "panel": {"id": "s", "type": "timeline", "title": "手順", "data": {"view": "steps", "steps": ["量る", "入れる", "待つ"]}}}]))
+            hub.set(deck={"id": 3, "scenes": step}, play={"deck": 3, "status": ["done", "now"], "focus": "s", "target": "s", "ask": False})
+            page.wait_for_selector(".bp.now .step.now")
+            page.wait_for_function("document.querySelector('.bp.now').z >= 1.3")  # 短い中身は、大きい字で出る
             hub.set(scene=None, deck=None, play=None)
             page.wait_for_function("!document.querySelector('.bp')")
             self.assertEqual(errors, [])
