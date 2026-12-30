@@ -193,7 +193,7 @@
   #stage { flex: 1; overflow: auto; padding: 22px max(clamp(28px, 3vw, 64px), calc((100% - 1600px) / 2)) 28px; font-size: clamp(14px, .35vw + 8px, 18px); animation: fade .35s ease; }
   body.zoom header.bar { display: none; }
   body.zoom #stage { font-size: 125%; }
-  /* ---- パネルを空間に広げていく画面（board）。いまのパネルを大きく、済んだパネルをまわりに小さく残す。右は目次。
+  /* ---- パネルを空間に広げていく画面（board）。いまのパネルを大きく、済んだパネルは題と要点だけの札にして、まわりに残す。右は目次。
      置き場所は種類で決まる（結論は左・図や画像は中央・補足は右・年表と手順は下）。少しだけ揺らぎを足す ---- */
   #stage.board { position: relative; overflow: hidden; padding: 0; animation: none; }
   .bp { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
@@ -206,7 +206,7 @@
     background-repeat: no-repeat; opacity: .7; }
   .bp::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .25s ease;
     box-shadow: 0 0 0 1px var(--neon), 0 0 40px color-mix(in srgb, var(--neon) 45%, transparent), 0 24px 64px rgba(0, 0, 0, .28); }
-  .bp.now { z-index: 1; cursor: default; } .bp.gone { visibility: hidden; } #stage.near .bp:not(.now) { opacity: .8; } #stage.near .bp:not(.now):is(:hover, :focus-visible) { opacity: 1; }
+  .bp.now { z-index: 1; cursor: default; } .bp.gone { visibility: hidden; }
   .bp.now::after { opacity: calc(.5 + .5 * var(--voice, 0)); }
   .bp.target:not(.now)::after { opacity: .4; }
   .bp:focus-visible { outline: 2px solid var(--fg); outline-offset: 8px; }
@@ -223,6 +223,12 @@
   /* 字が小さくなりすぎるときは、題と状態だけ */
   .bp .brief { display: none; margin: auto; text-align: center; font: 700 28px/40px var(--font); } .bp.brief .pin { display: none; } .bp.brief .brief { display: block; }
   .bp .brief small { display: block; font: 400 16px/24px var(--font); color: var(--muted); }
+  /* 済んだパネルの札：題と要点1つ。縮小した絵は読めないので出さない */
+  .bp .sum { display: none; font: 400 16px/24px var(--font); } .bp.chip :is(.pin, .lab, .brief) { display: none; } .bp.chip::before { display: none; }
+  .bp.chip .pbody { padding: 12px 16px; height: auto; } .bp.chip .sum { display: block; }
+  .bp .sum .t { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .bp .sum .t b { font-family: var(--font-mono); margin-right: 8px; }
+  .bp .sum .p { font-weight: 700; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; word-break: auto-phrase; }
+  #stage .bp.chip:hover { background: var(--panel2); }
   /* うまく出せなかったパネル：小さく、ひとことだけ */
   .bp .perr { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; font: 400 20px/32px var(--font); } .bp .perr svg { width: 24px; height: 24px; flex: none; color: var(--bad); }
   .bp .perr p { margin: 0; flex: 1; } .bp .perr .sk { flex-basis: 100%; font-size: 16px; line-height: 24px; color: var(--muted); }
@@ -243,7 +249,7 @@
   .bp .diagram svg, body.typing .bp .diagram svg { max-height: calc(var(--fh) - 136px); }
   #stage .bp .diagram { padding: 12px; min-height: 0; } .bp .diagram pre { display: none; } .bp .step { padding-top: 16px; padding-bottom: 16px; } .bp table { width: 100%; }
   /* 字幕：下の中央に、いま話している文だけ */
-  body.board-on header.bar .say { position: fixed; z-index: 3; left: 176px; right: 176px; bottom: var(--base, 80px); height: 104px; margin: 0; display: flex; align-items: center; justify-content: center;
+  body.board-on header.bar .say { position: fixed; z-index: 3; left: var(--capl, 176px); right: var(--capr, 176px); bottom: var(--base, 80px); height: 104px; margin: 0; display: flex; align-items: center; justify-content: center;
     text-align: center; font: 700 28px/40px var(--font); letter-spacing: 0; pointer-events: none; }
   body.board-on header.bar .say.mid { font-size: 20px; line-height: 32px; }
   body.board-on header.bar .say.long { font-size: 16px; line-height: 24px; }
@@ -262,7 +268,7 @@
   @keyframes orbHear { from { transform: scale(.55); opacity: 1; } to { transform: scale(1.12); opacity: 0; } }
   @media (max-width: 900px) {
     body.board-on #orb2 { --size: 72px; bottom: calc(var(--base, 136px) + 16px); left: 16px; }
-    body.board-on header.bar .say { left: 104px; right: 16px; font-size: 20px; line-height: 32px; }
+    body.board-on header.bar .say { font-size: 20px; line-height: 32px; }
   }
   /* 長い表：いまの行の前後だけを大きく。どこを見ているかは「全25行のうち21〜25行」 */
   .txc .more { padding: 12px 14px 0; color: var(--muted); font-size: 16px; font-weight: 600; }
@@ -1971,6 +1977,25 @@ function boardRender(v) {
   return `<h2 class="ttl">${esc(d.title)}</h2><div class="txc"><div class="card"><table><tr>${(d.columns || []).map((c) => `<th>${esc(c)}</th>`).join("")}</tr>
     ${rows.slice(from, to).map((r, i) => tr(r, i + from)).join("")}</table></div><div class="more">全${rows.length}行のうち${from + 1}〜${to}行</div></div>`;
 }
+/* 済んだパネルの札に書く、要点1つ。光らせていた所があればそれを、なければ種類ごとに代表の1つ */
+function panelPoint(sc, v) {
+  const d = v.data, hl = [].concat(d.highlight ?? []), first = (t) => (String(t || "").match(/^[^。\n]+/) || [""])[0].trim();
+  const at = (xs, name) => { const i = hl.find((h) => Number.isInteger(h) && h >= 0 && h < xs.length); return i ?? xs.findIndex((x) => hl.includes(name(x))); };
+  let p = "";
+  if (d.error) return "表示できず";
+  if (v.kind === "text") p = first(d.body || d.text);
+  else if (v.kind === "chart" && Array.isArray(d.labels)) {
+    const vals = d.series?.[0]?.values || []; let i = at(d.labels, String);
+    if (i < 0) i = vals.indexOf(Math.max(...vals.filter((x) => typeof x === "number")));
+    if (i >= 0 && vals[i] != null) p = `${d.labels[i]} ${Number(vals[i]).toLocaleString()}${d.unit || ""}`;
+  } else if (v.kind === "table" && Array.isArray(d.rows)) { const i = at(d.rows, (r) => r[0]); p = i >= 0 ? d.rows[i].slice(0, 2).join(" ") : `全${d.rows.length}行`; }
+  else if (v.kind === "comparison" && Array.isArray(d.items)) { const i = at(d.items, (x) => x.name); p = i >= 0 ? d.items[i].name : d.items.map((x) => x.name).join("／"); }
+  else if (v.kind === "timeline") { const xs = d.items || [], x = xs[Math.max(0, at(xs, (y) => y.time))]; p = x ? [x.time, x.text || x.title].filter(Boolean).join(" ") || String(x) : ""; }
+  else if (v.kind === "steps") p = (d.steps || [])[d.current ?? 0];
+  else if (v.kind === "web") p = first(d.quote);
+  else if (v.kind === "image") p = first(d.body);
+  return String(p || first(sc.subtitle || sc.speech) || "");
+}
 function boardHide() {
   if (BOARD.id === null) return;
   BOARD.els.forEach((el) => el.anim?.cancel());
@@ -1999,9 +2024,9 @@ function boardShow(panels, s) {
     if (!el) {
       el = document.createElement("section");
       el.className = "bp"; el.dataset.panel = id; el.tabIndex = 0; el.setAttribute("role", "group");
-      el.innerHTML = '<div class="lab"></div><div class="pbody"><div class="pin"></div><div class="brief"></div></div>';
+      el.innerHTML = '<div class="lab"></div><div class="pbody"><div class="pin"></div><div class="brief"></div><div class="sum"></div></div>';
       st.insertBefore(el, st.lastChild); BOARD.els.set(id, el);
-      el.lab = el.firstChild; el.body = el.lastChild; el.pin = el.body.firstChild;
+      el.lab = el.firstChild; el.body = el.lastChild; el.pin = el.body.firstChild; el.sum = el.body.lastChild;
       BOARD.ro.observe(el.pin);
     }
     const title = p.sc.panel.title || "", now = id === want, no = String(p.no).padStart(2, "0"), stw = p.st === "done" && p.sc.panel.data?.error ? "err" : p.st, word = ST_WORD[stw];
@@ -2011,7 +2036,8 @@ function boardShow(panels, s) {
     el.role2 = panelRole(p.sc, p.no); el.type = v.kind === "diagram" ? "diagram" : p.sc.panel.type; el.err = !!v.data.error; el.no = p.no;
     const icon = stIcon(stw);
     const lab = now ? `<b>${no}</b><span class="k">${TYPE_LABEL[p.sc.panel.type] || ""}</span><i></i>${icon}<span>${word}</span>` : `<b>${no}</b><span class="t">${esc(title) || word}</span>`;
-    el.body.lastChild.innerHTML = `${esc(title) || no}<small>${word}</small>`;
+    el.body.children[1].innerHTML = `${esc(title) || no}<small>${word}</small>`;
+    el.sum.innerHTML = `<div class="t"><b>${no}</b>${esc(title)}</div><div class="p">${esc(panelPoint(p.sc, v))}</div>`;
     if (el.labKey !== lab) { el.labKey = lab; el.lab.innerHTML = lab; }
     el.classList.toggle("target", id === s.play.target);
     el.classList.toggle("now", now);
@@ -2028,8 +2054,6 @@ function boardShow(panels, s) {
       <b>${String(i + 1).padStart(2, "0")}</b><span class="t">${esc(t.title)}</span><span class="s">${stIcon(t.st)}${ST_WORD[t.st]}</span></button></li>`).join("");
     toc.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
   }
-  const n = $("say").textContent.length;
-  $("say").classList.toggle("mid", n > 48 && n <= 110); $("say").classList.toggle("long", n > 110);
   boardBar(panels, s);
   boardLayout();
 }
@@ -2045,12 +2069,12 @@ function boardBar(panels, s) {  // 深掘りの候補と、ふつうの対話に
     `<button type="button" data-say="${esc(`「${title}」の${c}`)}">${esc(c)}</button>`).join("") : '<button type="button" data-say="そこ詳しく">詳しく</button>'}
     ${s.play.focus ? '<button type="button" class="back" data-whole="1">全体を見る</button>' : ""}<button type="button" class="back" data-say="通常の対話に戻る">通常の対話に戻る</button>`;
 }
-const Z_MAX = { diagram: 1.3, image: 1.3, chart: 1.6, text: 2 };  // 字の拡大の上限。図や画像は幅いっぱいに広がるので、題の字だけの話
+const Z_MAX = { diagram: 1.3, image: 1.3, chart: 1.8, text: 2.2 };  // 字の拡大の上限。図や画像は幅いっぱいに広がるので、題の字だけの話
 function boardFit(el, w, h, min) {  // 中身を、枠（w×h まで）に入るいちばん大きい字にする。中身が短ければ枠の高さも縮める（min まで）
   const sig = `${w}x${h}x${min}`;
   if (el.fit === sig && el.fitH === el.pin.offsetHeight) return;
-  el.classList.remove("brief");
-  const zs = el.err ? [1] : [2.2, 2, 1.8, 1.6, 1.45, 1.3, 1.15, 1, .9, .8, .7].filter((z) => z <= (Z_MAX[el.type] || 2.2));
+  el.classList.remove("brief", "chip");
+  const zs = el.err ? [1] : [2.6, 2.4, 2.2, 2, 1.8, 1.6, 1.45, 1.3, 1.15, 1, .9, .8, .7].filter((z) => z <= (Z_MAX[el.type] || 2.6));
   const wide = (x) => x.scrollWidth > x.clientWidth + 1;
   let need = 0;
   for (const z of zs) {
@@ -2081,33 +2105,45 @@ function boardPlace(el, x, y, k, labw) {
   const from = was ? { transform: `translate(${was.x}px, ${was.y}px) scale(${was.w / (el.fw / el.z)})` }
     : { transform: `translate(${x + w * .3}px, ${y + h * .3}px) scale(${s * .4})`, opacity: 0 };  // はじめて出るとき：その場所で開く
   el.anim = el.animate([from, { transform: to }], { duration: MOVE_MS, easing: EASE });
-  el.lab.animate([{ opacity: 0 }, { opacity: 0, offset: .6 }, { opacity: 1 }], { duration: MOVE_MS });
+  for (const x of [el.lab, el.sum]) x.animate([{ opacity: 0 }, { opacity: 0, offset: .6 }, { opacity: 1 }], { duration: MOVE_MS });
 }
-/* 済んだパネルの置き場所：いまのパネルのまわりの空きに、重ならないように。種類ごとの場所に近い所から選ぶ */
+/* 済んだパネルの札の置き場所：いまのパネルのまわりの空きに、重ならないように。種類ごとの場所に近い所から選ぶ */
+const CHIP_MIN = 160, CHIP_MAX = 240;
 function boardAround(past, area, cur) {
-  const G = 16, LAB = 32, R = area.x + area.w, B = area.y + area.h;  // area・cur は札の高さも入れた四角
+  if (!past.length) return;
+  const G = 16, R = area.x + area.w, B = area.y + area.h;  // cur は枠の上の札の高さも入れた四角
   const bands = [{ x: area.x, y: area.y, w: cur.x - G - area.x, h: area.h }, { x: cur.x + cur.w + G, y: area.y, w: R - cur.x - cur.w - G, h: area.h },
     { x: cur.x, y: area.y, w: cur.w, h: cur.y - G - area.y }, { x: cur.x, y: cur.y + cur.h + G, w: cur.w, h: B - cur.y - cur.h - G }];
-  let slots = [], sw = 224;
-  for (; sw >= 80; sw -= 8) {
-    slots = [];
-    for (const b of bands) {
-      const ch = sw * .6 + LAB, c = Math.floor((b.w + G) / (sw + G)), r = Math.floor((b.h + G) / (ch + G));
-      for (let i = 0; i < c * r; i++) slots.push({ x: b.x + (i % c) * (b.w + G) / c, y: b.y + Math.floor(i / c) * (b.h + G) / r, w: (b.w + G) / c - G, h: (b.h + G) / r - G });
-    }
-    if (slots.length >= past.length) break;
+  const side = Math.max(bands[0].w, bands[1].w), sw = Math.floor(side >= CHIP_MIN ? Math.min(CHIP_MAX, side) : 200);
+  let ch = 0;
+  for (const el of past) {
+    el.classList.remove("brief", "gone"); el.classList.add("chip"); el.body.classList.remove("over");
+    el.w = Math.round(sw * (.94 + .06 * wobble(el.dataset.panel, 1)));
+    el.style.width = el.w + "px"; el.style.height = "auto"; el.z = 1; el.fw = el.w; el.fit = "";
+    el.fh = el.offsetHeight; ch = Math.max(ch, el.fh);
   }
-  sw = Math.max(80, sw);
+  const slots = [];
+  for (const b of bands) {
+    const c = Math.floor((b.w + G) / (sw + G)), r = Math.floor((b.h + G) / (ch + G));
+    for (let i = 0; i < c * r; i++) slots.push({ x: b.x + (i % c) * (b.w + G) / c, y: b.y + Math.floor(i / c) * (b.h + G) / r, w: (b.w + G) / c - G, h: (b.h + G) / r - G });
+  }
   const show = slots.length ? past.slice(-slots.length) : [];  // 入りきらなければ古いものから隠す（目次からは選べる）
-  past.forEach((el) => { if (!show.includes(el)) { el.classList.add("gone"); el.at = ""; } });
+  past.forEach((el) => { if (!show.includes(el)) { el.classList.add("gone"); el.at = ""; el.was = null; } });
   for (const el of show) {
     const [hx, hy] = ROLE_AT[el.role2], id = el.dataset.panel;
     const far = (t) => Math.hypot((t.x + t.w / 2 - area.x) / area.w - hx, (t.y + t.h / 2 - area.y) / area.h - hy);
     const t = slots.reduce((a, b) => (far(b) < far(a) ? b : a));
     slots.splice(slots.indexOf(t), 1);
-    const k = Math.min(sw / el.fw, sw * .6 / el.fh) * (.88 + .12 * wobble(id, 1)), w = el.fw * k, h = el.fh * k + LAB;
-    boardPlace(el, t.x + (t.w - w) * (.2 + .6 * wobble(id, 2)), t.y + LAB + (t.h - h) * (.2 + .6 * wobble(id, 3)), k, Math.max(w, Math.min(sw, t.w)));
+    boardPlace(el, t.x + (t.w - el.fw) * wobble(id, 2), t.y + (t.h - el.fh) * (.2 + .6 * wobble(id, 3)), 1, el.fw);
   }
+}
+/* 字幕：いまのパネルの真下（中心をそろえる）。円と重ならない幅にして、長い文は字を小さくする */
+function boardCaption(cx, W, narrow) {
+  const l = narrow ? 104 : 192, half = Math.max(160, Math.min(cx - l, W - 24 - cx)), box = $("stagewrap").style, say = $("say");
+  const left = narrow ? l : Math.max(l, cx - half), w = narrow ? W - l - 16 : half * 2, n = say.textContent.length;
+  box.setProperty("--capl", left + "px"); box.setProperty("--capr", W - left - w + "px");
+  const big = narrow ? 0 : Math.floor(w / 28) * 2 - 2, mid = Math.floor(w / 20) * 3 - 3;
+  say.classList.toggle("mid", n > big && n <= mid); say.classList.toggle("long", n > mid);
 }
 function boardLayout() {
   const st = $("stage"), W = st.clientWidth, H0 = st.clientHeight;
@@ -2120,15 +2156,22 @@ function boardLayout() {
   const low = base + Math.max(112, bar.hidden ? 0 : bar.offsetHeight + 32);  // 字幕と深掘りの場所
   if (BOARD.now) {
     const top = narrow ? 72 : 8, area = { x: PAD, y: top, w: W - PAD * 2 - (narrow ? 0 : TOC + PAD), h: H0 - top - low };
-    const room = Math.max(160, area.h - LAB), size = (el) => el.err ? Math.min(ERR_W, area.w) : Math.round(Math.min(area.w, narrow ? W : W * ((el.role2 === "center" || el.role2 === "bottom" ? .58 : .6) + .015 * wobble(el.dataset.panel, 4))));
-    for (const el of els) boardFit(el, size(el), room, el.err ? 0 : room * .55);
+    const room = Math.max(160, area.h - LAB), past = els.filter((el) => el !== BOARD.now);
+    // 幅は画面の約 2/3（補足は小さめ）。済んだパネルの札が1列入るすき間は、必ず残す
+    const size = (el) => el.err ? Math.min(ERR_W, area.w) : Math.round(narrow ? area.w
+      : Math.min(area.w - CHIP_MIN - 16, W * ((el.role2 === "right" ? .56 : .66) + .015 * wobble(el.dataset.panel, 4))));
+    boardFit(BOARD.now, size(BOARD.now), room, BOARD.now.err ? 0 : room * .62);
     const el = BOARD.now, id = el.dataset.panel, free = area.w - el.fw, [hx] = ROLE_AT[el.role2];
-    const x = area.x + (hx === .5 ? free / 2 : hx ? free - Math.min(free, 16) * wobble(id, 5) : Math.min(free, 16) * wobble(id, 5));
+    // 中央は、画面そのもののまん中（右端は目次の手前まで）。片側に札の列が入る
+    const mid = Math.min(free, Math.max(0, (W - el.fw) / 2 - area.x));
+    const x = area.x + (hx === .5 ? (free - mid < CHIP_MIN + 16 && mid < CHIP_MIN + 16 ? free : mid) : hx ? free - Math.min(free, 16) * wobble(id, 5) : Math.min(8, free) * wobble(id, 5));
     const y = area.y + LAB + (room - el.fh) * (el.role2 === "bottom" ? 1 : .3 + .3 * wobble(id, 6));
     boardPlace(el, x, y, 1, el.fw);
-    boardAround(els.filter((e) => e !== el), area, { x, y: y - LAB, w: el.fw, h: el.fh + LAB });
+    boardCaption(x + el.fw / 2, W, narrow);
+    boardAround(past, area, { x, y: y - LAB, w: el.fw, h: el.fh + LAB });
     return;
   }
+  boardCaption(W / 2, W, narrow);
   // 全体：画面いっぱいに、同じ高さの段で並べる。結論・補足が先、年表や手順は下の段
   const n = els.length, order = ["left", "center", "right", "bottom"], H = H0 - 8 - low;
   const list = [...els].sort((a, b) => order.indexOf(a.role2) - order.indexOf(b.role2) || a.no - b.no);
@@ -2678,7 +2721,7 @@ function apply(s) {
     lastScene = "timer";
   } else if (bp) {
     tvKey = ""; lastScene = "board";
-    $("page").textContent = `${s.scene.index + 1} / ${s.scene.total}`;
+    $("page").textContent = "";  // 進み具合は目次で見る（場面の数とパネルの数がずれて見えないように）
     boardShow(bp, s);
   } else if (on && !LIVE.on && s.scene) {
     tvKey = "";

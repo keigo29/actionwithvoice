@@ -366,17 +366,24 @@ class PageTest(unittest.TestCase):
                 at(pos)
                 page.wait_for_function(f"document.querySelectorAll('.bp').length === {n}")
                 box = page.locator(".bp.now").bounding_box()
-                self.assertTrue(.57 <= box["width"] / 1280 <= .66, box)  # いまのパネルは、画面の幅の約6割
+                self.assertTrue(.62 <= box["width"] / 1280 <= .69, box)  # いまのパネルは、画面の幅の約3分の2
                 self.apart(page, n)
                 self.inside(page, n)
-                cap = page.locator("#say").bounding_box()  # 字幕は下の中央で、パネルに重ならない
-                self.assertLess(abs(cap["x"] + cap["width"] / 2 - 640), 2)
+                cap = page.locator("#say").bounding_box()  # 字幕はパネルの真下で、中心がそろう
+                self.assertLess(abs(cap["x"] + cap["width"] / 2 - box["x"] - box["width"] / 2), 2)
+                self.assertEqual(page.locator("#page").inner_text(), "")
+                for k in range(page.locator(".bp.chip").count()):  # 済んだパネルは、題と要点の札
+                    chip = page.locator(".bp.chip").nth(k)
+                    self.assertGreaterEqual(chip.bounding_box()["width"], 150)
+                    self.assertTrue(chip.locator(".p").inner_text())
+                    self.assertFalse(chip.locator(".pin").is_visible())
                 self.assertGreaterEqual(cap["y"], box["y"] + box["height"])
                 rows = page.locator(".toc button").all_inner_texts()  # 目次：全部のパネルの番号・題・状態
                 self.assertEqual(len(rows), 4)
                 self.assertIn("説明中", rows[n - 1])
                 self.assertEqual(sum("次" in r.split("\n")[-1] for r in rows), 1 if n < 4 else 0)
                 self.assertTrue(page.locator(".dbar").is_hidden())
+            self.assertEqual(page.locator('.bp[data-panel="caffeine"] .p').inner_text(), "水出し 15mg")
             at(4, speaking=False)
             page.wait_for_selector(".dbar button")
             self.inside(page, 4)
