@@ -167,6 +167,10 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(kagglerun.parse_status("???"), "unknown")
 
     def test_missing_cli(self):
+        with mock.patch("ray.kagglerun.shutil.which", side_effect=lambda n, path=None: "/venv/bin/kaggle" if path else None):
+            run = mock.Mock(return_value=mock.Mock(returncode=0, stdout="ok", stderr=""))
+            self.assertEqual(kagglerun.kaggle(["quota"], run=run), "ok")  # .venv の中のコマンドも探す
+            self.assertEqual(run.call_args[0][0][0], "/venv/bin/kaggle")
         with mock.patch("ray.kagglerun.shutil.which", return_value=None):
             with self.assertRaises(kagglerun.KaggleError) as e:
                 kagglerun.kaggle(["quota"])

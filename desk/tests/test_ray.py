@@ -49,7 +49,7 @@ class BrainTest(unittest.TestCase):
         self.assertTrue((brain.SELF_DIR / "desk" / "ray" / "brain.py").exists())
         c = cfg()
         c["self_improve"]["enabled"] = False
-        self.assertNotIn("--add-dir", brain.build_command(c))
+        self.assertNotIn(me, brain.build_command(c))
 
     def test_build_command_can_use_defaults_and_mcp(self):
         c = cfg()

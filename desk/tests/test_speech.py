@@ -242,6 +242,14 @@ class VoicevoxTest(unittest.TestCase):
             threading.Event().wait(.1)
         self.assertEqual(self.events.count(["open", "-g", "-a", "VOICEVOX"]), 1)
 
+    def test_restarts_app_just_after_boot(self):
+        """パソコンを起動して1分以内でも、立ち上げ直す（GitHub のテストで見つかった。2026-12-27）"""
+        import time
+        from unittest import mock
+        real, base = time.monotonic, time.monotonic()
+        with mock.patch("ray.speech.time.monotonic", lambda: real() - base):
+            self.test_restarts_app_when_it_quits_later()
+
 
 if __name__ == "__main__":
     unittest.main()

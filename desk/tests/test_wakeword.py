@@ -12,6 +12,7 @@ from ray import kagglerun, wakeword
 from tests.test_intent import make_cfg
 
 HAS_NUMPY = importlib.util.find_spec("numpy") is not None
+HAS_ORT = importlib.util.find_spec("onnxruntime") is not None
 
 
 class ClipJobsTest(unittest.TestCase):
@@ -31,7 +32,7 @@ class ClipJobsTest(unittest.TestCase):
         self.assertEqual(wakeword.neg_text("変な名前"), "変な名前")
 
 
-@unittest.skipUnless(HAS_NUMPY, "numpy が無い（CI）")
+@unittest.skipUnless(HAS_NUMPY and HAS_ORT, "numpy か onnxruntime が無い（CI）")
 class CheckOnnxTest(unittest.TestCase):
     def test_rejects_missing_big_and_broken(self):
         with tempfile.TemporaryDirectory() as d:

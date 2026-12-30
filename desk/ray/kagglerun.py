@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -59,7 +60,8 @@ class KaggleError(RuntimeError):
 
 # ------------------------------------------------------------ Kaggle のコマンド
 def kaggle(args: list[str], run=subprocess.run, timeout: float = 300) -> str:
-    exe = shutil.which("kaggle")
+    # Ray は .venv/bin/python で直に動くので、同じ .venv に入れた kaggle は PATH に無い（2026-12-30：朝のコンペ探しが毎回だめだった）
+    exe = shutil.which("kaggle") or shutil.which("kaggle", path=str(Path(sys.prefix) / "bin"))
     if not exe:
         raise KaggleError("kaggle コマンドがありません（pip install kaggle のあと kaggle auth login）")
     try:

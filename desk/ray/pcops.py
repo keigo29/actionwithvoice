@@ -15,6 +15,14 @@ import urllib.request
 from pathlib import Path
 
 VSCODE_RE = re.compile(r"vs ?code|visual studio code|(?:vs|ブイエス|ヴイエス|v s) ?(?:コード|code)", re.I)
+STORAGE_RE = re.compile(
+    r"容量|ストレージ|ディスク(?:の空き|使用量|容量)?|空き容量|大きいファイル|巨大なファイル"
+    r"|(?:重い|思い(?=ファイル|フォルダ)|でかい)の?(?:ファイル|フォルダ|データ)"  # 声の聞き取りでは「重い」が「思い」になる
+    r"|(?:不要|いらなそう|使ってない).{0,12}(?:ファイル|データ)|(?:ファイル|データ).{0,12}(?:不要|いらなそう|使ってない)", re.I)
+FILEOPS_RE = re.compile(
+    r"(?:ファイル|フォルダ|ディレクトリ).{0,12}(?:作|書|編集|変更|上書き|移動|整理|名前|削除|消|コピー|複製|開)|"
+    r"(?:作|書|編集|変更|上書き|移動|整理|名前|削除|消|コピー|複製).{0,12}(?:ファイル|フォルダ|ディレクトリ)|"
+    r"(?:パソコン|PC)(?:内|ない|の中).{0,10}(?:ファイル|フォルダ)", re.I)
 BROWSER_RE = re.compile(
     r"ブラウザー?[でをに]|(?:サイト|ホームページ|ウェブページ|webページ)(?:を開|を操作|で操作|にアクセス|に入力|でログイン)"
     r"|の(?:ホームページ|ウェブページ|webページ|ページ|サイト)を(?:開|出|表示|見せ)"
@@ -53,6 +61,20 @@ VS Code の操作
 - Ray と RayChat 以外のプロジェクトの commit と push、コマンドの実行は「確認です。」で聞いてから
 """
 
+STORAGE_PROMPT = """
+パソコン内のファイルを調べたり操作したりする頼み
+- この Mac の保存領域の合計・使用中・空きを、読み取り専用のシステム情報から確認する
+- オペレーターが大きいファイルや不要そうなファイルを尋ねたら、ホームフォルダ内を読み取り専用で調べ、容量の大きい順に場所・容量・更新時期を示す
+- 調査範囲はホームフォルダ内に限る。ライブラリ・隠しフォルダ・クラウド同期先は、明示された場合だけ確認する
+- デスクトップとダウンロードも、ファイルの読み書き・作成・整理の対象にできる
+- 依頼された対象だけを操作する。指定が曖昧なら場所や名前を確認する
+- ファイル名に鍵・パスワード・認証情報らしい語があれば、中身を開かず候補にも出さない
+- 鍵・パスワード・認証情報らしいファイルは、読む・書く・移動・削除をしない
+- 既存ファイルの削除・移動・名前変更・上書きは、作業前に対象と操作を伝えて確認を取り、返事を待つ
+- 削除は対象をひとつずつ明示して確認する。確認後も対象以外は変更しない
+- 「不要そう」は推測なので、用途を断定せず、確認候補として説明する
+"""
+
 
 # ログインしないと中身が読めないサイトの URL（2026-12-22：Instagram のリールは WebFetch では読めない）：ブラウザで開いて読む
 LOGIN_URL_RE = re.compile(r"https?://(?:[\w-]+\.)*(?:instagram\.com|threads\.(?:net|com)|facebook\.com|fb\.watch"
@@ -68,9 +90,10 @@ LOGIN_URL_NOTE = """（ログインの要るサイトの URL。Cmd を探す前�
 
 
 def wanted(cfg: dict, text: str) -> set[str]:
-    """この頼みで要る操作（"browser"・"vscode"）"""
+    """この頼みで要る操作（"browser"・"vscode"・"storage"）"""
     text = text.split("（今の質問）\n")[-1]  # 前のやり取りの言葉では決めない
-    found = (("browser", BROWSER_RE), ("browser", LOGIN_URL_RE), ("vscode", VSCODE_RE))
+    found = (("browser", BROWSER_RE), ("browser", LOGIN_URL_RE), ("vscode", VSCODE_RE),
+             ("storage", STORAGE_RE), ("storage", FILEOPS_RE))
     return {name for name, rx in found if cfg.get(name, {}).get("enabled", True) and rx.search(text)}
 
 
@@ -123,7 +146,7 @@ CODEX_BROWSER_NOTE = """
 
 def codex_wanted(cfg: dict, ops: set[str]) -> bool:
     """この操作を、Claude の前に Codex で試すか（[browser] codex = false で Claude だけ）"""
-    return "browser" in ops and cfg.get("browser", {}).get("codex", True)
+    return bool(ops & {"browser", "storage"}) and cfg.get("browser", {}).get("codex", True)
 
 
 def output_args(cfg: dict) -> list[str]:
@@ -135,6 +158,9 @@ def output_args(cfg: dict) -> list[str]:
 
 def codex_args(cfg: dict, ops: set[str]) -> tuple[str, list[str]]:
     """codex exec に足すもの：（指示の文, -c の引数）。ブラウザだけ（VS Code は Claude のまま）"""
+    if "storage" in ops and "browser" not in ops:
+        prompt, _, _, _ = command_args(cfg, {"storage"})
+        return prompt, []
     if "mail" in ops:  # メールの下書き：宛先を調べるためのウェブ検索だけを足す（ブラウザの道具は載せない）
         from .mail import PROMPT
         return PROMPT, ["-c", 'web_search="live"']
@@ -176,6 +202,13 @@ def command_args(cfg: dict, ops: set[str]) -> tuple[str, list[str], list[str], l
             prompt += VSCODE_PROMPT.format(dir=d)
             deny += [f"{tool}(/{d}/**/.env*)" for tool in ("Read", "Edit", "Write")]
             extra += ["--add-dir", str(d)]
+    if "storage" in ops:
+        prompt += STORAGE_PROMPT
+        allow.append("Bash(df:*)")
+        allow.append("Bash(du:*)")
+        allow.append("Bash(find:*)")
+        # find は消す・ほかのコマンドを動かすこともできる。探すだけにする（消すのは、確認のあとに別のコマンドで）
+        deny += [f"Bash(find * {x}*)" for x in ("-delete", "-exec", "-ok", "-fprint", "-fls")]
     return prompt, allow, deny, extra
 
 

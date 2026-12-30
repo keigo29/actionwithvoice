@@ -181,6 +181,10 @@ class AssistantTest(unittest.TestCase):
         a.face_tick()
         a.handle_text("顔チェックをやめて")
         self.assertFalse(a.face_due())
+        a.face_next = None
+        a.face_tick()
+        self.assertFalse(a.finish_face({"auto": True, "error": "camera"})["measured"])
+        self.assertFalse(a.face_due())  # カメラが使えないときは、休む
         a.cfg["face"]["auto"], a.face_next = False, None
         self.assertFalse(a.face_due())
 
@@ -210,7 +214,7 @@ class AssistantTest(unittest.TestCase):
         t = a.face_timer
         if t:
             t.join(2)
-        self.assertIn("画面から返事がありません", self.said[0])
+        self.assertIn("窓から返事がありません", self.said[0])
 
     def test_needs_screen_and_model(self):
         a = self.make(ready=False)
@@ -243,6 +247,8 @@ class SafeTierTest(unittest.TestCase):
                             everything=[], on_text=None, cut_by="")
         self.assertIsNone(brain._stage_safe_cmd(turn("今朝の心拍どうだった？")))
         self.assertEqual(asked, [])
+        self.assertIsNone(brain._stage_safe_cmd(turn("体重70キロって記録して")))  # 無料枠は書けない（2026-12-29）
+        self.assertEqual(asked, [])
         brain._stage_safe_cmd(turn("体重の推移は？"))
         self.assertEqual(len(asked), 1)  # ほかの記録は、これまでどおり
 
@@ -261,6 +267,8 @@ class HttpTest(unittest.TestCase):
         self.addCleanup(srv.shutdown)
         url = f"http://127.0.0.1:{srv.server_address[1]}/api/face"
         body = json.dumps({"id": 1, "samples": samples(64, sec=60)}).encode()  # いちばん長いとき
+        with urllib.request.urlopen(url.replace("/api/face", "/face"), timeout=5) as r:  # RayIsland が開くページ
+            self.assertIn("EventSource", r.read().decode())
         head = {"Content-Type": "application/json", "X-Ray": "1"}
         with urllib.request.urlopen(urllib.request.Request(url, body, head), timeout=5) as r:
             self.assertTrue(json.load(r)["ok"])

@@ -356,8 +356,10 @@ class Actions:
         day = dt.date.fromisoformat(s["date"])
         rel = day.strftime("%Y/%m/%d") + "/デイリー.md"
         path = root / rel
+        if not path.is_file() and day <= self.now().date():
+            self.ensure_daily(day)  # 朝のまとめが無かった日は、まだ無い（2026-12-29：AI に回り、書かずに「記録しました」と答えた）
         if not path.is_file():
-            return None  # デイリーがまだ無い：作るのは Claude に任せる（テンプレの形で作るため）
+            return None  # 作れなかった（テンプレートが無いなど）：Claude に任せる
         self.pull(root)
         text = path.read_text(encoding="utf-8")
         lines = [l for l in s["lines"] if l not in text.split("\n")]

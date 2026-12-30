@@ -18,6 +18,7 @@ from . import actions, deck as decks, facecheck, intent, progress, cmdlog, guard
 from .audio import MIN_SEC, duration, save_wav
 from .brain import RESET_RE, Result, classify_reply, describe_denied, is_confirm
 
+MOOD_FIX_SEC = 60  # 気分を記録してから、言い直しを受ける秒数
 SOURCE_SHOTS = 3  # 調べたページの一覧で写真を撮る数（1件 数秒かかるので上位だけ）
 
 CONFIRMED_PROMPT = "はい、さきほど確認した操作を実行してください。終わったら結果を短く教えてください。"
@@ -211,6 +212,7 @@ class Assistant:
         self.routine = None                  # Ray から声をかける係（routine.Routine）。「今日は静かに」に使う
         self.restart = None                  # Ray を起動し直す関数。None なら使わない（サーバーの Ray など）
         self.expect: tuple[str, float] | None = None  # Ray から聞いたことへの答えを待っている（mood / sleep, 締め切り）
+        self.mood_until = 0.0  # 気分を記録したあと、この時刻までは「4ね」を言い直しとして受ける
         self.driver = None    # 操作モードの係（drive.Driver）。机の Ray だけ
         self.dictator = None  # 声で書く係（dictate.Dictator）。机の Ray だけ
         self.live = None  # カメラモードの係（live.LiveDesk）。画面があるときだけ
@@ -499,10 +501,25 @@ class Assistant:
         if self.clock() > until:
             return None
         if kind == "mood":
-            return routine.mood_phrase(question)
+            phrase = routine.mood_phrase(question)
+            if phrase:
+                self.mood_until = self.clock() + MOOD_FIX_SEC
+            return phrase
         if kind == "sleep":
             return routine.sleep_phrase(question, self.cfg["cmd_dir"], self.actions.now())
         return None
+
+    def _mood_fixed(self, question: str) -> str | None:
+        """気分を記録したすぐあとの言い直し（2026-12-30：「4ね」が雑談に回り、間違えた5が残った）。前の行を消して、記録の頼みに直す"""
+        until, self.mood_until = self.mood_until, 0.0
+        n = routine.mood_fix(question) if self.clock() < until else None
+        last = self.actions.last
+        if n is None or not last or not last[1].startswith("- 気分 "):
+            return None
+        if last[1] != f"- 気分 {n}/5":
+            self.actions.undo()
+        self.mood_until = self.clock() + MOOD_FIX_SEC
+        return f"気分は{n}って記録して"
 
     # --- 中身 ---
     def handle_audio(self, frames: bytes, gen: int | None = None, listen: bool = False) -> None:
@@ -604,6 +621,11 @@ class Assistant:
             if phrase:
                 print(f"（聞いたことへの答えとして記録します：{phrase}）")
                 question = phrase  # 下の「決まった頼みごと」で記録する（書けなければ Claude へ）
+        elif self.mood_until and not self.awaiting_confirm:
+            phrase = self._mood_fixed(question)
+            if phrase:
+                print(f"（気分の言い直しとして記録します：{phrase}）")
+                question = phrase
         if self.alarm_ringing() and alarm_mod.STOP_RE.match(question.strip()):
             self.stop_alarm()
             return self._local(question, "アラームを止めました")
@@ -1328,7 +1350,7 @@ class Assistant:
         self.hub.set(face={"on": True, "id": fid, "sec": sec})
         return answer
 
-    # 自動の顔チェック（2026-12-27）：言わなくても、画面の前に顔が10秒続けて映れば測る。声は出さず、画面にだけ出す
+    # 自動の顔チェック（2026-12-27）：言わなくても、Mac の前に顔が10秒続けて映れば測る。声は出さず、結果を小さく出すだけ
     FACE_RETRY_MIN = 10  # 測れなかったとき、次に試すまでの分
 
     def face_due(self) -> bool:
@@ -1364,6 +1386,11 @@ class Assistant:
     def _face_auto(self, d: dict) -> dict:
         """自動で測っている画面から：{"auto", "samples"}（途中の確かめは "look"）か {"auto", "cancel"}"""
         now = self.actions.now()
+        if d.get("error"):
+            code = d["error"] if d["error"] in facecheck.WHY else "bad"
+            print(f"（自動の顔チェック：測れませんでした。{facecheck.WHY[code]}）")
+            self._face_rest(now + (dt.timedelta(hours=1) if code == "camera" else dt.timedelta(minutes=self.FACE_RETRY_MIN)))
+            return {"ok": True, "measured": False}
         if d.get("cancel"):
             self._face_rest(now + dt.timedelta(hours=float(self.cfg["face"].get("every_hours", 3))))
             return {"ok": True, "cancel": True}

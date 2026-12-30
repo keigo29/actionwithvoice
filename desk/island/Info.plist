@@ -9,6 +9,7 @@
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSCameraUsageDescription</key><string>顔チェックで、顔の色のわずかな変化から心拍数を測ります。映像は残さず、外にも送りません。</string>
   <key>LSUIElement</key><true/>
 </dict>
 </plist>

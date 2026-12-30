@@ -1184,7 +1184,7 @@ class HybridBrain:
         学習に使わない無料枠に「ウェブの頼みか・開くアドレス・操作が要るか」を聞き、開けば済むならふだんの Chrome で開くだけにする"""
         if t.confirmed:
             return None
-        ops = pcops.wanted(self.cfg, t.text) & {"browser"}
+        ops = pcops.wanted(self.cfg, t.text) & {"browser", "storage"}
         text = t.text
         login_url = bool(pcops.LOGIN_URL_RE.search(text))
         if login_url:
@@ -1208,11 +1208,12 @@ class HybridBrain:
                     text = f"{text}\n（入り口のページの候補：{p.url}）"
         if t.tried_cmd or not self._codex_cmd_ready() or not pcops.codex_wanted(self.cfg, ops):
             return None
-        try:
-            pcops.start_browser(self.cfg)
-        except Exception as e:  # noqa: BLE001 開けなければ Claude に任せる
-            print(f"Ray 専用の Chrome を開けませんでした：{e}")
-            return None
+        if "browser" in ops:
+            try:
+                pcops.start_browser(self.cfg)
+            except Exception as e:  # noqa: BLE001 開けなければ Claude に任せる
+                print(f"Ray 専用の Chrome を開けませんでした：{e}")
+                return None
         t.tried_cmd, t.cut_by = True, "codex"
         return self._ask_codex(text, t.on_text, t.everything, why="browser", where="cmd", ops=ops)
 
@@ -1418,6 +1419,8 @@ class HybridBrain:
             return None
         if AFFORD_RE.search(tidy(t.text).strip()):
             return None  # 「〇〇を買う予算はある？」は値段・貯金・目標を合わせて計算する：Codex のほうが確か（無料枠は引き算を間違えた）
+        if WRITE_CMD_RE.search(t.text):
+            return None  # 無料枠は書けない：書いていないのに「記録しました」と答えた（2026-12-29）
         if facecheck.TOPIC_RE.search(t.text):
             return None  # 顔チェックの結果は、学習しない段でも無料枠には渡さない（2026-12-26）
         data, files = self._cmd_reading(t)
