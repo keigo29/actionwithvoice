@@ -24,18 +24,18 @@ MARK = "@待ち"  # 頭脳が「これから AI を起こす」と知らせる�
 FIRST = 20.0  # 黙ったまま、この秒数たったら、いま何をしているかを言う
 AGAIN = 30.0  # そのあと、さらにこれだけ黙っていたら、もうひとこと
 MAX_SAYS = 2
-STILL = "まだ調べています。"
+STILL = "確認中です。"
 LONGER = "もう少しかかります。"
 
 # AI を起こすときのひとこと：頼みの中身で変える（上から順に見る）
 REPLY_RE = re.compile(r"^(?:はい|うん|ええ|お願い(?:します)?|いいよ|いいです|OK|オッケー|おけ|どうぞ|許可(?:する|します)?|進めて|それで|\d+)[。！!、\s]*$", re.I)
 CONNECTING_RULES = (
-    (REPLY_RE, "わかりました。"),  # 「はい」などの返事（言い返さない）
+    (REPLY_RE, "承知しました。"),  # 「はい」などの返事（言い返さない）
     (re.compile(r"予定|スケジュール|カレンダー|家計|お金|支出|収入|残高|やること|タスク|リマインダー|日記|筋トレ|メモ"), "確認します。"),
     (re.compile(r"コード|プログラム|バグ|テスト|関数|スクリプト|実装|リファクタ|レビュー|コミット|エラー|ファイル|フォルダ|"
                 r"パイソン|python|直して|作って|書いて|足して", re.I), "見てみます。"),
     (re.compile(r"調べ|検索|ウェブ|ネット|ニュース|最新|いま|今日|明日|天気|値段|価格|相場|営業|どこ|いつ"), "調べてみます。"),
-    (re.compile(r"(?<!教え)(?<!説明し)て(?:ください|下さい|くれる|くれ|ほしい|欲しい)?[。！!\s]*$"), "やってみます。"),  # 「〜して」の頼み
+    (re.compile(r"(?<!教え)(?<!説明し)て(?:ください|下さい|くれる|くれ|ほしい|欲しい)?[。！!\s]*$"), "承知しました。"),  # 「〜して」の頼み
 )
 CONNECTING_ELSE = "少々お待ちください。"
 
@@ -70,7 +70,7 @@ def connecting(request: str, who: str = "") -> str:
     """AI を起こすときに言うひとこと（頭に MARK［AI の名前］をつける：app が見分けて、待ち時間を数えはじめる）
     言い返せる頼みなら「明日の予定ですね。確認します。」、できなければ「確認します。」だけ"""
     say = next((s for rule, s in CONNECTING_RULES if rule.search(request or "")), CONNECTING_ELSE)
-    head = "" if say == "わかりました。" else echo(request)
+    head = "" if REPLY_RE.search(request or "") else echo(request)
     name = NAMES.get(who, who)
     return MARK + (f"[{name}]" if name else "") + (f"{head}ですね。" if head else "") + say
 

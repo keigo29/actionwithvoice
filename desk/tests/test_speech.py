@@ -118,6 +118,25 @@ class LipsyncTest(unittest.TestCase):
         threading.Event().wait(.2)
         self.assertEqual(len([e for e in self.events if e[0] == "afplay"]), 1)  # 次の文は鳴らさない
 
+    def test_waits_for_the_sound_and_tells_when_talking(self):
+        """効果音が終わるまで声は始まらない。声が出ている間は voicing で分かる（止めたら、すぐ消える）"""
+        ring, hold = threading.Event(), threading.Event()
+        s = self.make(hold=hold)
+        s.hold = lambda: 0.0 if ring.is_set() else 0.02
+        s.say("一つ目。")
+        threading.Event().wait(.15)
+        self.assertNotIn("afplay", [e[0] for e in self.events])
+        self.assertFalse(s.voicing)
+        ring.set()
+        for _ in range(100):
+            if any(e[0] == "afplay" for e in self.events):
+                break
+            threading.Event().wait(.02)
+        self.assertIn("afplay", [e[0] for e in self.events])
+        self.assertTrue(s.voicing)
+        s.stop()
+        self.assertFalse(s.voicing)
+
     def test_without_on_voice_speaks_directly(self):
         said = []
 

@@ -427,7 +427,13 @@ def quit_now(exit_=os._exit) -> None:
     exit_(0)
 
 
-def screen_controls(speaker, brain, spawn=None) -> dict:
+def join_sound(speaker, sfx) -> None:
+    """声と効果音を重ねない：声の間は鳴らさず、音が終わるまで声を待たせる"""
+    sfx.talking = lambda: bool(getattr(speaker, "voicing", False))
+    speaker.hold = sfx.left
+
+
+def screen_controls(speaker, brain, spawn=None, sfx=None) -> dict:
     """画面の「再起動」「停止」。画面へ返事を返してから動く。2回押されても1回だけ"""
     once = threading.Lock()
     steps = [speaker.stop, brain.cancel, lambda: cmdlog.SYNC.flush(force=True)]
@@ -438,7 +444,12 @@ def screen_controls(speaker, brain, spawn=None) -> dict:
         if once.acquire(blocking=False):
             (spawn or (lambda f: threading.Timer(0.3, f).start()))(lambda: leave(steps, then))
 
-    return {"restart": lambda: later(restart), "quit": lambda: later(quit_now)}
+    def end() -> None:
+        if sfx:
+            sfx.play("quit")  # afplay は別のプロセスなので、Ray が終わっても最後まで鳴る
+        quit_now()
+
+    return {"restart": lambda: later(restart), "quit": lambda: later(end)}
 
 
 def run(cfg: dict, use_ui: bool) -> None:
@@ -456,6 +467,7 @@ def run(cfg: dict, use_ui: bool) -> None:
     voice_no = iter(range(1, 10**9))
     speaker = Speaker(cfg, on_voice=lambda env, step: hub.set(voice={"id": next(voice_no), "step": step, "env": env}))
     sfx = Sfx(cfg)
+    join_sound(speaker, sfx)
     brain = make_brain(cfg)
     assistant = Assistant(cfg, brain, speaker, hub, sfx=sfx)
     assistant.restart = restart
@@ -499,7 +511,7 @@ def run(cfg: dict, use_ui: bool) -> None:
             typed.tasks = Tasks(ray_home(cfg) / "tasks")  # 頼みごとの記録
             local = {"ask": typed.ask, "stop": typed.stop, "log": talk.since, "brains": getattr(brain, "choices", None), "chats": typed.chats,
                      "tasks": typed.tasks, "views": Views(cfg), "push": typed.push,
-                     **screen_controls(speaker, brain)}
+                     **screen_controls(speaker, brain, sfx=sfx)}
             if cfg["live"].get("enabled", True):  # 「カメラで見て」：画面が Gemini Live につなぐ
                 from .live import LiveDesk
                 from .live import engine_of, speaker_of
@@ -528,6 +540,7 @@ def run(cfg: dict, use_ui: bool) -> None:
                 vision.start_face()
             assistant.vision = vision
             local["face"] = assistant.finish_face
+            local["present"], local["retry"] = assistant.pick_panel, assistant.retry_panel
             if vision is not None and cfg["face"].get("enabled", True) and cfg["face"].get("auto", True):
                 assistant.face_watch()  # 言わなくても、画面の前に顔が映れば測る
             local["gesture"] = lambda on: assistant.set_gesture(on, quiet=True)
@@ -656,6 +669,8 @@ def run(cfg: dict, use_ui: bool) -> None:
         try:
             listener.join()
         except KeyboardInterrupt:
+            speaker.stop()
+            sfx.play("quit")
             print("おしまい")
 
 
@@ -793,10 +808,67 @@ def wake_cli(cfg: dict, a) -> int:
     return 0
 
 
+def present(cfg: dict, path: Path, quiet: bool = False, hold: bool = True) -> int:
+    """台本の JSON を1つ再生する（画面の確かめ・手で書いた台本）。Ray が動いていれば、別の番号で画面を開く"""
+    from . import deck
+    try:
+        raw = path.expanduser().read_text(encoding="utf-8")
+        deck.from_json(raw)
+    except (OSError, ValueError) as e:
+        print(f"台本を再生できません：{e}")
+        return 1
+
+    class Reader:
+        """--quiet・声の無い所：読む長さだけ待って、画面を進める"""
+        halt = threading.Event()
+
+        def say(self, t, on_start=None):
+            on_start and on_start()
+            self.halt.clear()
+            self.halt.wait(min(6.0, .8 + len(t) * .12))
+        def stop(self): self.halt.set()
+        def wait(self, timeout=None): return True
+
+    hub = StateHub()
+    hub.set(theme=cfg["ui"].get("theme", "blueprint"))
+    ids = iter(range(1, 10**9))
+    speaker = Reader() if quiet or not shutil.which("say") else Speaker(
+        cfg, on_voice=lambda env, step: hub.set(voice={"id": next(ids), "step": step, "env": env}))
+    sfx = None
+    if isinstance(speaker, Speaker):
+        sfx = Sfx(cfg)
+        join_sound(speaker, sfx)
+    assistant = Assistant(cfg, None, speaker, hub, log=lambda *x, **kw: None, sfx=sfx)
+
+    def ask(text: str) -> None:  # 画面のボタン：頭がいないので、戻ることだけできる
+        if deck.BACK_RE.match(text):
+            assistant._to_talk(text)
+        else:
+            hub.set(state="idle", text="台本の再生だけなので、答えは作りません。ふだんの Ray で聞いてください", play=dict(hub.state.get("play") or {}, ask=False, focus=None))
+
+    server = serve(hub, 0, local={"ask": ask, "stop": lambda: None, "present": assistant.pick_panel, "retry": assistant.retry_panel})
+    url = f"http://localhost:{server.server_address[1]}/"
+    print(f"画面：{url}（Ctrl+C で終わる）")
+    if hold and cfg["ui"].get("open_browser"):
+        open_page(url, cfg["ui"].get("browser", ""))
+        time.sleep(2)  # 画面が開くのを待つ
+    try:
+        assistant.present(raw)
+        while hold:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        speaker.stop()
+        server.shutdown()
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="ray", description="デスク常駐型の音声アシスタント")
     p.add_argument("--config", help="設定ファイル（既定：desk/config.toml）")
     p.add_argument("--text", nargs="+", help="マイクを使わずに、この文で1回だけ聞く")
+    p.add_argument("--present", metavar="FILE", help="場面データ（台本の JSON）を、画面と声で再生する。AI は呼ばない（例：examples/present.json）")
     p.add_argument("--check", action="store_true", help="準備ができているか確かめる")
     p.add_argument("--no-ui", action="store_true", help="状態の画面を出さない")
     p.add_argument("--quiet", action="store_true", help="--text のとき読み上げない")
@@ -872,6 +944,8 @@ def main(argv=None) -> int:
         if a.intent_check:
             print(intent.check_report(cfg, a.days or 14))
         return 0
+    if a.present:
+        return present(cfg, Path(a.present), quiet=a.quiet)
     if a.text:
         class Silent:
             def say(self, t, on_start=None): on_start and on_start()

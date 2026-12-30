@@ -51,7 +51,7 @@ class Scene:
 
 
 # 書き崩れた画面の指示：「@workout {…}」「@クロード workout {…}。話す文」（Codex が書いた）。知っている種類のときだけ直す
-KNOWN = ("calendar|note|todos|habits|body|kakei|workout|weather|diff|web|sources|table|steps|calc|confirm|text|diagram|chart")
+KNOWN = ("calendar|note|todos|habits|body|kakei|workout|weather|diff|web|sources|table|steps|calc|confirm|text|diagram|chart|image|link|timeline|comparison")
 _LOOSE_RE = re.compile(r"^\s*[@＠]\s*(?:画面|screen|クロード|claude)?\s*(" + KNOWN + r")\s*(\{.*)$", re.I)
 
 

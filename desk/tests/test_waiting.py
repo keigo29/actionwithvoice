@@ -44,8 +44,8 @@ class SpokenTest(unittest.TestCase):
                  "最新のニュースを調べて": "最新のニュースですね。調べてみます。",
                  "rayを再起動": "少々お待ちください。",  # 英字は言い返さない
                  "10秒のタイムを設定": "少々お待ちください。",  # 「〜を〜する」の形は言い返さない
-                 "はい": "わかりました。", "2": "わかりました。",  # 返事は言い返さない
-                 "ピンチズームできないようにして": "やってみます。"}
+                 "はい": "承知しました。", "2": "承知しました。",  # 返事は言い返さない
+                 "ピンチズームできないようにして": "承知しました。"}
         for q, want in cases.items():
             self.assertTrue(waiting.connecting(q).endswith(want), q)
             if "ですね" not in want:
@@ -125,7 +125,7 @@ class WaitingTest(unittest.TestCase):
         w, log = waiter(first=0.1, again=10)
         w.begin("クロード")
         w.begin("コーデックス")  # 上限などで別の AI に回った
-        self.assertTrue(until(lambda: ("say", "コーデックスに接続しています。まだ調べています。") in log), log)
+        self.assertTrue(until(lambda: ("say", "コーデックスに接続しています。確認中です。") in log), log)
         w.end()
 
     def test_voice_resets_the_silence(self):

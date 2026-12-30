@@ -7,6 +7,10 @@ work_timeout = 1800          # Claude・Codex が答えたあとは、この秒�
 auto_continue = true         # 長い返事も「続き」「次」を待たずに最後まで話して見せる（キーで止まる）。false で6文で止める
 share_answers = true          # 頭（Groq・Gemini・Claude・Codex）が切り替わっても話を引き継ぐ。Claude の答えも、持ち主のデータらしいものがなければ無料枠に渡す（false で渡さない）
 
+[present]
+enabled = true               # 説明のパネルを画面に残して並べ、話しているパネルに寄せる（false で1場面ずつ）
+ask = true                   # パネルが2つ以上の説明の終わりに「深掘りしますか？」と聞く
+
 [self_improve]
 enabled = true               # 頼まれたら Ray が自分のコード（このリポジトリ）を書きかえてよい。コミット・push は確認してから
 dir = ""                     # 空ならこのリポジトリ
@@ -261,9 +265,11 @@ ocr = true            # 部品が少ない窓（絵・PDF）では、Mac の中�
 candidates = ["tier:cloudflare:@cf/openai/gpt-oss-120b", "codex", "claude"]
 
 [sfx]
-enabled = true               # 起動・画面を開く／閉じる・聞き取り開始・聞き取れたときの効果音
+enabled = true               # 起動・終了・聞き取り開始・完了・失敗などの効果音。false で全部消える（タイマーのアラームも）
 volume = 0.5                 # 0〜1
-pitch = 0.5                  # 音の高さ。1 で元の高さ、0.5 で1オクターブ下。小さいほど低い
+pitch = 0.5                  # 音の高さ。小さいほど低い（1 で1オクターブ上）
+night = "22:00-07:00"        # この時間だけ、下の音量まで下げる（"" でいつも同じ音量）
+night_volume = 0.25          # 0 にすると、夜は効果音なし
 
 # Codex CLI（brew install --cask codex して codex login）。Claude より先に受ける（Claude は最終手段）
 # コードの話は Ray のリポジトリで、Cmd の作業・お金・予定・メモ・体調の話は Cmd のクローンで作業する

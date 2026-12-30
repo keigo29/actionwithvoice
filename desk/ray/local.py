@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import facecheck, hours, intent, mail, news, pcops, progress, quickweb, recall, screenlog, sushida, visuals, waiting
-from .brain import SCREEN_LITE, Result, classify_reply
+from .brain import LITE_MULTI, SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .codex import CodexBrain, is_limit
 from .freetier import FreeTierBrain
@@ -150,7 +150,7 @@ def screen_lite(cfg: dict, data: str = "") -> str:
     """説明や手順に画面（手順・表・図）をつける決まり。チャットでは、図・表をチャットの中に出す（話す文の数の決まりは使わない）"""
     if data or not cfg.get("ui", {}).get("enabled", True):
         return ""
-    return SCREEN_LITE.replace(LITE_SPEECH, CHAT_LITE_BODY) if chatting() else SCREEN_LITE
+    return SCREEN_LITE.replace(LITE_SPEECH, CHAT_LITE_BODY).replace(LITE_MULTI + "\n", "") if chatting() else SCREEN_LITE
 
 
 LOCAL_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま日本語で読み上げられます。
@@ -678,6 +678,7 @@ class Turn:
     pick_intent: dict = field(default_factory=dict)  # 段階2：ルールで決まらず、モデルの当てで振り分けた（intent.pickup）
     cut_by: str = "local"   # 止められたときに、だれの番だったか
     reading: tuple | None = None  # Ray が Cmd から先に読んだもの（_cmd_reading）。学習に使わない段と Codex で使い回す
+    inside: bool = False  # 持ち主のデータの画面の深掘り（題だけでは持ち主の話と分からないので、印で外に出さない）
     heard: str = ""  # 動画の URL：音声を Mac で文字にしたもの（Codex がだめなら Claude にも渡す）
 
 
@@ -725,6 +726,8 @@ class HybridBrain:
         self.history: list[tuple[str, str, str]] = []  # (質問, 答え, 答えた頭脳)
         self.unseen: list[tuple[str, str]] = []         # Claude がまだ知らない、ほかで答えたやり取り
         self.cut = threading.Event()
+        self.inside_next = False  # 次の頼みは、持ち主のデータの画面の深掘り（Assistant が入れる）。Codex と Claude だけに渡す
+        self.inside_texts: set[str] = set()  # その頼みの文（あとの話で、外に渡すやり取りから外す）
         self.pick = ""       # チャットで選んだ頭（auto・groq などの無料枠の名前・gemini・claude）。Assistant.chatting が入れる
         self.pick_note = ""  # 選んだ頭で答えなかった理由（チャットの吹き出しの下に出す）
         self.last_intent: dict = {}  # 直前の頼みで、モデルの当てで振り分けたか（記録に intent_pick として残す）
@@ -1040,12 +1043,17 @@ class HybridBrain:
     def _turn(self, text: str, on_text: Callable[[str], None], confirmed: bool) -> "Turn":
         cmd_dir = self.cfg["cmd_dir"]
         t = Turn(text=text, on_text=on_text, confirmed=confirmed)
+        t.inside, self.inside_next = self.inside_next, False
+        if t.inside:
+            self.inside_texts.add(text)
         t.everything = [(q, a) for q, a, _ in self.history]
         # 外（Gemini・無料枠）に渡すのは、Claude と Cmd の Codex が答えたもの（お金・予定などを含みうる）を除いたやり取りだけ
         # 持ち主の話かもしれない頼み（maybe_owner）も、だれが答えたかによらず渡さない（2026-12-12）
         t.outside_ok = [(q, a) for q, a, by in self.history if self._share_ok(q, a, by)]
         t.private = maybe_owner(text, cmd_dir)  # 持ち主の話かもしれない：外の段（無料枠・Gemini・検索）を飛ばす
         t.mine = personal(text)  # 自分・身近な人・体などの話：学習しない無料枠に回せるかを見るのにも使う
+        if t.inside:
+            t.private = t.mine = True
         t.pick = self.pick if chatting() else ""
         if confirmed:
             return t
@@ -1081,6 +1089,8 @@ class HybridBrain:
         Claude と Cmd の Codex の答えは Cmd を読んでいるので、答えにも持ち主のデータらしいものがないときだけ渡す。
         頭が切り替わっても話が続くように（2026-12-14。share_answers = false で、前のように渡さない）"""
         cmd_dir = self.cfg["cmd_dir"]
+        if q in getattr(self, "inside_texts", ()):
+            return False
         if maybe_owner(q, cmd_dir) or intent.kept_inside(self.cfg, q):  # 段階2でモデルがお金・予定などと当てた問いも
             return False
         if by in ("claude", "codex_cmd"):
@@ -1273,7 +1283,7 @@ class HybridBrain:
     def _stage_code(self, t: "Turn") -> Result | None:
         """コードの話（と、Codex の問いかけへの返事）は、Claude より先に Codex（Ray のフォルダ）へ。
         渡すのは外に出してよいやり取りだけ（Ray のフォルダの Codex には持ち主のデータを渡さない）"""
-        if not self.use_codex or t.confirmed or t.reply or not (
+        if not self.use_codex or t.confirmed or t.reply or t.inside or not (
                 is_code(t.text) or continues_claude(self.history, t.text, by="codex")):
             return None
         t.cut_by = "codex"
@@ -1299,7 +1309,7 @@ class HybridBrain:
     def _stage_light(self, t: "Turn") -> Result | None:
         """軽い段：天気・持ち主の話（学習しない段だけ）・体調（設定したときだけ）・調べもの・あいさつや一般知識
         持ち主の話かもしれないもの（t.private）は、学習しうる外の段（無料枠・Gemini・検索）に渡さない"""
-        if t.reply or t.confirmed:
+        if t.reply or t.confirmed or t.inside:
             return None
         text, on_text, cmd_dir = t.text, t.on_text, self.cfg["cmd_dir"]
         t.cut_by = "local"
@@ -1403,7 +1413,7 @@ class HybridBrain:
         画面のログの話は Codex へ。答えられない（「@クロード」）ときも Codex へ"""
         c = self.cfg.get("free", {})
         safe = self.free.no_training() if c.get("enabled", True) and c.get("cmd", True) else []
-        if (not safe or t.tried_cmd or t.confirmed or t.reply or t.screen_asked
+        if (not safe or t.tried_cmd or t.confirmed or t.reply or t.screen_asked or getattr(t, "inside", False)
                 or not (t.private or t.mine) or self.cut.is_set()):
             return None
         if AFFORD_RE.search(tidy(t.text).strip()):
