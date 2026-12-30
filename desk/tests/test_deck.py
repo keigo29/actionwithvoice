@@ -381,6 +381,54 @@ class PageTest(unittest.TestCase):
                 self.assertTrue(p["x"] + p["width"] <= q["x"] or q["x"] + q["width"] <= p["x"]
                                 or p["y"] + p["height"] <= q["y"] or q["y"] + q["height"] <= p["y"], (p, q))
 
+    def test_windows_move_on_the_page(self):
+        """窓は、開く・縮む・消えるときに動き、終わると決まった場所に残る。動きを減らす設定なら動かない"""
+        hub = StateHub()
+        srv = serve(hub, 0)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        script = deck.build(deck.from_json(EXAMPLE.read_text(encoding="utf-8")))
+        def at(pos, focus="same"):
+            hub.set(state="speaking", scene={"kind": "text", "data": {}, "index": pos, "total": 5}, deck={"id": 1, "scenes": script},
+                    play={"deck": 1, "status": deck.statuses(5, pos, pos, True), "focus": script[pos]["focus"] if focus == "same" else focus, "target": script[pos]["focus"], "ask": False})
+        # 動いたものを全部覚えておく（途中の絵の早い遅いに左右されない）
+        spy = """(() => { window.moved = []; const f = Element.prototype.animate; Element.prototype.animate = function (k, o) {
+          if (this.closest('#stage')) moved.push({ panel: this.dataset.panel || '', keys: Object.keys(k[0]), pseudo: o.pseudoElement || '', end: (o.delay || 0) + o.duration }); return f.call(this, k, o); }; })()"""
+        with sync_playwright() as p:
+            b = p.chromium.launch(executable_path=CHROMIUM if Path(CHROMIUM).exists() else None)
+            for calm in (False, True):
+                page = b.new_page(viewport={"width": 1920, "height": 1080}, reduced_motion="reduce" if calm else "no-preference")
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.add_init_script(spy)
+                hub.set(scene=None, deck=None, play=None)
+                page.goto(f"http://127.0.0.1:{srv.server_address[1]}/", wait_until="domcontentloaded")
+                at(0)
+                page.wait_for_selector('.bp.now[data-panel="conclusion"]')
+                at(1)
+                page.wait_for_selector('.bp.now[data-panel="caffeine"]')
+                page.wait_for_selector('.bp.win[data-panel="conclusion"]')
+                still = "document.getAnimations().filter((a) => a.effect.target?.closest?.('#stage')).length === 0"
+                page.wait_for_function(still)
+                moved = page.evaluate("moved")
+                if calm:
+                    self.assertEqual(moved, [])
+                else:
+                    has = lambda panel, key: any(m["panel"] == panel and key in m["keys"] for m in moved)
+                    self.assertTrue(has("caffeine", "clipPath"))  # 新しい窓は開く
+                    self.assertTrue(has("conclusion", "height"))  # 前の窓は、縦も横もなめらかに縮む
+                    self.assertTrue(any(m["pseudo"] == "::before" for m in moved))  # 四隅のカギが寄る
+                    self.assertLessEqual(max(m["end"] for m in moved), 1100)  # 声を待たせない
+                self.apart(page, 2)
+                self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('.bp.now')).clipPath"), "none")
+                at(4, focus=None)
+                page.wait_for_function("!document.querySelector('.bp.now')")
+                page.wait_for_function(still)
+                self.apart(page, 4)
+                self.assertEqual(errors, [])
+                page.close()
+            b.close()
+
     def test_board_on_the_page(self):
         hub = StateHub()
         srv = serve(hub, 0)

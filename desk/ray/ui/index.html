@@ -1928,7 +1928,7 @@ function setStage(on) {
 /* ---------- パネルを並べて残す画面 ----------
    Ray が台本（s.deck）と再生の状態（s.play）を送ってくる。まだ話していない場面は出さず、話した場面のパネルを残して並べ、
    説明中のパネル（s.play.focus）を大きい枠に、ほかを横の棚に置く。focus が無ければ全部を同じ大きさで並べる。パネルが1つだけの返事は、これまでの画面のまま */
-const BOARD = { id: null, els: new Map(), now: null, focus: null, raf: 0, ro: null };
+const BOARD = { id: null, els: new Map(), now: null, focus: null, raf: 0, ro: null, turn: false, step: 0 };
 const ST_ICON = { held: '<path d="M9 5v14M15 5v14"/>', now: '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
   done: '<path d="M20 6 9 17l-5-5"/>', next: '<path d="m9 18 6-6-6-6"/>', todo: '<circle cx="12" cy="12" r="9"/>', err: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>' };
 const PLAY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v16l14-8z"/></svg>';
@@ -2051,7 +2051,7 @@ function boardShow(panels, s) {
     BOARD.ro = new ResizeObserver(() => { if (!BOARD.raf) BOARD.raf = requestAnimationFrame(() => { BOARD.raf = 0; boardLayout(); }); });  // 図や写真があとから入って、高さが変わる
     BOARD.ro.observe(st);
   }
-  const want = panels.has(s.play.focus) ? s.play.focus : null;
+  const want = panels.has(s.play.focus) ? s.play.focus : null, turn = first || want !== BOARD.focus || panels.size !== BOARD.els.size;
   for (const [id, p] of panels) {
     let el = BOARD.els.get(id);
     if (!el) {
@@ -2065,7 +2065,8 @@ function boardShow(panels, s) {
     const title = p.sc.panel.title || "", now = id === want, no = String(p.no).padStart(2, "0"), stw = p.st === "done" && p.sc.panel.data?.error ? "err" : p.st, word = ST_WORD[stw];
     el.setAttribute("aria-label", `${p.no}番：${title}（${word}）`);
     const v = panelData(p.sc), key = JSON.stringify(v);
-    if (el.key !== key) { el.key = key; el.fit = ""; el.pin.innerHTML = boardRender(v); }
+    if (el.key !== key) { const again = !!el.key && now; el.key = key; el.fit = ""; el.pin.innerHTML = boardRender(v);
+      if (again && !calm()) el.pin.querySelectorAll('.hl, .step.now, .col[style*="--hi"] .vbar').forEach((x) => x.animate([{ opacity: .2 }, { opacity: 1 }], { duration: 450, easing: "ease-out" })); }  // 同じパネルで光らせる所だけ変わった
     el.role2 = panelRole(p.sc, p.no); el.type = v.kind === "diagram" ? "diagram" : p.sc.panel.type; el.err = !!v.data.error; el.no = p.no;
     el.body.children[1].innerHTML = `${esc(title) || no}<small>${word}</small>`;
     el.sum.innerHTML = `<div class="t"><b>${no}</b>${esc(title)}</div><div class="p">${esc(panelPoint(p.sc, v))}</div>`;
@@ -2089,7 +2090,7 @@ function boardShow(panels, s) {
     toc.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
   }
   boardBar(panels, s);
-  boardLayout();
+  BOARD.turn = turn; BOARD.step = 0; boardLayout(); BOARD.turn = false;
 }
 function boardBar(panels, s) {  // 深掘りの候補と、ふつうの対話に戻るボタン（話し終えたあとだけ）
   const bar = $("stage").querySelector(".dbar"), p = panels.get(s.play.focus || s.play.target);
@@ -2098,6 +2099,7 @@ function boardBar(panels, s) {  // 深掘りの候補と、ふつうの対話に
   if (bar.key === key) return;
   bar.key = key; bar.hidden = !on;
   document.body.classList.toggle("board-ask", on);
+  if (on) fadeIn([bar], 150);
   const title = p?.sc.panel.title;
   bar.innerHTML = !on ? "" : `${s.play.resume ? `<button type="button" class="go" data-say="続きから話す">${PLAY_ICON}続きから話す</button>` : ""}<span>${title ? `「${esc(title)}」を` : ""}深掘りしますか？</span>${title ? (p.sc.panel.data?.error ? [] : p.sc.deepen_candidates).map((c) =>
     `<button type="button" data-say="${esc(`「${title}」の${c}`)}">${esc(c)}</button>`).join("") : '<button type="button" data-say="そこ詳しく">詳しく</button>'}
@@ -2123,24 +2125,57 @@ function boardFit(el, w, h, min) {  // 中身を、枠（w×h まで）に入る
   el.body.classList.toggle("over", over);
   el.fit = sig; el.fitH = el.pin.offsetHeight; el.small = over || el.z < .8;
   const mark = over ? el.querySelector(".hl, .step.now") : null;
-  if (mark) { const r = el.offsetHeight / (el.getBoundingClientRect().height || 1);
-    el.body.scrollTop += (mark.getBoundingClientRect().top - el.body.getBoundingClientRect().top) * r - el.body.clientHeight / 2; }
+  if (mark) { const r = el.offsetWidth / (el.getBoundingClientRect().width || 1);
+    el.body.scrollTop += (mark.getBoundingClientRect().top - el.body.getBoundingClientRect().top) * r - el.fh / el.z / 2; }
 }
+const chipH = (el) => el.body.offsetHeight + 2;  // 札・小窓の高さ。枠は動いている途中かもしれないので、中身から測る（2 は線）
 /* 置く・動かす。前に見えていた場所と大きさから、いまの場所へ寄せていく（中身の折り返しが変わっても、見た目はつながる） */
 function boardPlace(el, x, y, k, labw) {
   const s = k * el.z, to = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${s.toFixed(4)})`, key = to + el.style.width + el.style.height;
   el.classList.remove("gone");
   el.lab.style.width = labw + "px";
   if (el.at === key) return;
-  el.at = key; el.anim?.cancel(); el.anim = null;
+  const form = ["win", "chip", "brief"].find((c) => el.classList.contains(c)) || "full", turned = el.form && el.form !== form;
+  el.at = key; el.form = form; el.anim?.cancel(); el.anim = null;
   el.style.setProperty("--z", s.toFixed(3));  // カギの線は、字の拡大に関係なく同じ太さ
   el.style.transform = to; el.lab.style.transform = `scale(${(1 / s).toFixed(4)})`;
   if (calm()) return;
-  const w = el.fw * k, h = el.fh * k, was = el.was;
-  const from = was ? { transform: `translate(${was.x}px, ${was.y}px) scale(${was.w / (el.fw / el.z)})` }
-    : { transform: `translate(${x + w * .3}px, ${y + h * .3}px) scale(${s * .4})`, opacity: 0 };  // はじめて出るとき：その場所で開く
-  el.anim = el.animate([from, { transform: to }], { duration: MOVE_MS, easing: EASE });
-  for (const x of [el.lab, el.sum, el.mini]) x.animate([{ opacity: 0 }, { opacity: 0, offset: .6 }, { opacity: 1 }], { duration: MOVE_MS });
+  const was = el.was, opt = { duration: MOVE_MS, easing: EASE, fill: "backwards", delay: BOARD.turn ? Math.min(6, BOARD.step++) * 50 : 0 };  // 場面が変わったときだけ、1枚ずつ少しずらす
+  if (!was) return boardOpen(el, opt.delay);
+  const z0 = was.w / (el.fw / el.z);
+  el.anim = el.animate([{ transform: `translate(${was.x}px, ${was.y}px) scale(${z0})`, height: was.h / z0 + "px" }, { transform: to, height: el.fh / el.z + "px" }], opt);
+  if (!turned) return;  // 形が変わらず動くだけなら、中身は消さない
+  for (const x of [el.lab, el.sum, el.mini]) x.animate([{ opacity: 0 }, { opacity: 0, offset: .4 }, { opacity: 1 }], opt);
+  if (form === "win") boardGrow(el.mini.querySelectorAll(".bars i"), opt.delay + 300);
+  if (el === BOARD.now) boardLock(el, 300);
+}
+/* 窓の動き：開く＝横の線が伸びてから上下に開く／閉じる＝縮んで消える／いまのパネル＝四隅のカギが外から寄る。どれも行き過ぎない */
+function boardOpen(el, delay) {
+  el.animate([{ clipPath: "inset(49.7% 50%)", easing: EASE }, { clipPath: "inset(49.7% -16px)", offset: .35, easing: EASE }, { clipPath: "inset(-64px)" }], { duration: MOVE_MS, delay, fill: "backwards" });
+  const css = getComputedStyle(el), line = css.getPropertyValue("--copper").trim() || css.getPropertyValue("--neon").trim();
+  if (line) el.animate([{ backgroundColor: line }, { backgroundColor: line, offset: .75 }, { backgroundColor: css.backgroundColor }], { duration: MOVE_MS * .4, delay, fill: "backwards" });  // はじめの線は、目立つ色で
+  if (el !== BOARD.now) return;
+  boardLock(el, delay + 300);
+  // 中身は上から順に。声が先に進むので、全部で1秒以内に出しきる
+  const parts = [...el.pin.querySelectorAll("h2, .ptext, .pimg, tr, .step, .tline li, .cmp .col, .hbars > *, .perr")];
+  parts.forEach((x, i) => x.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 300, delay: delay + 300 + Math.min(i, 8) * 40, easing: "ease-out", fill: "backwards" }));
+  boardGrow(el.pin.querySelectorAll(".vbar"), delay + 350);
+  el.pin.querySelectorAll(".vlabel").forEach((x) => x.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: delay + 700, fill: "backwards" }));
+}
+function boardGrow(bars, delay) {
+  bars.forEach((x, i) => { x.style.transformOrigin = "50% 100%";
+    x.animate([{ transform: "scaleY(0)" }, { transform: "none" }], { duration: 400, delay: delay + 150 * i / bars.length, easing: EASE, fill: "backwards" }); });
+}
+function boardLock(el, delay) {
+  el.animate([{ inset: "calc(-24px / var(--z, 1))", opacity: 0 }, { inset: "calc(-5px / var(--z, 1))", opacity: .7 }], { duration: 400, delay, easing: EASE, fill: "backwards", pseudoElement: "::before" });
+}
+function boardGone(el) {
+  const was = el.was, z = was && was.w / el.fw;
+  el.classList.add("gone"); el.at = ""; el.was = null; el.form = "";
+  if (!was || el.fw < 50 || calm()) return;
+  el.anim?.cancel();
+  const at = (k) => `translate(${was.x + was.w * (1 - k) / 2}px, ${was.y + was.h * (1 - k) / 2}px) scale(${z * k})`;
+  el.anim = el.animate([{ transform: at(1), opacity: 1, visibility: "visible" }, { transform: at(.9), opacity: 0, visibility: "visible" }], { duration: LEAVE_MS, easing: "ease-out" });
 }
 /* 済んだパネルの札の置き場所：いまのパネルのまわりの空きに、重ならないように。種類ごとの場所に近い所から選ぶ */
 const CHIP_MIN = 160, CHIP_MAX = 240, WIDE = 1600, WIN_MIN = 220, WIN_MAX = 380;  // WIDE：これより広い画面だけ、小窓と散らした全体にする
@@ -2155,7 +2190,7 @@ function boardAround(past, area, cur) {
     el.classList.remove("brief", "gone", "win"); el.classList.add("chip"); el.body.classList.remove("over");
     el.w = Math.round(sw * (.94 + .06 * wobble(el.dataset.panel, 1)));
     el.style.width = el.w + "px"; el.style.height = "auto"; el.z = 1; el.fw = el.w; el.fit = "";
-    el.fh = el.offsetHeight; ch = Math.max(ch, el.fh);
+    el.fh = chipH(el); ch = Math.max(ch, el.fh);
   }
   const slots = [];
   for (const b of bands) {
@@ -2163,7 +2198,7 @@ function boardAround(past, area, cur) {
     for (let i = 0; i < c * r; i++) slots.push({ x: b.x + (i % c) * (b.w + G) / c, y: b.y + Math.floor(i / c) * (b.h + G) / r, w: (b.w + G) / c - G, h: (b.h + G) / r - G });
   }
   const show = slots.length ? past.slice(-slots.length) : [];  // 入りきらなければ古いものから隠す（目次からは選べる）
-  past.forEach((el) => { if (!show.includes(el)) { el.classList.add("gone"); el.at = ""; el.was = null; } });
+  past.forEach((el) => { if (!show.includes(el)) boardGone(el); });
   for (const el of show) {
     const [hx, hy] = ROLE_AT[el.role2], id = el.dataset.panel;
     const far = (t) => Math.hypot((t.x + t.w / 2 - area.x) / area.w - hx, (t.y + t.h / 2 - area.y) / area.h - hy);
@@ -2189,7 +2224,7 @@ function boardWindows(past, area, cur) {
       const big = ["chart", "image", "table", "comparison"].includes(el.type);
       el.classList.remove("brief", "gone"); el.body.classList.remove("over"); el.classList.add("chip"); el.classList.toggle("win", i < past.length - small);
       el.fw = cols.length ? Math.round(w0 * ((big ? .92 : .78) + .08 * wobble(el.dataset.panel, 1))) : 1;
-      el.style.width = el.fw + "px"; el.style.height = "auto"; el.z = 1; el.fit = ""; el.fh = el.offsetHeight;
+      el.style.width = el.fw + "px"; el.style.height = "auto"; el.z = 1; el.fit = ""; el.fh = chipH(el);
       const ok = cols.filter((c) => c.free >= el.fh), like = (c) => c.free + (c.side === el.role2 ? area.h * .1 : 0);
       if (!ok.length) return left.push(el);
       const to = ok.reduce((a, b) => (like(b) > like(a) ? b : a));
@@ -2197,7 +2232,7 @@ function boardWindows(past, area, cur) {
     });
     if (!left.length) break;
   }
-  for (const el of left) { el.classList.add("gone"); el.at = ""; el.was = null; }
+  left.forEach(boardGone);
   for (const c of cols) {
     c.els.sort((a, b) => a.no - b.no);
     const gaps = c.els.map((el) => .3 + wobble(el.dataset.panel, 3)), sum = gaps.reduce((a, b) => a + b, .6), room = Math.max(0, c.free + G);
@@ -2221,8 +2256,8 @@ function boardScatter(els, area, LAB) {
       const h = H * hs[j] / hsum, pw = el.err ? Math.min(560 * BOARD.k, w) : w * (m > 1 ? .9 + .1 * wobble(el.dataset.panel, 8) : 1);
       boardFit(el, pw, h, el.err ? 0 : h * (m === 1 ? .4 : .5));
       if (!el.err && (el.small || el.z < .8 * BOARD.k)) {  // 字が小さくなるものは、小窓の中身（数字・前後3行）で見せる
-        el.body.classList.remove("over"); el.classList.add("chip", "win"); el.z = 1; el.fit = ""; el.style.width = pw + "px"; el.style.height = "auto"; el.fh = el.offsetHeight;
-        if (el.fh > h) { el.classList.remove("win"); el.fh = el.offsetHeight; }
+        el.body.classList.remove("over"); el.classList.add("chip", "win"); el.z = 1; el.fit = ""; el.style.width = pw + "px"; el.style.height = "auto"; el.fh = chipH(el);
+        if (el.fh > h) { el.classList.remove("win"); el.fh = chipH(el); }
       }
       el.pw = pw;
     });
@@ -2248,7 +2283,7 @@ function boardLayout() {
   const base = !document.body.classList.contains("typing") ? 16 : narrow ? 136 : 80;  // 入力欄とボタンの高さ
   $("stagewrap").style.setProperty("--base", base + "px");
   const bar = st.querySelector(".dbar"), els = [...BOARD.els.values()], at = st.getBoundingClientRect();
-  for (const el of els) if (el.at) { const r = el.getBoundingClientRect(); el.was = { x: r.left - at.left, y: r.top - at.top, w: r.width }; }
+  for (const el of els) if (el.at) { const r = el.getBoundingClientRect(); el.was = { x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }; }
   const low = base + Math.max(8 + 104 * k, bar.hidden ? 0 : bar.offsetHeight + 32);  // 字幕と深掘りの場所
   if (BOARD.now) {
     const top = narrow ? 72 : 8, area = { x: PAD, y: top, w: W - PAD * 2 - (narrow ? 0 : TOC + PAD), h: H0 - top - low };
