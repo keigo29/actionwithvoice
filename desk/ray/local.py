@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import facecheck, hours, intent, mail, news, pcops, progress, quickweb, recall, screenlog, sushida, visuals, waiting
+from . import facecheck, hours, intent, mail, news, pcops, progress, quickweb, recall, records, screenlog, sushida, visuals, waiting
 from .brain import LITE_MULTI, SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .codex import CodexBrain, is_limit
@@ -679,6 +679,8 @@ class Turn:
     cut_by: str = "local"   # 止められたときに、だれの番だったか
     reading: tuple | None = None  # Ray が Cmd から先に読んだもの（_cmd_reading）。学習に使わない段と Codex で使い回す
     inside: bool = False  # 持ち主のデータの画面の深掘り（題だけでは持ち主の話と分からないので、印で外に出さない）
+    talked: bool = False  # 悩み・身近な人の話として、学習しない段にもう聞いた
+    handed: bool = False  # 外の無料枠が「@クロード」（持ち主のデータか作業が要る）と返した
     heard: str = ""  # 動画の URL：音声を Mac で文字にしたもの（Codex がだめなら Claude にも渡す）
 
 
@@ -1338,7 +1340,9 @@ class HybridBrain:
         if t.private and not kinds:
             # 悩み・身近な人などの話で、持ち主のデータが要らないもの：学習しない段（no_training）にだけ聞く
             if owner_talk_only(text, cmd_dir) and self.free.no_training():
-                return self._private_outside(t.outside_ok, text, on_text)
+                res = self._private_outside(t.outside_ok, text, on_text)
+                t.talked, t.handed = True, res is None and self.free.handed_off()
+                return res
             print("（持ち主の話かもしれないので、外の段には渡さず、Codex か Claude に回します）")
             return None
         if kinds:
@@ -1372,6 +1376,8 @@ class HybridBrain:
         if self.cut.is_set():
             return None
         res = self._outside(t.outside_ok, text, on_text)
+        # 無料枠が「持ち主のデータが要る」と返した（「今月ピンチ？」）：言葉では持ち主の話と分からなくても、下の段で記録を当たる
+        t.handed = res is None and not self.wants_search and (self.free.handed_off() or getattr(self.gemini, "last", "") == "handoff")
         if res or self.cut.is_set() or not self.wants_search:
             return res
         # 無料枠が「@検索」（今の情報を調べないと答えられない）と返した：Codex・Claude の前に検索の経路へ
@@ -1422,7 +1428,7 @@ class HybridBrain:
         c = self.cfg.get("free", {})
         safe = self.free.no_training() if c.get("enabled", True) and c.get("cmd", True) else []
         if (not safe or t.tried_cmd or t.confirmed or t.reply or t.screen_asked or getattr(t, "inside", False)
-                or not (t.private or t.mine) or self.cut.is_set()):
+                or not (t.private or t.mine or getattr(t, "handed", False)) or self.cut.is_set()):
             return None
         if AFFORD_RE.search(tidy(t.text).strip()):
             return None  # 「〇〇を買う予算はある？」は値段・貯金・目標を合わせて計算する：Codex のほうが確か（無料枠は引き算を間違えた）
@@ -1431,25 +1437,63 @@ class HybridBrain:
         if facecheck.TOPIC_RE.search(t.text):
             return None  # 顔チェックの結果は、学習しない段でも無料枠には渡さない（2026-12-26）
         data, files = self._cmd_reading(t)
-        if not files and not data:
-            return None  # 読んで渡すものが無い：Codex が Cmd を探す
+        if files is None:
+            return None  # 書き換えの頼み：Codex へ
         parts = [data.strip()] if data.strip() else []
-        parts += [f"（{rel}）\n{body}" for rel, body in (files or {}).items()]
-        blob = "\n\n".join(parts)[: c.get("cmd_chars", 9000)]
+        parts += [f"（{rel}）\n{body}" for rel, body in files.items()]
+        # Ray が数えた記録がもうある（言葉で当たった）なら、それで答えさせる。当たっていない・足りなかったら、要る記録を AI に選ばせる
+        counted = bool(data.strip()) or any(rel.startswith("（レイが") for rel in files)
+        if counted:
+            res = self._safe_answer(t, safe, "\n\n".join(parts))
+            if res or self.cut.is_set():
+                return res
+        root, today = Path(self.cfg["cmd_dir"]).expanduser(), visuals.today()
+        # 番号・メールアドレスなどの入った文・調べもの・覚えておく頼みは、記録を選ぶためにも外へ出さない（2026-12-12 の線引きのまま）
+        ok = not (PERSONAL_ID_RE.search(t.text) or needs_search(t.text) or re.search(r"覚え(?:て|と)|探して", t.text)
+                  or (getattr(t, "talked", False) and not t.handed))
+        if ok:
+            progress.step("どの記録を見るか選んでいます")
+        names, body = records.gather(self.cfg, records.choose(self.free, t.text, root, today, t.everything), today) if ok else ([], "")
+        if body and not self.cut.is_set():
+            print(f"（見る記録を選びました：{'、'.join(names)}）")
+            progress.step("、".join(names) + "を見ています")
+            res = self._safe_answer(t, safe, body, lead=f"{'と'.join(names)}を見ました。")
+            if res:
+                return res
+        elif files and not counted and not self.cut.is_set():  # 選べなかった（AI が使えないなど）：言葉で当てたファイルで答える
+            res = self._safe_answer(t, safe, "\n\n".join(parts))
+            if res:
+                return res
+        if not (parts or body):
+            return None  # 渡せる記録が無い：これまでどおり Codex へ
+        # 見つからなかった：答えにせず、自分で探せる Codex へ。先に読んだものが外れていたので、探すところから任せる
+        t.reading = ("\n\n".join(x for x in (data.strip(), body) if x)
+                     + "\n（上に答えが無ければ、Cmd の中を探す。それでも無ければ、どこを探したかを短く添えて、見つからなかったと言う）", {})
+        return None
+
+    def _safe_answer(self, t: "Turn", safe: list[str], records_text: str, lead: str = "") -> Result | None:
+        """記録を渡して、学習に使わない段に答えさせる。「見当たりません」だけの答え・答えられないときは None（まだ何も話していない）"""
+        c = self.cfg.get("free", {})
         blob = ("下は、レイが Cmd（持ち主のノート）から読んだ記録です。持ち主のデータの話でも、これで答えられるなら「@クロード」と書かずに、"
                 "これを元に答える。ここに無いことは作らず「記録には見当たりません」と言う。足りないときだけ「@クロード」とだけ書く。"
-                "日付のある記録は、日付のいちばん新しいものを今の値とする（ノートの「今：」の行は古いことがある）。\n" + blob)
+                "合計や差は、記録に書いてある数だけを使い、自分で計算しない。"
+                "「画面に出しました」で済ませず、聞かれたことへの結論を、かならず話す文の1文目で言う。"
+                "日付のある記録は、日付のいちばん新しいものを今の値とする（ノートの「今：」の行は古いことがある）。\n"
+                + records_text[: c.get("cmd_chars", 9000)])
         t.cut_by = "local"
         budget = len(safe) if chatting() else c.get("voice_max_tiers", 2)
         timeout = c.get("chat_timeout", 10) if chatting() else max(c.get("timeout", 4), 6)
-        answer = self.free.ask(t.everything, t.text, t.on_text, max_tiers=budget, data=blob, cut=self.cut,
+        gate = records.Gate(t.on_text, lead)
+        answer = self.free.ask(t.everything, t.text, gate, max_tiers=budget, data=blob, cut=self.cut,
                                only=safe, timeout=timeout, screen=True)
         self.wants_search = False
+        if gate.missing:
+            print("（渡した記録では「見当たらない」と答えたので、ほかを当たります）")
+            return None
         if answer and self.free.last_by:
             print(f"（Cmd の記録を、学習に使わない段（{self.free.last_by}）に渡して答えました）")
-            return self._done(t.text, answer, self.free.last_by)
+            return self._done(t.text, f"{lead}{answer}" if not answer.lstrip().startswith("@") else answer, self.free.last_by)
         return None
-
 
     def _item_price(self, text: str) -> str:
         """「〇〇を買う予算はある？」の〇〇の値段を調べる。外に出すのは物の名前だけ（持ち主の言葉は出さない）"""

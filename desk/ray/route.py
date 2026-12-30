@@ -407,15 +407,21 @@ AFFORD_RE = re.compile(r"^(?P<item>.{2,30}?)(?:を|って|は)?(?:買う(?:予�
 
 
 def money_summary(root: Path, text: str) -> str:
-    """家計を聞かれたら、月の合計・項目・週ごと・大きい支出を Ray が数えて渡す（データの先頭しか読めず、答えが浅かった。2026-12-07）"""
-    import collections
+    """家計を聞かれたら、言われた月（なければ今月）を Ray が数えて渡す"""
     from . import visuals
 
     today = visuals.today()
     m = re.search(r"(\d{1,2})月", text)
     month = today.month if not m else int(m.group(1))
     year = today.year if month <= today.month else today.year - 1
-    ym = f"{year}-{month:02d}"
+    return money_month(root, f"{year}-{month:02d}")
+
+
+def money_month(root: Path, ym: str) -> str:
+    """月の合計・項目・週ごと・大きい支出（データの先頭しか読めず、答えが浅かった。2026-12-07）"""
+    import collections
+    from . import visuals
+
     k = visuals.kakei(root, {"month": ym})
     if k.get("error"):
         return ""

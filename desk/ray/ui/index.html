@@ -1785,7 +1785,7 @@ function dots(n, rMin, rMax, seed) {
   return o;
 }
 /* ---------- 見た目（テーマ） ---------- */
-// 決め方：URL の ?theme= ＞ Ray の設定（[ui] theme。状態と一緒に届く）＞ blueprint。T キーで切り替えて見比べられる
+// 決め方：URL の ?theme= ＞ Ray の設定（[ui] theme。状態と一緒に届く）＞ blueprint。⌘⌥T で切り替えて見比べられる
 // blueprint-dark は、blueprint の形のまま色だけ暗い。data-theme は blueprint にして、data-tone="dark" を足す
 const THEMES = ["blueprint", "blueprint-dark", "neon"];
 const THEME_KEY = "ray-theme";  // 前に使った設定の見た目。開いた直後の一瞬だけ明るい画面が出る、をなくす
@@ -1810,8 +1810,8 @@ function setTheme(t) {
   document.querySelectorAll(".diagram").forEach((b) => { if (b.redraw) b.redraw(); });
 }
 document.addEventListener("keydown", (e) => {
-  if (e.target.closest && e.target.closest("input, textarea")) return;  // 文字を書いているときは、見た目を変えない
-  if ((e.key === "t" || e.key === "T") && !e.metaKey && !e.ctrlKey) setTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]);
+  // ⌘⌥T：T だけだと、うっかり変わる。⌘T はブラウザの新しいタブで、画面に届かない（⌥ を押すと e.key は「†」になるので、e.code で見る）
+  if (e.code === "KeyT" && e.metaKey && e.altKey && !e.ctrlKey && !e.shiftKey && !e.repeat) { e.preventDefault(); setTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]); }
 });
 
 function arcPath(r, a0, a1) {  // 角度（度）a0→a1 の円弧
@@ -2833,7 +2833,7 @@ function apply(s) {
   liveFollow(s);
   gestureFollow(s);
   listenFollow(s);
-  // 設定の見た目は、変わったときだけ当てる（T キーで選んだ見た目を、毎回の状態で戻さないため）
+  // 設定の見た目は、変わったときだけ当てる（⌘⌥T で選んだ見た目を、毎回の状態で戻さないため）
   if (!urlTheme && s.theme && s.theme !== lastServerTheme) { lastServerTheme = s.theme; try { localStorage.setItem(THEME_KEY, s.theme); } catch (e) {} setTheme(s.theme); }
   for (const id of ["orb", "orb2"]) $(id).dataset.state = s.state;
   takeVoice(s);

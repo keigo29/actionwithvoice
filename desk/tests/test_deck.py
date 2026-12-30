@@ -451,7 +451,7 @@ class PageTest(unittest.TestCase):
       return low; }"""
 
     def test_dark_blueprint(self):
-        """blueprint-dark：形は blueprint のまま、色だけ暗い。どの画面でも字が読め、T キーで行き来できる"""
+        """blueprint-dark：形は blueprint のまま、色だけ暗い。どの画面でも字が読め、⌘⌥T で行き来できる"""
         hub = StateHub()
         hub.set(theme="blueprint-dark")
         srv = serve(hub, 0)
@@ -480,12 +480,14 @@ class PageTest(unittest.TestCase):
             ink = "document.querySelector('.ws-svg [data-node] [stroke]')?.getAttribute('stroke')"
             page.wait_for_function(ink)
             dark = page.evaluate(ink)
-            page.keyboard.press("t")  # 暗い設計図風 → neon → 明るい設計図風。出ている図の線も塗り直す
+            page.keyboard.press("t")  # T だけでは変わらない
+            self.assertEqual(page.evaluate(look), ["blueprint", "dark"])
+            page.keyboard.press("Meta+Alt+t")  # 暗い設計図風 → neon → 明るい設計図風。出ている図の線も塗り直す
             self.assertEqual(page.evaluate(look), ["neon", "dark"])
-            page.keyboard.press("t")
+            page.keyboard.press("Meta+Alt+t")
             self.assertEqual(page.evaluate(look), ["blueprint", "light"])
             page.wait_for_function(f"({ink}) && ({ink}) !== '{dark}'")
-            page.keyboard.press("t")
+            page.keyboard.press("Meta+Alt+t")
             self.assertEqual(page.evaluate(look), ["blueprint", "dark"])
             page.wait_for_function(f"({ink}) === '{dark}'")
             for pos in (1, 4):
