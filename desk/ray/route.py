@@ -616,6 +616,29 @@ def needs_search(text: str) -> bool:
                 or (AI_NAME_RE.search(text) and AI_ASK_RE.search(text)))
 
 
+# だれが聞いても答えが同じ、言葉の説明・違いの質問（「〇〇とは」「〇〇って何」「〇〇と〇〇の違い」）。文の全体がこの形のときだけ
+# （2026-12-31：「kaggleとは」が同じ名前のノートのため、「ギットハブとは」が「ギット」のため、Codex に回って1文で終わった）
+EXPLAIN_RE = re.compile(
+    r"^(?:(?:ねえ|ねぇ|えっと|ちなみに|あと|で)[、,\s]*)?(?:"
+    r"(?P<term>[^、。？?]{2,30}?)(?:とは(?:何|なに|なん)?(?:ですか|でしょうか)?|って(?:何|なに|なん)(?:ですか|でしょうか|なの|だっけ)?|とは何か(?:を)?(?:教えて|説明して))"
+    r"|(?P<a>[^、。？?]{1,20}?)と(?P<b>[^、。？?]{1,20}?)の(?:違い|ちがい)(?:は|って|とは|を)?(?:何|なに|なん)?(?:ですか|でしょうか)?(?:比べて|教えて|説明して)?"
+    r")(?:ください)?[。？?！!\s]*$", re.I)
+# 名前ではなく、目の前のもの・前の話・自分のしたことを指している（説明の質問ではない）
+EXPLAIN_NOT_RE = re.compile(r"これ|それ|あれ|この|その|あの|ここ|そこ|さっき|先ほど|前の|前に|今|昨日|明日|先週|来週|先月|来月|去年"
+                            r"|[っいしん][ただ](?!い)|てる|ている|画面|(?<![a-z])(?:ray|cmd)(?![a-z])|レイ(?![ア-ンー])", re.I)
+
+
+def explain_ask(text: str) -> bool:
+    """一般的な説明の質問か。ノートの題や作業の言葉（ギット・コードなど）と同じ名前が入っていても、Groq に聞いてよい（2026-12-31 決定）。
+    お金・予定・自分・体・番号の話、書きかえの頼み、調べものは、これまでどおり（ここでは False）"""
+    t = text.strip()
+    m = EXPLAIN_RE.match(t)
+    return bool(m) and not (EXPLAIN_NOT_RE.search(t) or PRIVATE_RE.search(t) or personal(t) or health_kinds(t)
+                            or OWNER_REPORT_RE.search(t) or needs_search(t)
+                            or EDIT_RE.search(re.sub(r"コミット|プッシュ|push", "", t, flags=re.I))  # 「コミットとは」は言葉の説明 or is_weather(t)
+                            or (OWN_TOPIC_RE.search(t) and OWN_CUE_RE.search(t)))
+
+
 # URL を送られた（リール・記事など）：検索の言葉にしても見つからない（2026-12-22：Instagram の URL を Tavily に投げて
 # 「分かりませんでした」）。ページを開ける Claude に回し、中身を読んで、持ち主の記録に照らして答えさせる
 URL_RE = re.compile(r"https?://[^\s　）)」]+")
@@ -747,6 +770,9 @@ def scene_line(directive: str) -> str:
     result = re.sub(r"[^\w\u3000-\u30ff\u4e00-\u9fff、・ー.]", "", str(params.get("result") or ""))[:20]
     if m and m[1] == "calc" and result:
         return f"答えは{result}です。"  # 計算は、答えを言う
+    body = re.sub(r"[*`#]", "", str(params.get("body") or "")).strip()
+    if m and m[1] == "text" and body:  # 結論の画面：書いてあることを話す（「画面に出しました」だけだと中身が無い。2026-12-31）
+        return "".join(x if re.search(r"[。？！?!]$", x) else x + "。" for x in (b.strip(" ・-") for b in body.split("\n")) if x)
     title = str(params.get("title") or "").strip()
     title = re.sub(r"[^\w\u3000-\u30ff\u4e00-\u9fff、・ー]", "", title)[:30]
     return f"{title}を画面に出しました。" if title else "画面に出しました。"

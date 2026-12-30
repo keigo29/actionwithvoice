@@ -212,6 +212,17 @@ def _scene_cut(lead: str, final: bool = False) -> int | None:
         pos = nxt
 
 
+def _scene_tail(line: str) -> tuple[str, str]:
+    """「@画面 種類 {JSON}話す文」（改行を忘れた。Groq に多い）→（指示, 話す文）。JSON が読めなければ、そのまま"""
+    brace = line.find("{")
+    try:
+        end = brace + json.JSONDecoder().raw_decode(line[brace:])[1] if brace >= 0 else len(line)
+    except json.JSONDecodeError:
+        return line, ""
+    tail = line[end:].strip()
+    return (line[:end], tail) if re.match(r"[^\W_]", tail) else (line, "")
+
+
 class _Sentences:
     """流れてくる文字を文に区切って話す。最初の文の前に「@クロード」が来たら、他に回す合図"""
 
@@ -248,7 +259,9 @@ class _Sentences:
                     return "go"  # JSON を何行にも分けて書いた（Gemini）：閉じるまで待つ（2026-12-22：残りが声に出ていた）
                 line, self.buf = lead[:cut].replace("\n", " "), lead[cut + 1:]
                 self._flush_scene()
-                self.scene = line.strip()
+                self.scene, tail = _scene_tail(line.strip())
+                if tail:
+                    self.buf = f"{tail}\n{self.buf}"
                 continue
             m = _SENTENCE_END.search(self.buf)
             if not m:
@@ -267,12 +280,14 @@ class _Sentences:
         if lead.startswith(SCENE_MARK):
             cut = _scene_cut(lead + "\n", final=True)
             self._flush_scene()
-            self.scene, lead = lead[:cut].replace("\n", " ").strip(), lead[cut + 1:]
+            self.scene, tail = _scene_tail(lead[:cut].replace("\n", " ").strip())
+            lead = "\n".join(x for x in (tail, lead[cut + 1:]) if x)
         r = self._emit(lead)
         self.buf = ""
         if r == "go" and not self.spoken and self.scene:
             # 画面の指示だけで、話す文が無い（Groq に多い）：題から一言つけて、答えたことにする
-            r = self._emit(scene_line(self.scene))
+            for s in _SENTENCE_END.sub(lambda m: m[0] + "\0", scene_line(self.scene)).split("\0"):
+                r = self._emit(s) if r == "go" else r
         self._flush_scene()
         return r
 
@@ -730,6 +745,7 @@ class HybridBrain:
         self.cut = threading.Event()
         self.inside_next = False  # 次の頼みは、持ち主のデータの画面の深掘り（Assistant が入れる）。Codex と Claude だけに渡す
         self.inside_texts: set[str] = set()  # その頼みの文（あとの話で、外に渡すやり取りから外す）
+        self.explained: set[str] = set()  # 速い段が答えた、一般的な説明の質問（_stage_explain）
         self.pick = ""       # チャットで選んだ頭（auto・groq などの無料枠の名前・gemini・claude）。Assistant.chatting が入れる
         self.pick_note = ""  # 選んだ頭で答えなかった理由（チャットの吹き出しの下に出す）
         self.last_intent: dict = {}  # 直前の頼みで、モデルの当てで振り分けたか（記録に intent_pick として残す）
@@ -804,7 +820,7 @@ class HybridBrain:
         first = list(self.free.c.get("first") or [])
         if first and budget > 0:
             # 速い段（Groq）を Gemini より先に。答えなければ、いつもの順（Gemini → 残りの段）
-            answer = self.free.ask(history, text, on_text, max_tiers=1, data=data, cut=self.cut, only=first, timeout=timeout)
+            answer = self.free.ask(self._first_history(history), text, on_text, max_tiers=1, data=data, cut=self.cut, only=first, timeout=timeout)
             if answer and self.free.last_by and invented_amount(text, answer):
                 return None  # 聞かれていない金額を作って答えた：Claude へ
             if answer and self.free.last_by:
@@ -1028,7 +1044,7 @@ class HybridBrain:
     # ------------------------------------------------------------ 振り分け（段の表）
     # ask() は、下の STAGES を上から順に試すだけ。段は答え（Result）か None（次の段へ）を返す。
     # 段ごとに「受ける条件・渡してよいやり取り・だめなら次」を、その段の関数の先頭に書く（2026-12-12 に ask() を分けた）
-    STAGES = ("_stage_sushida", "_stage_mail", "_stage_screen", "_stage_browser", "_stage_photo", "_stage_pick", "_stage_money_report", "_stage_code", "_stage_codex_continue", "_stage_light",
+    STAGES = ("_stage_sushida", "_stage_mail", "_stage_screen", "_stage_browser", "_stage_photo", "_stage_pick", "_stage_money_report", "_stage_explain", "_stage_code", "_stage_codex_continue", "_stage_light",
               "_stage_safe_cmd", "_stage_codex_cmd", "_stage_claude_resting")
 
     def ask(self, text: str, on_text: Callable[[str], None], session_id: str | None = None,
@@ -1289,6 +1305,31 @@ class HybridBrain:
         self.unseen.append((t.text, answer))
         return Result(answer="\n".join(raw), session_id=self.conv, by="codex_cmd",
                       usage={"why": "money_report", "where": "ray"})
+
+    def _stage_explain(self, t: "Turn") -> Result | None:
+        """「kaggleとは」「ギットハブとは」：ノートの題や作業の言葉に当たって外の段を飛ばす、一般的な説明の質問を、速い段（free.first）に聞く
+        （2026-12-31 決定）。渡すのは質問の文と、外に出してよいやり取りだけ。Gemini・検索には広げない。だめなら、いつもの振り分けへ"""
+        first = list(self.free.c.get("first") or [])
+        if (not first or t.confirmed or t.reply or t.inside or t.screen_asked or t.pick_intent.get("do") in ("mine", "private")
+                or not explain_ask(t.text)):
+            return None
+        if not (t.private or needs_claude(t.text) or is_code(t.text)):
+            return None  # 何にも当たっていない：いつもの軽い段が、同じ段に聞く
+        t.cut_by = "local"
+        answer = self.free.ask(self._first_history(t.outside_ok), t.text, t.on_text, max_tiers=1, cut=self.cut, only=first,
+                               timeout=self.cfg.get("free", {}).get("chat_timeout", 10) if chatting() else None)
+        self.wants_search = False
+        if not (answer and self.free.last_by):
+            return None
+        self.explained.add(t.text)
+        return self._done(t.text, answer, self.free.last_by)
+
+    def _first_history(self, outside_ok: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        """速い段に渡すやり取り：自分が答えた説明（_stage_explain）は、もう知っているので足す（「もっと詳しく」が通じるように）"""
+        if not self.explained:
+            return outside_ok
+        first = self.free.c.get("first") or []
+        return [(q, a) for q, a, by in self.history if (q, a) in outside_ok or (q in self.explained and by in first)]
 
     def _stage_code(self, t: "Turn") -> Result | None:
         """コードの話（と、Codex の問いかけへの返事）は、Claude より先に Codex（Ray のフォルダ）へ。
