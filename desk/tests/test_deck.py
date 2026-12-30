@@ -402,7 +402,9 @@ class PageTest(unittest.TestCase):
                 at(pos)
                 page.wait_for_function(f"document.querySelectorAll('.bp').length === {n}")
                 box = page.locator(".bp.now").bounding_box()
-                self.assertTrue(.62 <= box["width"] / 1280 <= .69, box)  # いまのパネルは、画面の幅の約3分の2
+                self.assertTrue(.56 <= box["width"] / 1280 <= .69, box)  # いまのパネルは、画面の幅の約3分の2（文章だけなら約6割）
+                body = page.evaluate("(() => { const n = document.querySelector('.bp.now'), h = n.querySelector('h2'); return parseFloat(getComputedStyle(h).fontSize) * n.z; })()")
+                self.assertTrue(24 <= body <= 40, body)  # 題の字は大きすぎない
                 self.apart(page, n)
                 self.inside(page, n)
                 cap = page.locator("#say").bounding_box()  # 字幕はパネルの真下で、中心がそろう
@@ -433,7 +435,21 @@ class PageTest(unittest.TestCase):
             self.apart(page, 4)
             page.set_viewport_size({"width": 1920, "height": 1080})  # 大きい画面では、字も大きく
             page.wait_for_function("parseFloat(getComputedStyle(document.querySelector('.toc button')).fontSize) > 19")
+            page.wait_for_selector(".bp.win .bars i.on")  # 広い画面：済んだパネルは、中身の見える小窓
+            page.wait_for_timeout(200)
+            self.assertEqual(page.locator('.bp[data-panel="caffeine"] .n').inner_text(), "15mg")
+            self.assertEqual(page.locator('.bp[data-panel="today"] .rows div.on').inner_text().split(), ["16:05", "飲める"])
+            self.assertEqual(page.locator(".bp.gone").count(), 0)
+            self.apart(page, 4)
+            hub.set(play={**hub.state["play"], "focus": None, "ask": True, "resume": None})  # 広い画面の全体：格子にしない
+            page.wait_for_function("!document.querySelector('.bp.now')")
+            page.wait_for_timeout(200)
+            self.apart(page, 4)
+            boxes = [page.locator(".bp").nth(i).bounding_box() for i in range(4)]
+            self.assertTrue(all(b["x"] >= 0 and b["x"] + b["width"] <= 1920 and b["y"] + b["height"] <= 1080 for b in boxes), boxes)
+            self.assertGreaterEqual(len({(round(b["width"] / 40), round(b["height"] / 40)) for b in boxes}), 3, boxes)  # 大きさがばらばら
             page.set_viewport_size({"width": 1280, "height": 800})
+            page.wait_for_function("innerWidth === 1280")
             hub.set(play={**hub.state["play"], "focus": None, "ask": True, "resume": None})
             page.wait_for_function("!document.querySelector('.dbar .go') && !document.querySelector('.bp.now')")
             low = max(b["y"] + b["height"] for b in (page.locator(".bp").nth(i).bounding_box() for i in range(4)))
@@ -452,7 +468,7 @@ class PageTest(unittest.TestCase):
                                               {"speech": "b", "highlight": 1, "panel": {"id": "s", "type": "timeline", "title": "手順", "data": {"view": "steps", "steps": ["量る", "入れる", "待つ"]}}}]))
             hub.set(deck={"id": 3, "scenes": step}, play={"deck": 3, "status": ["done", "now"], "focus": "s", "target": "s", "ask": False})
             page.wait_for_selector(".bp.now .step.now")
-            page.wait_for_function("document.querySelector('.bp.now').z >= 1.3")  # 短い中身は、大きい字で出る
+            page.wait_for_function("document.querySelector('.bp.now').z >= 1.2")  # 短い中身は、大きい字で出る
             err = deck.build(deck.from_json([{"speech": "a", "panel": {"id": "t", "type": "text", "body": "a"}},
                                              {"speech": "b", "panel": {"id": "w", "type": "chart", "title": "天気", "data": {"view": "weather", "error": "天気は取得できませんでした", "retry": True}}}]))
             hub.set(deck={"id": 4, "scenes": err}, play={"deck": 4, "status": ["done", "now"], "focus": "w", "target": "w", "ask": False})
