@@ -118,6 +118,12 @@ class CreateDailyTest(Base):
         self.assertIn("- 睡眠 2:00-8:00 6時間", self.daily.read_text(encoding="utf-8"))
         self.assertEqual(self.b.calls, [])
 
+    def test_record_without_morning_creates_daily(self):
+        """朝のまとめが無かった日の気分は、AI に回って書かれなかった（2026-12-29）"""
+        self.a.handle_text("気分は3って記録して")
+        self.assertIn("- 気分 3/5", self.daily.read_text(encoding="utf-8"))
+        self.assertEqual(self.b.calls, [])
+
     def test_ohayo_creates_once(self):
         self.a.handle_text("おはよう")
         self.a.handle_text("おはよう")
@@ -413,6 +419,26 @@ class EveningTest(Base):
         self.at(22, 40)
         self.assertIsNone(self.r.tick())
 
+    def test_correction_right_after_replaces_the_line(self):
+        """「4ね」が雑談に回り、間違えた5が残った（2026-12-30）"""
+        self.r.tick()
+        self.a.handle_text("5")
+        self.a.handle_text("4ね")
+        text = self.daily.read_text(encoding="utf-8")
+        self.assertIn("- 気分 4/5", text)
+        self.assertNotIn("- 気分 5/5", text)
+        self.assertEqual(self.b.calls, [])
+
+    def test_other_talk_after_mood_is_not_a_correction(self):
+        for said in ("4時に起こして", "5かける4は", "ありがとう"):
+            self.assertIsNone(routine.mood_fix(said), said)
+        self.r.tick()
+        self.a.handle_text("5")
+        self.clock[0] += 100                         # 時間がたった「4」は、ふつうの話
+        self.a.handle_text("4ね")
+        self.assertIn("- 気分 5/5", self.daily.read_text(encoding="utf-8"))
+        self.assertEqual(len(self.b.calls), 1)
+
     def test_answer_too_late_is_a_normal_question(self):
         self.r.tick()
         self.clock[0] += 1000
@@ -431,7 +457,10 @@ class QuietTest(Base):
 
 class ParseTest(unittest.TestCase):
     def test_mood(self):
-        for text, n in [("4", 4), ("４です", 4), ("三くらい", 3), ("よん", 4), ("5かな", 5), ("わからない", None), ("10", None)]:
+        for text, n in [("4", 4), ("４です", 4), ("三くらい", 3), ("よん", 4), ("5かな", 5), ("わからない", None), ("10", None),
+                        # 2026-12-29・30 のログ：ものさしの5・言い直し・小数
+                        ("今日の気分は5段階で4", 4), ("5段階で5", 5), ("五段階で三", 3), ("4/5", 4), ("5点満点中2", 2),
+                        ("3かな?3点、2.5!2.5、今日", 3), ("3かな、いや4", 4), ("4。2時に寝る", 4), ("5段階", None)]:
             self.assertEqual(routine.parse_mood(text), n, text)
 
     def test_idle_seconds_reads_ioreg(self):

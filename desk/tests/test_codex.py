@@ -309,7 +309,7 @@ class ScreenTest(unittest.TestCase):
             self.assertNotIn("--add-dir", codex.build_command(c, "cmd", read_only=True))  # 読むだけの質問は書かない
             self.assertNotIn("--add-dir", codex.build_command(c, "self"))  # もともと Ray のフォルダで動く
             c["self_improve"] = {"enabled": False}
-            self.assertNotIn("--add-dir", codex.build_command(c, "cmd"))  # 自己改善を切ったら許さない
+            self.assertNotIn(me, codex.build_command(c, "cmd"))  # 自己改善を切ったら許さない
             proc = FakeProc(out="はい。")
             c["self_improve"] = {"enabled": True, "dir": ""}
             codex.CodexBrain(c, popen=lambda cmd, **kw: proc, run=lambda *a, **kw: mock.Mock(stdout="", returncode=0),
@@ -370,8 +370,10 @@ class ScreenTest(unittest.TestCase):
             self.assertIn(str(Path(desk).resolve()), proc.stdin_text)
             self.assertIn("確認です", proc.stdin_text)
 
-    def test_no_extra_dirs_by_default(self):
-        self.assertEqual(brain.extra_dirs(cfg()), [])
+    def test_desktop_and_downloads_by_default(self):
+        home = Path.home().resolve()
+        want = [d for d in (home / "Desktop", home / "Downloads") if d.is_dir()]  # CI には無い
+        self.assertEqual(brain.extra_dirs(cfg()), want)
 
 
 class ShortSceneTest(unittest.TestCase):

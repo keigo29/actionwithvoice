@@ -199,9 +199,10 @@ def git_tools(dirs: list[Path]) -> list[str]:
 
 
 def extra_dirs(cfg: dict) -> list[Path]:
-    """Cmd と Ray のほかに書き込んでよい PC のフォルダ（[files] dirs）。あるものだけ"""
+    """Cmd と Ray のほかに書き込んでよい PC のフォルダ。既定はデスクトップとダウンロード"""
     out: list[Path] = []
-    for d in cfg.get("files", {}).get("dirs", []) or []:
+    defaults = ["~/Desktop", "~/Downloads"]
+    for d in defaults + (cfg.get("files", {}).get("dirs", []) or []):
         p = Path(d).expanduser().resolve()
         if p.is_dir() and p not in out:
             out.append(p)

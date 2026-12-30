@@ -1,4 +1,7 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from ray import brain, pcops
 from tests.test_ray import cfg
@@ -13,6 +16,13 @@ class PcOpsTest(unittest.TestCase):
         self.assertEqual(pcops.wanted(cfg(), "Anthropic のサイトを開いて"), {"browser"})
         self.assertEqual(pcops.wanted(cfg(), "次のページを読んで"), set())
         self.assertEqual(pcops.wanted(cfg(), "VSコード開いて\n（今の質問）\nこんにちは"), set())
+        self.assertEqual(pcops.wanted(cfg(), "パソコンの容量を調べて"), {"storage"})
+        self.assertEqual(pcops.wanted(cfg(), "いらなそうで大きいファイルを探して"), {"storage"})
+        self.assertEqual(pcops.wanted(cfg(), "デスクトップのファイルを整理して"), {"storage"})
+        self.assertEqual(pcops.wanted(cfg(), "このファイルを削除して"), {"storage"})
+        self.assertEqual(pcops.wanted(cfg(), "pcないの思いファイルリストアップして"), {"storage"})
+        self.assertEqual(pcops.wanted(cfg(), "重いファイル調べて"), {"storage"})
+        self.assertEqual(pcops.wanted(cfg(), "pcないのファイル操作できるように機能拡張して"), {"storage"})
 
     def test_tools_only_when_wanted(self):
         self.assertNotIn("--mcp-config", brain.build_command(cfg()))
@@ -24,6 +34,33 @@ class PcOpsTest(unittest.TestCase):
         self.assertNotIn("mcp__playwright__browser_mouse_drag_xy", cmd)
         deny = cmd[cmd.index("--disallowedTools"):]
         self.assertIn("mcp__playwright__browser_run_code_unsafe", deny)
+
+    def test_storage_is_read_only_and_separate_from_browser(self):
+        from ray import pcops
+        prompt, allow, deny, extra = pcops.command_args(cfg(), {"storage"})
+        self.assertIn("読み取り専用", prompt)
+        self.assertIn("Bash(df:*)", allow)
+        self.assertIn("Bash(du:*)", allow)
+        self.assertIn("Bash(find:*)", allow)
+        self.assertIn("既存ファイルの削除・移動・名前変更・上書き", prompt)
+        self.assertFalse(any("rm" in x or "mv" in x for x in allow))
+        self.assertIn("Bash(find * -delete*)", deny)  # find は消すこともできる
+        self.assertIn("Bash(find * -exec*)", deny)
+        self.assertEqual(extra, [])
+
+    def test_default_pc_folders_are_added_for_read_write(self):
+        from ray.brain import extra_dirs
+        c = cfg()
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {"HOME": d}):  # CI にはデスクトップが無い
+            want = [str((Path(d) / n).resolve()) for n in ("Desktop", "Downloads")]
+            for p in want:
+                Path(p).mkdir()
+            paths = [str(p) for p in extra_dirs(c)]
+            cmd = brain.build_command(c, ops={"storage"})
+        added = [cmd[i + 1] for i, value in enumerate(cmd[:-1]) if value == "--add-dir"]
+        for p in want:
+            self.assertIn(p, paths)
+            self.assertIn(p, added)
 
 
 class CodexBrowserTest(unittest.TestCase):
@@ -56,6 +93,7 @@ class CodexBrowserTest(unittest.TestCase):
     def test_off_switch(self):
         c = cfg()
         self.assertTrue(pcops.codex_wanted(c, {"browser"}))
+        self.assertTrue(pcops.codex_wanted(c, {"storage"}))
         self.assertFalse(pcops.codex_wanted(c, {"vscode"}))
         c["browser"]["codex"] = False
         self.assertFalse(pcops.codex_wanted(c, {"browser"}))

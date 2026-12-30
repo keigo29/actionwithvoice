@@ -33,6 +33,11 @@ class SttTest(unittest.TestCase):
         for s in ["クロードでコミットしてプッシュして", "今日の筋トレのログは?", "家計を見せて", "レイ"]:
             self.assertFalse(stt.echoes_prompt(s, PROMPT), s)
 
+    def test_repeated_digit_is_a_number_but_words_are_noise(self):
+        self.assertEqual(stt.lone_number("4、4、4、4、4、4、"), "4")   # 2026-12-30：気分の答えが捨てられた
+        for t in ("クロード、クロード、クロード、", "4、5、4、5、", "44", "", "笑笑笑"):
+            self.assertEqual(stt.lone_number(t), "", t)
+
     def test_unsure_only_when_every_segment_is_bad(self):
         bad = {"avg_logprob": -1.4, "no_speech_prob": 0.2, "compression_ratio": 1.1}
         noise = {"avg_logprob": -0.7, "no_speech_prob": 0.9, "compression_ratio": 1.0}

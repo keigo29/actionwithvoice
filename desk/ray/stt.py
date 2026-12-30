@@ -83,6 +83,13 @@ def unsure(segments: list[dict], s: dict) -> bool:
     return all(bad(g) for g in segments)
 
 
+def lone_number(text: str) -> str:
+    """同じ1けたの数字だけのくり返し（「4、4、4、…」）なら、その数字。短い「4」と答えた声で起きる（2026-12-30：気分の答えを捨てていた）
+    言葉のくり返し（「クロード、クロード、…」）は雑音なので拾わない"""
+    t = _bare(text)
+    return t[0] if len(t) >= 3 and len(set(t)) == 1 and t[0] in "0123456789" else ""
+
+
 def pick_engine(cfg: dict) -> str:
     engine = cfg["stt"]["engine"]
     if engine != "auto":
@@ -107,6 +114,9 @@ def transcribe(wav_path: str | Path, cfg: dict, run=subprocess.run) -> str:
                                          initial_prompt=s.get("prompt") or None,
                                          temperature=s.get("temperature", 0.0), condition_on_previous_text=False)
         if unsure(out.get("segments") or [], s):
+            number = lone_number(out.get("text", ""))
+            if number:
+                return number
             print(f"（聞き取りに自信がないので捨てました：{out.get('text', '').strip()[:30]}）")
             return ""
         return _drop_echo(clean_transcript(out.get("text", "")), s)

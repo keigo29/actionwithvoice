@@ -247,6 +247,8 @@ class SafeTierTest(unittest.TestCase):
                             everything=[], on_text=None, cut_by="")
         self.assertIsNone(brain._stage_safe_cmd(turn("今朝の心拍どうだった？")))
         self.assertEqual(asked, [])
+        self.assertIsNone(brain._stage_safe_cmd(turn("体重70キロって記録して")))  # 無料枠は書けない（2026-12-29）
+        self.assertEqual(asked, [])
         brain._stage_safe_cmd(turn("体重の推移は？"))
         self.assertEqual(len(asked), 1)  # ほかの記録は、これまでどおり
 

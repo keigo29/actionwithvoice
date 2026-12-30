@@ -153,7 +153,7 @@ class Speaker:
         if self.vv:
             self.vv = {**self.vv, "speed": round(self.vv.get("speed", 1.0) * boost, 2)}
         self.vv_warned = False
-        self.vv_relaunch = 0.0  # VOICEVOX を最後に立ち上げ直そうとした時刻（time.monotonic）
+        self.vv_relaunch = -math.inf  # VOICEVOX を最後に立ち上げ直そうとした時刻（time.monotonic。0 だと、Mac の起動から1分は立ち上げ直さない）
         self.echo = cfg["tts"].get("echo") or {}  # [tts.echo] enabled = true でエコーをかける
         self.lipsync = bool(self.vv) or (
             bool(on_voice) and cfg["tts"].get("lipsync", True) and bool(which("afplay")) and bool(which("say")))
