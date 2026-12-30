@@ -434,6 +434,71 @@ class PageTest(unittest.TestCase):
                 page.close()
             b.close()
 
+    # 字と、その後ろの面の、明るさの差（WCAG の比）が足りないものを集める
+    LOW = """() => {
+      const cv = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+      const rgb = (c) => { cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); return [...cv.getImageData(0, 0, 1, 1).data]; };
+      const lum = (c) => c.slice(0, 3).map((v) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0);
+      const low = [];
+      for (const e of document.querySelectorAll("body *")) {
+        if (!e.checkVisibility() || e.closest("svg") || ![...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim())) continue;
+        let p = e, bg = null;
+        while (p && !bg) { const c = rgb(getComputedStyle(p).backgroundColor); if (c[3] > 200) bg = c; p = p.parentElement; }
+        bg = bg || rgb(getComputedStyle(document.documentElement).getPropertyValue("--bg"));
+        const [x, y] = [lum(rgb(getComputedStyle(e).color)), lum(bg)].sort((a, b) => b - a), r = (x + .05) / (y + .05);
+        if (r < 4.5) low.push(`${e.tagName}.${e.className} ${e.textContent.trim().slice(0, 12)} ${r.toFixed(2)}`);
+      }
+      return low; }"""
+
+    def test_dark_blueprint(self):
+        """blueprint-dark：形は blueprint のまま、色だけ暗い。どの画面でも字が読め、T キーで行き来できる"""
+        hub = StateHub()
+        hub.set(theme="blueprint-dark")
+        srv = serve(hub, 0)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        script = deck.build(deck.from_json(EXAMPLE.read_text(encoding="utf-8")))
+        ws = {"nodes": [{"id": "a", "t": "rect", "text": "a", "x": 0, "y": 0}, {"id": "b", "t": "rect", "text": "b", "x": 240, "y": 0}],
+              "edges": [{"a": "a", "b": "b"}], "title": "図"}
+        one = [("steps", {"title": "手順", "steps": ["準備", "混ぜる", "焼く"], "current": 1}),
+               ("table", {"title": "表", "columns": ["名前", "値段"], "rows": [["緑茶", "100"], ["紅茶", "120"]], "highlight": [1]}),
+               ("calc", {"expr": "1+1", "steps": ["1+1"], "result": "2"}), ("diagram", ws)]
+        look = "[document.documentElement.dataset.theme, document.documentElement.dataset.tone]"
+        with sync_playwright() as p:
+            b = p.chromium.launch(executable_path=CHROMIUM if Path(CHROMIUM).exists() else None)
+            page = b.new_page(viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(f"http://127.0.0.1:{srv.server_address[1]}/", wait_until="domcontentloaded")
+            page.wait_for_function("document.documentElement.dataset.tone === 'dark'")
+            self.assertEqual(page.evaluate(look), ["blueprint", "dark"])
+            self.assertEqual(page.evaluate(self.LOW), [])
+            for i, (kind, data) in enumerate(one):
+                hub.set(state="speaking", text="説明しています。", scene={"kind": kind, "data": data, "index": 0, "total": 1})
+                page.wait_for_function("t => document.querySelector('#stage h2')?.textContent.includes(t)", arg=data.get("title", "計算"))
+                self.assertEqual(page.evaluate(self.LOW), [], kind)
+            ink = "document.querySelector('.ws-svg [data-node] [stroke]')?.getAttribute('stroke')"
+            page.wait_for_function(ink)
+            dark = page.evaluate(ink)
+            page.keyboard.press("t")  # 暗い設計図風 → neon → 明るい設計図風。出ている図の線も塗り直す
+            self.assertEqual(page.evaluate(look), ["neon", "dark"])
+            page.keyboard.press("t")
+            self.assertEqual(page.evaluate(look), ["blueprint", "light"])
+            page.wait_for_function(f"({ink}) && ({ink}) !== '{dark}'")
+            page.keyboard.press("t")
+            self.assertEqual(page.evaluate(look), ["blueprint", "dark"])
+            page.wait_for_function(f"({ink}) === '{dark}'")
+            for pos in (1, 4):
+                hub.set(scene={"kind": "text", "data": {}, "index": pos, "total": 5}, deck={"id": 1, "scenes": script},
+                        play={"deck": 1, "status": deck.statuses(5, pos, pos, True), "focus": script[pos]["focus"], "target": script[pos]["focus"], "ask": False})
+                page.wait_for_function("n => document.querySelectorAll('.bp').length === n", arg={1: 2, 4: 4}[pos])
+                self.assertEqual(page.evaluate(self.LOW), [], pos)
+            page.route("**/events", lambda r: r.abort())  # 次に開いた直後（まだ設定が届く前）から暗い
+            page.reload(wait_until="domcontentloaded")
+            self.assertEqual(page.evaluate(look), ["blueprint", "dark"])
+            self.assertEqual(errors, [])
+            b.close()
+
     def test_board_on_the_page(self):
         hub = StateHub()
         srv = serve(hub, 0)

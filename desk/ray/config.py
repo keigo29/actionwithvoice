@@ -297,7 +297,7 @@ DEFAULTS: dict = {
         "min_recall": 0.95, "min_cut": 0.3,
     },
     # usage：Claude（Pro の枠）と Gemini（無料枠）の残りを画面の隅に出す
-    # theme：画面の見た目。neon（暗い背景・オレンジの光）／blueprint（明るい設計図風）
+    # theme：画面の見た目。neon（暗い背景・オレンジの光）／blueprint（明るい設計図風）／blueprint-dark（同じ形の暗い色）
     # browser：起動時に画面を開くブラウザ（Mac のアプリ名。"Safari"・"Google Chrome" など）。"" ならふだん使うブラウザ
     "ui": {"enabled": True, "port": 8765, "open_browser": True, "usage": True, "theme": "blueprint", "browser": "Safari",
            "island": True, "island_app": "~/.ray/RayIsland.app",  # 上のまん中に出る小さな窓（desk/island/build.sh で作る）。false で出さない
