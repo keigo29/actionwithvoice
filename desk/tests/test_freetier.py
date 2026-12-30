@@ -38,7 +38,9 @@ class FakeHttp:
         self.urls = []
 
     def __call__(self, req, timeout=None):
-        name = next(k for k in self.answers if k in req.full_url)
+        name = next((k for k in self.answers if k in req.full_url), None)
+        if name is None:
+            raise urllib.error.URLError("この段は用意していない")
         self.calls.append((name, json.loads(req.data), dict(req.header_items())))
         self.urls.append(req.full_url)
         a = self.answers[name].pop(0)

@@ -36,6 +36,7 @@ Cmd の `Notes/音声連携.md` の「多段ルーティング（2026-12-04 決�
 | 比べる・まとめて調べる（深い検索） | Gemini（グーグル検索つき）→ Claude | 調べたページの一覧 |
 | 体調・体重・気分・習慣・筋トレ | Codex（Ray が記録を読んで渡す）→ Claude。無料枠には渡さない | Codex・Claude が選ぶ |
 | やること・お金・仕事・予定・メモ・ノートやファイルの作業・天気・朝のまとめ | Codex（Cmd で作業）→ Claude | Codex・Claude が選ぶ |
+| 上の2つのうち、読むだけの質問（「今月のお金の使い方は？」「俺最近太った？」） | Cloudflare（学習に使わない段。要る記録を選ばせて Ray が数えて渡す）→ Codex → Claude | 記録のグラフなど |
 | 添付画像・Claude との話の続き・「先ほどの話」 | Claude | Claude が選ぶ |
 | **持ち主の話かもしれないもの**（自分・身近な人・気持ち・体・暮らしの事情・メールアドレスや電話番号） | Codex（Cmd で作業）→ Claude。無料枠・Gemini・検索には渡さない | Codex・Claude が選ぶ |
 
@@ -1048,5 +1049,6 @@ python3 -m unittest discover -s tests -t .   # マイク・スピーカーなし
 | `ray/cheatsheet.py`・`cheatsheet.md` | 早見表（フォルダ・再起動・テストの流し方）を、ファイルを読める AI に渡す |
 | `ray/wsdiagram.py` | Workstation の図解（描く部分・Mermaid の写し、Cmd の図のファイルを探す） |
 | `ray/sfx.py` | 効果音の合成と再生（afplay） |
+| `ray/records.py` | 質問に答えるのに要る記録（家計・予定・体・デイリー・ノートなど）を AI に選ばせ、Ray が数えて渡す。「見当たりません」だけの答えは話さず、Codex に探させる |
 | `ray/bodylog.py` | 体の記録（気分・体重・睡眠）の、あいまいな文と言い直しの読み取り |
 | `ray/guard.py` | 読み上げ直前の守り（日本語だけ・記号なし・6文まで）。書いていないのに「記録しました」と言わせない |

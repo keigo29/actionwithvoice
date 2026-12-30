@@ -35,7 +35,8 @@ STRICT_RULES = """
 - 数字、日付、料金、仕様、できるできないは、確かでなければ「@検索」とだけ書く
 - 持ち主の言うことが正しいか確かめる聞き方（「〜だよね」）には、確かでなければ同意せず「@検索」とだけ書く
 - 前の会話にある自分の答えは、正しいとは限らない。それを根拠にしない
-- 「おそらく」「一般的には」で穴を埋めて説明を作らない"""
+- 「おそらく」「一般的には」で穴を埋めて説明を作らない
+- あなたは持ち主の記録を1つも持っていない。持ち主本人の様子・習慣・お金・体・睡眠・予定・前に言ったこと・したことを聞かれたら（「最近寝れてる？」「今月ピンチかな？」「前に言ってた店どこだっけ」）、想像で答えず、聞き返しもせず「@クロード」とだけ書く。持ち主が気持ちや出来事を話しているだけなら、これまでどおり話し相手になる"""
 
 SHORT_REST = 3600 # 429 の retry-after がこの秒数以下なら、その日は止めずに少し休むだけ
 
@@ -185,6 +186,10 @@ class FreeTierBrain:
                 sent = [{"role": "system", "content": messages[0]["content"] + STRICT_RULES}] + messages[1:]
             if screen and tier.get("cmd_model"):
                 tier = {**tier, "model": tier["cmd_model"]}
+                if "gpt-oss" in tier["model"]:
+                    # 記録が長いと、考えるだけで字数を使い切り、答えが空になった（2026-12-31：家計2か月分で15〜22秒かけて何も出なかった）
+                    tier["body"] = {"reasoning_effort": "low", **tier.get("body", {})}
+                    tier["max_tokens"] = max(2048, tier.get("max_tokens", 1024))
             answer = self._run(tier, sent, on_text, timeout)
             if not answer:
                 progress.step(f"{tier['name'].capitalize()} は答えられませんでした")
