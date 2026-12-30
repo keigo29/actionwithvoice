@@ -1,9 +1,14 @@
 """「〇〇とは」「〇〇と〇〇の違い」は、ノートの題や作業の言葉に当たっても Groq が答える（2026-12-31 決定）"""
+import io
+import json
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 
-from ray import local, route
+from unittest import mock
+
+from ray import facts, local, route
 from tests.test_freetier import FakeGeminiHttp, FakeHttp
 from tests.test_owner_gate import hybrid
 
@@ -117,6 +122,24 @@ class SpeechTest(unittest.TestCase):
         self.assertEqual(got, ['@画面 text {"title": "Kaggle", "body": "大会のサイトです。"}\n大会のサイトです。', "学べます。"])
         self.assertEqual(out.answer, "大会のサイトです。 学べます。")
 
+    def test_extra_bracket_does_not_swallow_the_rest(self):
+        got, answer = self.run_('@画面 table {"title":"機能","columns":["名前"],"rows":[["保存"]]]}\n保存できます。\n'
+                                '@画面 text {"title":"まとめ","body":"便利"}\n共同作業に向いています。')
+        self.assertEqual(answer.replace("\n", "").replace(" ", ""), "保存できます。共同作業に向いています。")
+        self.assertEqual([g.split("{")[0] for g in got], ["@画面 table ", "@画面 text "])
+
+    def test_scene_split_over_lines_still_waits(self):
+        got, answer = self.run_('@画面 timeline {"items":[{"time":"1年","text":"あ"}\n,{"time":"2年","text":"い"}]}\n話します。')
+        self.assertEqual(answer, "話します。")
+        self.assertIn("2年", got[0])
+
+    def test_no_followed_by_a_request(self):
+        from ray import deck
+        self.assertEqual(deck.after_no("いいえプロジェクト減量を消しこのプランを入れて"), "プロジェクト減量を消しこのプランを入れて")
+        self.assertEqual(deck.after_no("いや、明日の予定を教えて"), "明日の予定を教えて")
+        for t in ("いいえ", "いいえ、大丈夫です", "いいえいらないです", "いいえ、もういいです", "大丈夫です", "はい", "いいえ、しなくていいです"):
+            self.assertEqual(deck.after_no(t), "", t)
+
     def test_titles(self):
         for q, want in [("kaggleとは", "kaggle"), ("トニースタークについて", "トニースターク"), ("AとBの違いは", "AとBの違い"),
                         ("明日の予定について", ""), ("私について", ""), ("やかんの作り方", "")]:
@@ -163,6 +186,113 @@ class LengthTest(unittest.TestCase):
             self.assertEqual(local.length_rules(self.CFG, "光が曲がる仕組みは？"), "")
         finally:
             local.STYLE.chat = False
+
+
+def wiki(pages, calls):
+    """ウィキペディアの返事のまね。pages：[(題, 文)]"""
+    def urlopen(req, timeout=None):
+        calls.append(req)
+        d = {"query": {"pages": {str(i): {"title": t, "extract": b, "index": i} for i, (t, b) in enumerate(pages, 1)}}}
+        return io.BytesIO(json.dumps(d).encode())
+    return urlopen
+
+
+class FactsTest(unittest.TestCase):
+    """名前の説明は、ウィキペディアの資料を渡して答えさせる（2026-12-31：会社の名前を作った）"""
+
+    def setUp(self):
+        facts._seen.clear()
+        self.addCleanup(facts._seen.clear)
+
+    def test_unrelated_pages_are_replaced_by_the_right_title(self):
+        def urlopen(req, timeout=None):
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(req.full_url).query)
+            if q["action"] == ["opensearch"]:
+                return io.BytesIO(json.dumps(["x", ["チャドウィック・ボーズマン"]]).encode())
+            hit = q["gsrsearch"] == ["チャドウィック・ボーズマン"]
+            page = ("チャドウィック・ボーズマン", "俳優。" * 100) if hit else ("大塚芳忠", "声優。" * 100)
+            return wiki([page], [])(req)
+        got = facts.lookup(["チャドウィックボーズマン"], urlopen)
+        self.assertIn("俳優", got)
+        self.assertNotIn("声優", got)
+
+    def test_only_unrelated_pages_means_no_facts(self):
+        def urlopen(req, timeout=None):
+            if "opensearch" in req.full_url:
+                return io.BytesIO(b'["x", []]')
+            return wiki([("大塚芳忠", "声優。")], [])(req)
+        self.assertEqual(facts.lookup(["チャドウィックボーズマン"], urlopen), "")
+
+    def test_same_name_is_asked_once(self):
+        calls = []
+        go = wiki([("やかん", "湯をわかす道具。" * 40)], calls)
+        self.assertEqual(facts.lookup(["やかん"], go), facts.lookup(["やかん"], go))
+        self.assertEqual(len(calls), 1)
+
+    def test_without_facts_the_answer_is_short(self):
+        look, sent = self.ask("トニースタークについて", found="")
+        self.assertIn("この名前の資料は読めませんでした", sent)
+        self.assertNotIn("プレゼンテーションの決まり", sent)
+
+    def test_lookup_sends_only_the_name(self):
+        calls = []
+        got = facts.lookup(["トニースターク"], wiki([("トニー・スターク", "アイアンマンの主人公。"), ("別の人", "野球選手。")], calls))
+        self.assertIn("■ トニー・スターク\nアイアンマンの主人公。", got)
+        self.assertIn("野球選手", got)
+        for r in calls:
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(r.full_url).query)
+            self.assertEqual(q["gsrsearch"], ["トニースターク"])
+            self.assertEqual(r.get_header("User-agent"), "voice-assistant/1.0")
+
+    def test_network_trouble_is_not_an_error(self):
+        def down(*a, **k):
+            raise OSError("つながらない")
+        self.assertEqual(facts.lookup(["トニースターク"], down), "")
+
+    def ask(self, q, notes=(), found="■ 資料の中身"):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "Notes").mkdir()
+            for n in notes:
+                (Path(d) / "Notes" / f"{n}.md").write_text("x", encoding="utf-8")
+            http = FakeHttp({"groq": [["答えです。"]]})
+            h, _ = hybrid(FakeGeminiHttp([]), http)
+            h.cfg["cmd_dir"] = d
+            h.cfg.setdefault("free", {})["facts"] = True
+            with mock.patch.object(facts, "lookup", return_value=found) as look:
+                h.ask(q, lambda t: None)
+            return look, str(http.calls[0][1]["messages"]) if http.calls else ""
+
+    def test_facts_reach_groq(self):
+        look, sent = self.ask("トニースタークについて")
+        look.assert_called_once_with(["トニースターク"])
+        self.assertIn("■ 資料の中身", sent)
+        look, _ = self.ask("トニースタークとスティーブロジャースの違いは")
+        look.assert_called_once_with(["トニースターク", "スティーブロジャース"])
+
+    def test_note_names_and_other_questions_are_not_looked_up(self):
+        for q in ["kaggleとは", "kaggleについて", "私について", "フランスの首都は？", "今日はカレーを作ったよ"]:
+            look, _ = self.ask(q, notes=["Kaggle"])
+            look.assert_not_called()
+
+
+class ShortRestTest(unittest.TestCase):
+    """Groq の上限がすぐ戻るなら、その場で待って Groq に答えさせる"""
+
+    def ask(self, wait, cut=False):
+        http = FakeHttp({"groq": [(429, {"retry-after": wait}), ["戻りました。"]], "mistral": [["ミストラルです。"]]})
+        h, _ = hybrid(FakeGeminiHttp([["ジェミニです。"]]), http)
+        waited = []
+        h.free._pause = lambda sec, c=None: waited.append(sec) or cut
+        return h.ask("フランスの首都は？", lambda t: None), waited
+
+    def test_short_rest_waits(self):
+        res, waited = self.ask("4")
+        self.assertEqual((res.by, res.answer), ("groq", "戻りました。"))
+        self.assertTrue(0 < waited[0] <= 6)
+
+    def test_long_rest_does_not_wait(self):
+        res, waited = self.ask("20")
+        self.assertEqual((res.by, waited), ("gemini", []))
 
 
 if __name__ == "__main__":

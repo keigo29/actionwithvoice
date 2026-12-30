@@ -655,14 +655,20 @@ def explain_ask(text: str) -> bool:
     return _explains(t, EXPLAIN_RE.match(t))
 
 
-def explain_title(text: str) -> str:
-    """説明の質問なら、画面の題（「kaggle」「〇〇と〇〇の違い」）。そうでなければ空"""
+def explain_terms(text: str) -> list[str]:
+    """説明の質問なら、説明する名前（「〇〇と〇〇の違い」は2つ）。そうでなければ空"""
     t = BRIEF_ASK_RE.sub("", text).strip("、, 　")
     m = EXPLAIN_RE.match(t) or ABOUT_RE.match(t)
     if not _explains(t, m):
-        return ""
+        return []
     d = m.groupdict()
-    return (d.get("term") or f"{d.get('a')}と{d.get('b')}の違い").strip()
+    return [x.strip() for x in ([d["term"]] if d.get("term") else [d.get("a"), d.get("b")]) if x]
+
+
+def explain_title(text: str) -> str:
+    """説明の質問なら、画面の題（「kaggle」「〇〇と〇〇の違い」）。そうでなければ空"""
+    terms = explain_terms(text)
+    return f"{terms[0]}と{terms[1]}の違い" if len(terms) > 1 else "".join(terms)
 
 
 # URL を送られた（リール・記事など）：検索の言葉にしても見つからない（2026-12-22：Instagram の URL を Tavily に投げて
