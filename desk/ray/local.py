@@ -646,7 +646,7 @@ class GeminiBrain(_Cancelable):
         self.wants_search = False  # handoff のうち「@検索」（今の情報を調べないと答えられない）
         body = {"systemInstruction": {"parts": [{"text": system}]},
                 "contents": contents,
-                "generationConfig": {"temperature": self.c["temperature"], "maxOutputTokens": 1024}}
+                "generationConfig": {"temperature": self.c["temperature"], "maxOutputTokens": 2048}}
         if search:
             body["tools"] = [{"google_search": {}}]  # グーグル検索で裏づけて答える
         req = urllib.request.Request(self.API.format(model=self.c["model"]), json.dumps(body).encode(),

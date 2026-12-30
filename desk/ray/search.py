@@ -291,7 +291,9 @@ class SearchBrain:
             return Found(log=log)
         # 「近く」は検索では場所の名前に置き換えたので、要約にも伝える。伝えないと「位置情報が分からない」と断った（2026-12-21）
         asked = f"{text}\n（「近く」は{self.near()}のあたり。検索もそこで調べた）" if self.near() and _NEAR.search(text) else text
-        answer = self.gemini.summarize(system, history, asked, on_text) if gemini_ok else None
+        # 開いている店探しは、答えがそろうまで話さず調べ直しも決めるので、これまでどおり短く。予備の Cloudflare（Llama）は JSON を崩すので画面なし
+        shown = system if shop_open else self._present(system, text)
+        answer = self.gemini.summarize(shown, history, asked, on_text) if gemini_ok else None
         if answer and not (shop_open and hours.UNKNOWN_RE.match(answer)):
             return self._found(answer, "gemini", log, sources, out, held)
         if answer:
@@ -366,6 +368,16 @@ class SearchBrain:
     def _rules(self) -> str:
         from .local import speak_rules
         return speak_rules()
+
+    def _present(self, system: str, text: str) -> str:
+        """まとめの指示に、画面の決まり（「手短に」なら短く）を足す"""
+        from .brain import BRIEF_RULES, SEARCH_PRESENT
+        from .local import brief_ask, chatting
+        if brief_ask(text):
+            return system + BRIEF_RULES
+        if chatting() or not self.cfg.get("ui", {}).get("enabled", True):
+            return system
+        return system.replace("全部で3文まで。", "全部で8文まで。") + SEARCH_PRESENT
 
     def _found(self, answer, by, log, sources, on_text, held=()) -> Found:
         if held:  # 店探し：そろうまで待っていた答え
