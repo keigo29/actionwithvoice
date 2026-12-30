@@ -24,6 +24,7 @@ CONFIRMED_PROMPT = "はい、さきほど確認した操作を実行してくだ
 WORK_BY = {"claude", "codex", "codex_cmd"}  # 作業や記録の話を受ける頭
 MORE_SCENES = "続きは、次と言ってください。"
 ASK_DEEPEN = "気になる所を、深掘りしますか？"
+PARTIAL_END = "説明を作っている途中で止めたので、ここまでです。"
 ASK_DEEPEN_SEC = 120  # 聞いたあと、番号や「はい」だけの返事を深掘りとして受ける秒数
 MORE_TEXT = "続きを聞くときは、続きと言ってください。"
 EMPTY_ANSWER = "うまく答えを作れませんでした。言い方を少し変えて、もう一度聞いてください。"
@@ -33,6 +34,7 @@ NOTICE_POLL = 0.3  # 知らせを待たせているとき、会話が終わっ�
 # 画面を見せながら話しているとき（話し終えたあとも）、Claude を呼ばずに扱う言葉
 _END = r"[。.!！]?$"
 NEXT_RE = re.compile(r"^(次|つぎ|次へ|次の|進んで|続けて|続き)" + _END)
+RESUME_RE = re.compile(r"^(?:続きから|途中から|続けて|続き)(?:話して|はなして|話す|説明して|再開して|再開|お願い|どうぞ)?(?:ください)?" + _END)  # 目次を押して止めた説明の続き
 BACK_RE = re.compile(r"^(戻って|もどって|前|まえ|前の|一つ前|ひとつ前)" + _END)
 AGAIN_RE = re.compile(r"^(もう一回|もう一度|もういっかい|最初から)" + _END)
 BIG_RE = re.compile(r"^(大きく|おおきく|拡大)" + _END)
@@ -185,6 +187,9 @@ class Assistant:
         self.board_id = 0
         self.seen = -1                       # いちばん先まで見せた場面
         self.picked: str | None = None       # 画面で押して選んだパネル
+        self.resume: tuple | None = None     # 話の途中で目次を押して止めたとき：（場面の列, 続きの場面, 頭が答えを作っている途中だったか）
+        self.told = False                    # 場面のあとの、絵のない文（深掘りの問いかけなど）を話している
+        self.answering = False               # 頭が答えを作っている途中
         self.deepen_until = 0.0              # 「深掘りしますか？」の返事を待つ締め切り
         self.asking = ""                     # いま答えている頼み（外の画像を読みこんでよいかを決める）
         self.keep_inside = True              # 今の台本を、外の無料枠に渡さない扱いにするか（deepen）
@@ -749,8 +754,10 @@ class Assistant:
             try:
                 if inside and hasattr(self.brain, "inside_next"):
                     self.brain.inside_next = True  # 持ち主のデータの画面の深掘り：外の無料枠・Gemini・検索に渡さない
+                self.answering = True
                 res = self.brain.ask(prompt, on_text, session_id=session, confirmed=confirmed)
             finally:
+                self.answering = False
                 waiter.end()
                 progress.set_sink(None)
                 if steps:
@@ -894,6 +901,7 @@ class Assistant:
         scene = dict(last_visual, index=i, total=len(self.deck)) if last_visual else None
         self._screen(scene["kind"] if scene else None)
         self.seen, self.picked = max(self.seen, i) if self.board_of is self.deck else i, None
+        self.resume, self.told = None, False
         self.hub.set(state=state, text=decks.subtitle(sc), scene=scene, **self._board(), **self._play_state(speaking=state == "speaking"))
 
     # --- パネルを並べて残す画面（台本 deck と、再生の状態 play を画面へ送る） ---
@@ -912,7 +920,13 @@ class Assistant:
         if speaking and 0 <= self.pos < len(self.deck):
             focus = self._target()
         return {"play": {"deck": self.board_id, "status": decks.statuses(len(self.deck), self.pos, self.seen, speaking),
-                         "focus": focus, "target": self._target(), "ask": ask}}
+                         "focus": focus, "target": self._target(), "ask": ask, "resume": self._resume_panel()}}
+
+    def _resume_panel(self) -> str | None:
+        """「続きから話す」で始まるパネル。止めた説明がなければ None"""
+        if not self.resume or self.resume[0] is not self.deck:
+            return None
+        return decks.build(self.deck)[self.resume[1]]["focus"] or self._target()
 
     def _target(self) -> str | None:
         """「そこ」が指すパネル：画面で押したもの、なければ、いま（最後に）話したもの"""
@@ -931,13 +945,15 @@ class Assistant:
             return False
         if pid and pid not in {p["id"] for p in decks.panels(decks.build(self.deck))}:
             return False
-        self.picked = pid or None
         if state == "speaking":
-            self.cut.set()
+            self.cut.set()  # 先に止める（このあと次の場面が始まって、止めた場所がずれないように）
+            i = self.pos + bool(self.told)
+            self.resume = (self.deck, i, self.answering) if 0 <= i < len(self.deck) else None
             self.speaker.stop()
             if self.brain:
                 self.brain.cancel()
             self.hub.set(state="idle", text="")
+        self.picked = pid or None
         self.hub.set(**self._play_state(focus=self.picked, ask=self.clock() < self.deepen_until))
         return True
 
@@ -1019,18 +1035,25 @@ class Assistant:
                     self._prepare(sc)
             self.deck, self.pos, self.on_screen = parsed, -1, None
             self.hub.set(state="speaking", question="", answer="", text="", scene=None, deck=None, play=None)
-            self._play(0)
-            ask = not self.cut.is_set() and self._ask_deepen("", parsed, False)
-            self.speaker.wait(timeout=600)
-            if not self.cut.is_set() or self.picked:
-                ask = ask and not self.cut.is_set()
-                self.hub.set(state="idle", text="", **self._play_state(ask=ask, focus=self.picked))
-                if ask:
-                    self.deepen_until = self.clock() + ASK_DEEPEN_SEC
-                    self._follow_up()
+            self._play_out(0)
         finally:
             self.busy.clear()
         return len(parsed)
+
+    def _play_out(self, start: int, partial: bool = False) -> None:
+        """start の場面から終わりまで話して、深掘りするかを聞く。partial：答えを作っている途中で止めたので、この先の場面はない"""
+        deck = self.deck
+        self._play(start)
+        if partial and not self.cut.is_set():
+            self._say_plain(PARTIAL_END)
+        ask = not self.cut.is_set() and self._ask_deepen("", deck, False)
+        self.speaker.wait(timeout=600)
+        if self.deck is deck and (not self.cut.is_set() or self.picked):
+            ask = ask and not self.cut.is_set()
+            self.hub.set(state="idle", text="", **self._play_state(ask=ask, focus=self.picked))
+            if ask:
+                self.deepen_until = self.clock() + ASK_DEEPEN_SEC
+                self._follow_up()
 
     def _screen(self, kind: str | None) -> None:
         """画面の種類が変わったときだけ、開く・閉じる音を鳴らす"""
@@ -1077,10 +1100,17 @@ class Assistant:
 
     def _say_plain(self, said: str) -> None:
         """場面の指示のない文。字幕は、その文が鳴り始めたときに変える"""
-        self.speaker.say(said, on_start=lambda: self.hub.set(state="speaking", text=said))
+        def show() -> None:
+            self.told = True
+            self.hub.set(state="speaking", text=said)
+        self.speaker.say(said, on_start=show)
 
     def _navigate(self, question: str) -> bool:
         q = question.strip()
+        if self.resume and self.resume[0] is self.deck and RESUME_RE.match(q):
+            _, start, partial = self.resume
+            self._play_out(start, partial)
+            return True
         if self.rest and NEXT_RE.match(q) and not (self.deck and self.pos < len(self.deck) - 1):
             budget = guard.Budget()
             said = budget.take("".join(self.rest))

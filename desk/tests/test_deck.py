@@ -197,6 +197,42 @@ class BoardTest(unittest.TestCase):
         a.present(EXAMPLE.read_text(encoding="utf-8"))
         self.assertEqual(len(s.said), 3)  # 残りの場面も、深掘りの問いかけも話さない
         self.assertEqual((hub.state["state"], hub.state["play"]["focus"]), ("idle", "conclusion"))
+        # 「続きから話す」：止めた場面の頭から、終わりまで話して、深掘りするかを聞く
+        self.assertEqual(hub.state["play"]["resume"], "caffeine")
+        self.assertTrue(a.pick_panel(""))  # 全体を見ても、続きは消えない
+        self.assertEqual(hub.state["play"]["resume"], "caffeine")
+        cut, s.say = s.said[2], say
+        a.handle_text("続きから話す")
+        self.assertEqual((s.said[3], len(s.said), s.said[-1]), (cut, 7, app.ASK_DEEPEN))
+        self.assertEqual((hub.state["play"]["resume"], hub.state["play"]["ask"], hub.state["state"]), (None, True, "idle"))
+
+    def test_nothing_to_resume_after_the_last_scene(self):
+        a, b, s, hub, shown = self.make([])
+        say = s.say
+
+        def pick_on_ask(text, on_start=None):
+            say(text, on_start=on_start)
+            if text == app.ASK_DEEPEN:
+                self.assertTrue(a.pick_panel("conclusion"))
+        s.say, a.brain = pick_on_ask, None
+        a.present(EXAMPLE.read_text(encoding="utf-8"))
+        self.assertIsNone(hub.state["play"]["resume"])
+
+    def test_resume_when_the_answer_was_cut_short(self):
+        a, b, s, hub, shown = self.make([TWO])
+        say = s.say
+
+        def pick_on_second(text, on_start=None):
+            say(text, on_start=on_start)
+            if len(s.said) == 2:
+                self.assertTrue(a.pick_panel("panel-1"))
+        s.say = pick_on_second
+        a.handle_text("お茶の選び方")
+        self.assertEqual(hub.state["play"]["resume"], "panel-2")
+        s.say = say
+        a.handle_text("続けて")
+        self.assertEqual(len(b.calls), 1)  # もう一度 AI に聞かない
+        self.assertIn(app.PARTIAL_END, s.said)
 
     def test_missing_item_is_skipped_and_weather_can_be_retried(self):
         text = '@画面 note {"path":"Notes/ない.md"}\nノートの話です。\n' + TWO
@@ -389,6 +425,17 @@ class PageTest(unittest.TestCase):
             self.inside(page, 4)
             self.apart(page, 4)
             self.assertFalse(page.locator(".toc").is_visible())
+            self.assertEqual(page.locator(".dbar .go").count(), 0)
+            hub.set(play={**hub.state["play"], "focus": "conclusion", "ask": False, "resume": "caffeine"})  # 途中で目次を押した
+            page.wait_for_selector(".dbar .go")
+            self.assertIn("途中", page.locator('.toc button[data-to="caffeine"]').inner_text())
+            self.assertEqual(page.locator(".bp.gone").count(), 0)  # 済んだパネルの札は、どれも隠れない
+            self.apart(page, 4)
+            page.set_viewport_size({"width": 1920, "height": 1080})  # 大きい画面では、字も大きく
+            page.wait_for_function("parseFloat(getComputedStyle(document.querySelector('.toc button')).fontSize) > 19")
+            page.set_viewport_size({"width": 1280, "height": 800})
+            hub.set(play={**hub.state["play"], "focus": None, "ask": True, "resume": None})
+            page.wait_for_function("!document.querySelector('.dbar .go') && !document.querySelector('.bp.now')")
             low = max(b["y"] + b["height"] for b in (page.locator(".bp").nth(i).bounding_box() for i in range(4)))
             self.assertGreater(low, 560)  # 下半分も使う
             # 長い表：光らせる行の前後だけを大きく、全体は小さい一覧で。40行を超えても画面に収まる
