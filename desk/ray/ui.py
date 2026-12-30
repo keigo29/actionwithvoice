@@ -430,7 +430,9 @@ def serve(hub: StateHub, port: int, host: str = "127.0.0.1",
                     d = json.loads(body.decode("utf-8") or "{}")
                 except (UnicodeDecodeError, ValueError):
                     d = {}
-                self._json(200, {"ok": bool(to["present"](str(d.get("panel") or "") if isinstance(d, dict) else ""))})
+                d = d if isinstance(d, dict) else {}
+                act = to.get("retry") if d.get("retry") else to["present"]  # retry：取れなかったパネルをもう一度
+                self._json(200, {"ok": bool(act and act(str(d.get("panel") or "")))})
                 return
             if path == "/api/gesture":  # 手で操作するモードの入り切り（画面の G キー・手が見えなくなったとき）
                 try:

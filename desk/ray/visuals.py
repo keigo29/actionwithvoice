@@ -169,7 +169,8 @@ def note(root: Path, params: dict) -> dict:
     rel = str(params.get("path", "")).lstrip("/")
     p = (root / rel).resolve()
     if not rel or root.resolve() not in p.parents or not p.exists():
-        return {"error": f"ノートが見つかりません：{rel}"}
+        print(f"（ノートが見つかりません：{rel}）")
+        return {"error": "ノートが見つかりませんでした"}
     lines = read(p).splitlines()
     quotes = params.get("quote") or params.get("quotes") or []
     if isinstance(quotes, str):
@@ -400,7 +401,7 @@ KAKEI_LABELS = {
 def kakei(root: Path, params: dict) -> dict:
     p = root / "Data" / "kakei.json"
     if not p.exists():
-        return {"error": "Data/kakei.json がありません"}
+        return {"error": "家計の記録がまだありません"}
     data = json.loads(read(p))
     month = params.get("month") or today().strftime("%Y-%m")
     txs = [t for t in data.get("txs", []) if str(t.get("date", "")).startswith(month)]
@@ -437,7 +438,7 @@ def kakei(root: Path, params: dict) -> dict:
 def workout(root: Path, params: dict) -> dict:
     p = root / "Data" / "kintore" / "sets.csv"
     if not p.exists():
-        return {"error": "Data/kintore/sets.csv がありません"}
+        return {"error": "筋トレの記録がまだありません"}
     since = (today() - dt.timedelta(days=int(params.get("days", 90)))).isoformat()
     want = params.get("exercise")
     only = set(params.get("exercises") or [])  # その日にやった種目だけ（actions._workout）
@@ -491,7 +492,7 @@ def weather(cfg: dict, params: dict, fetch=None) -> dict:
         try:
             dd = json.loads((fetch or _get)(url))["daily"]
         except Exception as e:  # noqa: BLE001
-            return {"error": failed("天気は取得できませんでした", e), "place": place, "date": day.isoformat()}
+            return {"error": failed("天気は取得できませんでした", e), "retry": True, "place": place, "date": day.isoformat()}
         days = [{"date": d, "dow": "月火水木金土日"[dt.date.fromisoformat(d).weekday()], "sky": WEATHER_CODES.get(c, ""),
                  "max": round(hi), "min": round(lo), "pop": pp or 0}
                 for d, c, hi, lo, pp in zip(dd["time"], dd["weather_code"], dd["temperature_2m_max"],
@@ -505,7 +506,7 @@ def weather(cfg: dict, params: dict, fetch=None) -> dict:
         raw = (fetch or _get)(url)
         h = json.loads(raw)["hourly"]
     except Exception as e:  # noqa: BLE001 ネットが無くても画面は出す
-        return {"error": failed("天気は取得できませんでした", e), "place": place, "date": day.isoformat()}
+        return {"error": failed("天気は取得できませんでした", e), "retry": True, "place": place, "date": day.isoformat()}
     hours = [{"time": t[11:16], "temp": round(tp), "pop": pp or 0, "sky": WEATHER_CODES.get(c, "")}
              for t, tp, pp, c in zip(h["time"], h["temperature_2m"], h["precipitation_probability"], h["weather_code"])]
     every = int(params.get("every", 3))
@@ -525,7 +526,7 @@ def diff(root: Path, params: dict, run=subprocess.run) -> dict:
         head = "まだコミットしていない変更"
     else:
         if not re.fullmatch(r"[\w./~^-]{1,60}", ref):
-            return {"error": "ref の形が正しくありません"}
+            return {"error": "どの変更かを読み取れませんでした"}
         cmd = ["git", "-C", str(repo), "-c", "core.quotepath=false", "show", "--no-color", "--format=%h %s", ref]
         head = ""
     try:
@@ -533,7 +534,7 @@ def diff(root: Path, params: dict, run=subprocess.run) -> dict:
         status = run(["git", "-C", str(repo), "status", "--short", "--branch"],
                      capture_output=True, text=True, timeout=15).stdout
     except Exception as e:  # noqa: BLE001
-        return {"error": failed("ファイルの変更は取得できませんでした", e)}
+        return {"error": failed("ファイルの変更は取得できませんでした", e), "retry": True}
     lines = out.splitlines()
     if not head and lines:
         head, lines = lines[0], lines[1:]
@@ -590,9 +591,12 @@ def build(kind: str, params: dict, cfg: dict) -> dict:
         elif kind in KINDS:
             data = globals()[kind](root, params)
         else:
-            return {"kind": "text", "data": {"error": f"知らない種類です：{kind}"}}
+            print(f"（知らない画面の種類です：{kind}）")
+            return {"kind": "text", "data": {"error": "この画面は表示できませんでした", "title": params.get("title") or ""}}
     except Exception as e:  # noqa: BLE001 絵が作れなくても話は続ける
         data = {"error": failed(f"{name_ja(kind)}は表示できませんでした", e)}
+    if data.get("error") and not data.get("retry"):
+        data["skip"] = True  # やり直しても出ない：この項目は飛ばして、次の場面へ（app.py の _play）
     if data.get("error") and not data.get("title"):  # 失敗しても、何のパネルかは分かるように
         data["title"] = params.get("title") or name_ja(kind)
     return {"kind": kind, "data": data}

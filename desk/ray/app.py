@@ -713,6 +713,8 @@ class Assistant:
             said = budget.take(speech.clean_for_speech(guard.drop_english(t)))
             if not said:
                 return
+            if new_deck and ((new_deck[-1].visual or {}).get("data") or {}).get("skipped"):
+                return  # 飛ばした項目の説明の続き
             if new_deck and next_step(new_deck[-1]):
                 # 手順の画面：続く文ごとに、次の手順を光らせる（2026-12-06：1番を光らせたまま、2番に進まなかった）
                 new_deck.append(next_step(new_deck[-1], said))
@@ -805,7 +807,7 @@ class Assistant:
         ask = (not chat and not res.is_error and not self.cut.is_set() and not self.awaiting_confirm and not self.quiet
                and self._ask_deepen(res.answer, new_deck, budget.overflow))
         self.speaker.wait(timeout=120)
-        extra = {**self._board(), **self._play_state(ask=ask)} if self.deck is new_deck and new_deck else {}
+        extra = {**self._board(), **self._play_state(ask=ask, focus=self.picked)} if self.deck is new_deck and new_deck else {}
         if self.awaiting_confirm:
             extra["scene"] = {"kind": "confirm", "data": {"text": res.answer}, "index": 0, "total": 1}
             self._screen("confirm")
@@ -923,14 +925,34 @@ class Assistant:
             self.hub.set(**self._board())
 
     def pick_panel(self, pid: str) -> bool:
-        """画面でパネルを押した：そのパネルに寄せる（空なら全体に戻す）。話している間は、声に合わせたまま"""
-        if self.board_of is not self.deck or not self.deck or self.hub.state.get("state") != "idle":
+        """画面でパネルを押した：そのパネルに寄せる（空なら全体に戻す）。話している途中なら、話を止めてその場面へ"""
+        state = self.hub.state.get("state")
+        if self.board_of is not self.deck or not self.deck or state not in ("idle", "listening", "speaking") or (state == "speaking" and not pid):
             return False
         if pid and pid not in {p["id"] for p in decks.panels(decks.build(self.deck))}:
             return False
         self.picked = pid or None
+        if state == "speaking":
+            self.cut.set()
+            self.speaker.stop()
+            if self.brain:
+                self.brain.cancel()
+            self.hub.set(state="idle", text="")
         self.hub.set(**self._play_state(focus=self.picked, ask=self.clock() < self.deepen_until))
         return True
+
+    def retry_panel(self, pid: str) -> bool:
+        """取れなかったパネルの「もう一度試す」。取れたら、パネルをその場で入れかえる"""
+        deck = self.deck
+        if self.board_of is not deck or not deck:
+            return False
+        ok = False
+        for sc, row in zip(deck, decks.build(deck)):
+            if (row["panel"] or {}).get("id") == pid and ((sc.visual or {}).get("data") or {}).get("retry"):
+                self._prepare(sc)
+                ok = not sc.visual["data"].get("error")
+                self._refresh_board(sc)
+        return ok
 
     def _ask_deepen(self, answer: str, deck: list, overflow: bool) -> bool:
         """パネルが2つ以上出た説明の終わりに、深掘りするかを聞く。ほかの問いかけで終わっているときは聞かない"""
@@ -998,10 +1020,11 @@ class Assistant:
             self.deck, self.pos, self.on_screen = parsed, -1, None
             self.hub.set(state="speaking", question="", answer="", text="", scene=None, deck=None, play=None)
             self._play(0)
-            ask = self._ask_deepen("", parsed, False)
+            ask = not self.cut.is_set() and self._ask_deepen("", parsed, False)
             self.speaker.wait(timeout=600)
-            if not self.cut.is_set():
-                self.hub.set(state="idle", text="", **self._play_state(ask=ask))
+            if not self.cut.is_set() or self.picked:
+                ask = ask and not self.cut.is_set()
+                self.hub.set(state="idle", text="", **self._play_state(ask=ask, focus=self.picked))
                 if ask:
                     self.deepen_until = self.clock() + ASK_DEEPEN_SEC
                     self._follow_up()
@@ -1027,6 +1050,10 @@ class Assistant:
         for i in range(start, end):
             if self.cut.is_set():
                 return
+            if self._skips(deck, i):
+                deck[i].visual["data"]["skipped"] = True
+                deck[i].speech = f"{deck[i].visual['data']['error']}。この項目を飛ばします。"
+                deck[i].params = {k: v for k, v in deck[i].params.items() if k != "subtitle"}
             text = deck[i].speech
             if budget is not None and text:
                 text = budget.take(text, opener_ok=False)  # 場面の文は全部数える
@@ -1041,6 +1068,12 @@ class Assistant:
             if text:
                 print(f"🔊 {text}")
             self.speaker.say(text or "", on_start=show)
+
+    def _skips(self, deck: list, i: int) -> bool:
+        """絵を出せず、やり直しても出ない場面か。前後に別の場面があるときだけ飛ばす（それだけの返事なら、答えを話す）"""
+        from . import local
+        data = (deck[i].visual or {}).get("data") or {}
+        return bool(self.board and len(deck) > 1 and data.get("skip") and not local.chatting())
 
     def _say_plain(self, said: str) -> None:
         """場面の指示のない文。字幕は、その文が鳴り始めたときに変える"""

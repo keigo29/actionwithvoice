@@ -528,7 +528,7 @@ def run(cfg: dict, use_ui: bool) -> None:
                 vision.start_face()
             assistant.vision = vision
             local["face"] = assistant.finish_face
-            local["present"] = assistant.pick_panel
+            local["present"], local["retry"] = assistant.pick_panel, assistant.retry_panel
             if vision is not None and cfg["face"].get("enabled", True) and cfg["face"].get("auto", True):
                 assistant.face_watch()  # 言わなくても、画面の前に顔が映れば測る
             local["gesture"] = lambda on: assistant.set_gesture(on, quiet=True)
@@ -806,10 +806,13 @@ def present(cfg: dict, path: Path, quiet: bool = False, hold: bool = True) -> in
 
     class Reader:
         """--quiet・声の無い所：読む長さだけ待って、画面を進める"""
+        halt = threading.Event()
+
         def say(self, t, on_start=None):
             on_start and on_start()
-            time.sleep(min(6.0, .8 + len(t) * .12))
-        def stop(self): pass
+            self.halt.clear()
+            self.halt.wait(min(6.0, .8 + len(t) * .12))
+        def stop(self): self.halt.set()
         def wait(self, timeout=None): return True
 
     hub = StateHub()
@@ -825,7 +828,7 @@ def present(cfg: dict, path: Path, quiet: bool = False, hold: bool = True) -> in
         else:
             hub.set(state="idle", text="台本の再生だけなので、答えは作りません。ふだんの Ray で聞いてください", play=dict(hub.state.get("play") or {}, ask=False, focus=None))
 
-    server = serve(hub, 0, local={"ask": ask, "stop": lambda: None, "present": assistant.pick_panel})
+    server = serve(hub, 0, local={"ask": ask, "stop": lambda: None, "present": assistant.pick_panel, "retry": assistant.retry_panel})
     url = f"http://localhost:{server.server_address[1]}/"
     print(f"画面：{url}（Ctrl+C で終わる）")
     if hold and cfg["ui"].get("open_browser"):

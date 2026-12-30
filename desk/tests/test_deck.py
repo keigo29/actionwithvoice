@@ -184,6 +184,40 @@ class BoardTest(unittest.TestCase):
         a.handle_text("戻って")
         self.assertEqual(hub.state["play"]["focus"], "panel-1")
 
+    def test_pick_while_speaking_stops_and_goes_there(self):
+        a, b, s, hub, shown = self.make([])
+        say = s.say
+
+        def pick_on_third(text, on_start=None):
+            say(text, on_start=on_start)
+            if len(s.said) == 3:
+                self.assertFalse(a.pick_panel(""))  # 余白を押しただけでは止めない
+                self.assertTrue(a.pick_panel("conclusion"))
+        s.say, a.brain = pick_on_third, None
+        a.present(EXAMPLE.read_text(encoding="utf-8"))
+        self.assertEqual(len(s.said), 3)  # 残りの場面も、深掘りの問いかけも話さない
+        self.assertEqual((hub.state["state"], hub.state["play"]["focus"]), ("idle", "conclusion"))
+
+    def test_missing_item_is_skipped_and_weather_can_be_retried(self):
+        text = '@画面 note {"path":"Notes/ない.md"}\nノートの話です。\n' + TWO
+        a, b, s, hub, shown = self.make([text])
+        a.handle_text("お茶の選び方")
+        self.assertEqual(s.said[:2], ["ノートが見つかりませんでした。この項目を飛ばします。", "まず結論です。"])
+        self.assertNotIn("ない.md", json.dumps(hub.state["deck"], ensure_ascii=False))
+        a, b, s, hub, shown = self.make(['@画面 note {"path":"Notes/ない.md"}\nノートはまだありません。'])
+        a.handle_text("ノートを見せて")
+        self.assertEqual(s.said, ["ノートはまだありません。"])  # それだけの返事なら、答えを話す
+        from ray import visuals
+        a, b, s, hub, shown = self.make(['@画面 weather {}\n天気です。\n' + TWO])
+        with mock.patch.object(visuals, "weather", return_value={"error": "天気は取得できませんでした", "retry": True}):
+            a.handle_text("天気とお茶")
+            self.assertIn("天気です。", s.said)
+            self.assertFalse(a.retry_panel("panel-1"))
+        with mock.patch.object(visuals, "weather", return_value={"title": "天気", "hours": []}):
+            self.assertTrue(a.retry_panel("panel-1"))
+        self.assertNotIn("error", hub.state["deck"]["scenes"][0]["panel"]["data"])
+        self.assertFalse(a.retry_panel("panel-2"))
+
     def test_example_plays_without_ai(self):
         a, b, s, hub, shown = self.make([])
         self.assertEqual(a.present(EXAMPLE.read_text(encoding="utf-8")), 5)
@@ -275,14 +309,17 @@ class ErrorTest(unittest.TestCase):
 class ApiTest(unittest.TestCase):
     def test_pick_from_the_page(self):
         got = []
-        srv = serve(StateHub(), 0, local={"ask": print, "stop": print, "present": lambda p: got.append(p) or True})
+        srv = serve(StateHub(), 0, local={"ask": print, "stop": print, "present": lambda p: got.append(p) or True, "retry": lambda p: got.append("retry:" + p) or True})
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
         r = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/api/present", json.dumps({"panel": "a"}).encode(),
                                    {"Content-Type": "application/json", "X-Ray": "1"})
         with urllib.request.urlopen(r) as f:
             self.assertTrue(json.load(f)["ok"])
-        self.assertEqual(got, ["a"])
+        r.data = json.dumps({"panel": "a", "retry": True}).encode()
+        with urllib.request.urlopen(r) as f:
+            self.assertTrue(json.load(f)["ok"])
+        self.assertEqual(got, ["a", "retry:a"])
 
 
 try:
@@ -298,6 +335,15 @@ class PageTest(unittest.TestCase):
         for i in range(n):
             box = page.locator(".bp").nth(i).bounding_box()
             self.assertTrue(box["x"] >= 0 and box["y"] >= 0 and box["x"] + box["width"] <= 1280 and box["y"] + box["height"] <= 800, box)
+
+    def apart(self, page, n):
+        """パネルどうしが重ならない"""
+        b = [page.locator(".bp").nth(i).bounding_box() for i in range(n)]
+        for i in range(n):
+            for j in range(i):
+                p, q = b[i], b[j]
+                self.assertTrue(p["x"] + p["width"] <= q["x"] or q["x"] + q["width"] <= p["x"]
+                                or p["y"] + p["height"] <= q["y"] or q["y"] + q["height"] <= p["y"], (p, q))
 
     def test_board_on_the_page(self):
         hub = StateHub()
@@ -320,33 +366,45 @@ class PageTest(unittest.TestCase):
                 at(pos)
                 page.wait_for_function(f"document.querySelectorAll('.bp').length === {n}")
                 box = page.locator(".bp.now").bounding_box()
-                self.assertTrue(.6 <= box["width"] / 1280 <= .78, box)  # いまのパネルは、画面の幅の 6〜8 割
-                self.assertGreater(box["height"], 400)
+                self.assertTrue(.57 <= box["width"] / 1280 <= .66, box)  # いまのパネルは、画面の幅の約6割
+                self.apart(page, n)
                 self.inside(page, n)
                 cap = page.locator("#say").bounding_box()  # 字幕は下の中央で、パネルに重ならない
                 self.assertLess(abs(cap["x"] + cap["width"] / 2 - 640), 2)
                 self.assertGreaterEqual(cap["y"], box["y"] + box["height"])
-                self.assertEqual(page.locator(".nx").is_visible(), pos < 4)  # 次に見るパネルの入口
+                rows = page.locator(".toc button").all_inner_texts()  # 目次：全部のパネルの番号・題・状態
+                self.assertEqual(len(rows), 4)
+                self.assertIn("説明中", rows[n - 1])
+                self.assertEqual(sum("次" in r.split("\n")[-1] for r in rows), 1 if n < 4 else 0)
                 self.assertTrue(page.locator(".dbar").is_hidden())
             at(4, speaking=False)
             page.wait_for_selector(".dbar button")
             self.inside(page, 4)
-            self.assertFalse(page.locator(".nx").is_visible())
+            self.apart(page, 4)
+            self.assertFalse(page.locator(".toc").is_visible())
+            low = max(b["y"] + b["height"] for b in (page.locator(".bp").nth(i).bounding_box() for i in range(4)))
+            self.assertGreater(low, 560)  # 下半分も使う
             # 長い表：光らせる行の前後だけを大きく、全体は小さい一覧で。40行を超えても画面に収まる
             rows = [[str(i), "x"] for i in range(60)]
             long = deck.build(deck.from_json([{"speech": "a", "panel": {"id": "t", "type": "text", "body": "a"}},
                                               {"speech": "b", "highlight": [30], "panel": {"id": "l", "type": "table", "title": "表", "data": {"columns": ["a", "b"], "rows": rows}}}]))
             hub.set(state="speaking", scene={"kind": "table", "data": {}, "index": 1, "total": 2}, deck={"id": 2, "scenes": long},
                     play={"deck": 2, "status": ["done", "now"], "focus": "l", "target": "l", "ask": False})
-            page.wait_for_selector(".tmap")
+            page.wait_for_selector(".txc")
             self.assertEqual(page.locator(".txc td:first-child").all_inner_texts(), ["28", "29", "30", "31", "32"])
-            self.assertEqual(page.locator(".tmap li").count(), 60)
+            self.assertEqual(page.locator(".txc .more").inner_text(), "全60行のうち29〜33行")
             self.assertEqual(page.locator(".pbody.over").count(), 0)
             step = deck.build(deck.from_json([{"speech": "a", "panel": {"id": "t", "type": "text", "body": "a"}},
                                               {"speech": "b", "highlight": 1, "panel": {"id": "s", "type": "timeline", "title": "手順", "data": {"view": "steps", "steps": ["量る", "入れる", "待つ"]}}}]))
             hub.set(deck={"id": 3, "scenes": step}, play={"deck": 3, "status": ["done", "now"], "focus": "s", "target": "s", "ask": False})
             page.wait_for_selector(".bp.now .step.now")
             page.wait_for_function("document.querySelector('.bp.now').z >= 1.3")  # 短い中身は、大きい字で出る
+            err = deck.build(deck.from_json([{"speech": "a", "panel": {"id": "t", "type": "text", "body": "a"}},
+                                             {"speech": "b", "panel": {"id": "w", "type": "chart", "title": "天気", "data": {"view": "weather", "error": "天気は取得できませんでした", "retry": True}}}]))
+            hub.set(deck={"id": 4, "scenes": err}, play={"deck": 4, "status": ["done", "now"], "focus": "w", "target": "w", "ask": False})
+            page.wait_for_selector(".bp.now [data-retry]")
+            box = page.locator(".bp.now").bounding_box()
+            self.assertTrue(box["width"] <= 560 and box["height"] < 240, box)  # うまく出せなかったパネルは小さく
             hub.set(scene=None, deck=None, play=None)
             page.wait_for_function("!document.querySelector('.bp')")
             self.assertEqual(errors, [])
