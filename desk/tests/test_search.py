@@ -7,7 +7,7 @@ import urllib.error
 from datetime import datetime
 from pathlib import Path
 
-from ray import cmdlog, config, local, search
+from ray import brain, cmdlog, config, local, search
 from ray.app import Assistant
 from ray.ui import StateHub
 from tests.test_local import FakeClaude, FakeResp, chat_stream, sse
@@ -321,6 +321,43 @@ class QueryTest(unittest.TestCase):
         self.assertTrue(search.SearchBrain(cfg, None, env={"TAVILY_API_KEY": "k"}).available())
         cfg["search"]["api_key"] = "k2"
         self.assertEqual(search.SearchBrain(cfg, None, env={}).key, "k2")
+
+
+class PresentTest(Base):
+    """調べた答えも、何枚かの場面にする（2026-12-31）"""
+
+    def system(self, text, chat=False):
+        seen = []
+
+        class Gem:
+            def available(self): return True
+            def summarize(self, system, history, asked, on_text): seen.append(system); return "答えです。"
+        b = search.SearchBrain(self.cfg, Gem(), urlopen=FakeNet(tavily=[RAMEN, []]), env={"TAVILY_API_KEY": KEY}, now=lambda: NOW)
+        local.STYLE.chat = chat
+        try:
+            b.ask(text, [], lambda t: None)
+        finally:
+            local.STYLE.chat = False
+        return seen[0]
+
+    def test_default_has_the_screen_rules(self):
+        s = self.system("家系ラーメンを調べて")
+        self.assertIn(brain.SEARCH_PRESENT, s)
+        self.assertNotIn("全部で3文まで。", s)
+
+    def test_brief_and_chat_do_not(self):
+        s = self.system("家系ラーメンを手短に教えて")
+        self.assertIn(brain.BRIEF_RULES, s)
+        self.assertNotIn(brain.SEARCH_PRESENT, s)
+        self.assertNotIn(brain.SEARCH_PRESENT, self.system("家系ラーメンを調べて", chat=True))
+
+    def test_scenes_come_before_the_sources(self):
+        net = FakeNet(tavily=[RAMEN, []], gemini=[['@画面 text {"title":"結論","body":"吉村家"}\n横浜駅の吉村家です。\n']])
+        gem = local.GeminiBrain(self.cfg, urlopen=net, now=lambda: NOW, env={"GEMINI_API_KEY": "g"})
+        got = []
+        found = search.SearchBrain(self.cfg, gem, urlopen=net, env={"TAVILY_API_KEY": KEY}, now=lambda: NOW).ask("家系ラーメンを調べて", [], got.append)
+        self.assertEqual(found.answer.strip(), "横浜駅の吉村家です。")
+        self.assertTrue(got[0].startswith("@画面 text") and got[-1].startswith("@画面 sources"), got)
 
 
 class LogTest(Base):
