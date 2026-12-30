@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 
 from . import alarm as alarm_mod
-from . import actions, facecheck, intent, progress, cmdlog, guard, live, routine, scenes, screenlog, shots, speech, stt, visuals, waiting
+from . import actions, deck as decks, facecheck, intent, progress, cmdlog, guard, live, routine, scenes, screenlog, shots, speech, stt, visuals, waiting
 from .audio import MIN_SEC, duration, save_wav
 from .brain import RESET_RE, Result, classify_reply, describe_denied, is_confirm
 
@@ -23,6 +23,9 @@ SOURCE_SHOTS = 3  # 調べたページの一覧で写真を撮る数（1件 数�
 CONFIRMED_PROMPT = "はい、さきほど確認した操作を実行してください。終わったら結果を短く教えてください。"
 WORK_BY = {"claude", "codex", "codex_cmd"}  # 作業や記録の話を受ける頭
 MORE_SCENES = "続きは、次と言ってください。"
+ASK_DEEPEN = "気になる所を、深掘りしますか？"
+PARTIAL_END = "説明を作っている途中で止めたので、ここまでです。"
+ASK_DEEPEN_SEC = 120  # 聞いたあと、番号や「はい」だけの返事を深掘りとして受ける秒数
 MORE_TEXT = "続きを聞くときは、続きと言ってください。"
 EMPTY_ANSWER = "うまく答えを作れませんでした。言い方を少し変えて、もう一度聞いてください。"
 NOTICE_POLL = 0.3  # 知らせを待たせているとき、会話が終わったかを見る間隔（秒）
@@ -31,6 +34,7 @@ NOTICE_POLL = 0.3  # 知らせを待たせているとき、会話が終わっ�
 # 画面を見せながら話しているとき（話し終えたあとも）、Claude を呼ばずに扱う言葉
 _END = r"[。.!！]?$"
 NEXT_RE = re.compile(r"^(次|つぎ|次へ|次の|進んで|続けて|続き)" + _END)
+RESUME_RE = re.compile(r"^(?:続きから|途中から|続けて|続き)(?:話して|はなして|話す|説明して|再開して|再開|お願い|どうぞ)?(?:ください)?" + _END)  # 目次を押して止めた説明の続き
 BACK_RE = re.compile(r"^(戻って|もどって|前|まえ|前の|一つ前|ひとつ前)" + _END)
 AGAIN_RE = re.compile(r"^(もう一回|もう一度|もういっかい|最初から)" + _END)
 BIG_RE = re.compile(r"^(大きく|おおきく|拡大)" + _END)
@@ -60,8 +64,11 @@ def asks_more(answer: str) -> bool:
     return bool(re.search(r"続き[をは].{0,6}[？?]\s*$", answer.strip()))
 
 
+MARK_GAP = 8.0  # 光らせる所の音は、この秒数に1回まで
+
+
 class _NoSfx:
-    def play(self, name: str, wait: float = 0.0) -> None:
+    def play(self, name: str, wait: float = 0.0, side: str = "") -> None:
         pass
 
 
@@ -162,6 +169,8 @@ class Assistant:
                  clock=time.monotonic, sfx=None):
         self.cfg = cfg
         self.sfx = sfx or _NoSfx()
+        self.cued = (None, None, None)  # 前に音を考えた場面（台本・パネル・光らせる所）
+        self.marked = -1e9  # 光らせる所の音を、最後に鳴らした時刻
         self.on_screen: str | None = None    # 今出している画面の種類（効果音を鳴らすか決める）
         self.brain = brain
         self.speaker = speaker
@@ -177,6 +186,18 @@ class Assistant:
         self.busy = threading.Event()
         self.deck: list[scenes.Scene] = []  # 今の返事の場面
         self.pos = -1                        # 今見せている場面
+        # 台本（deck.py）と再生の状態。パネルを並べて残す画面に使う。サーバーの Ray（iPhone）では出さない
+        self.board = bool(cfg.get("present", {}).get("enabled", True))
+        self.board_of: list | None = None    # 今の台本にした場面の列（入れ替わったら番号を増やす）
+        self.board_id = 0
+        self.seen = -1                       # いちばん先まで見せた場面
+        self.picked: str | None = None       # 画面で押して選んだパネル
+        self.resume: tuple | None = None     # 話の途中で目次を押して止めたとき：（場面の列, 続きの場面, 頭が答えを作っている途中だったか）
+        self.told = False                    # 場面のあとの、絵のない文（深掘りの問いかけなど）を話している
+        self.answering = False               # 頭が答えを作っている途中
+        self.deepen_until = 0.0              # 「深掘りしますか？」の返事を待つ締め切り
+        self.asking = ""                     # いま答えている頼み（外の画像を読みこんでよいかを決める）
+        self.keep_inside = True              # 今の台本を、外の無料枠に渡さない扱いにするか（deepen）
         self.upto = -1                       # 読み上げの順番待ちに入れた、いちばん後の場面
         self.cut = threading.Event()         # 割り込まれた（キーを押した）
         self.gen = 0                         # キーを押すたびに増やす。聞き取りの途中で次が来たら、前の分は捨てる
@@ -316,9 +337,9 @@ class Assistant:
         self.worker.start()
 
     # --- Ray からの知らせ（調べもの・Kaggle など） ---
-    def notify(self, text: str, title: str = "", source: str = "ray") -> int:
-        """知らせを順番待ちに入れる。待っている数を返す"""
-        self.notices.put((guard.call_name(text), title, self.clock(), source))
+    def notify(self, text: str, title: str = "", source: str = "ray", cue: str = "ask") -> int:
+        """知らせを順番待ちに入れる。待っている数を返す。cue：話す前に鳴らす音（sfx.py）"""
+        self.notices.put((guard.call_name(text), title, self.clock(), source, cue))
         if not (self.notice_thread and self.notice_thread.is_alive()):
             self.notice_thread = threading.Thread(target=self._notice_loop, daemon=True)
             self.notice_thread.start()
@@ -333,10 +354,10 @@ class Assistant:
             panels = "\n".join(l for l in (report or "").splitlines() if scenes.has_directive(l))
             text = f"{topic}は、調べた範囲では分かりませんでした。" + (f"\n{panels}" if panels else "")
         elif answer:
-            text = f"{topic}について、調べがつきました。\n{report or answer}"
+            text = f"{topic}について、見つけました。\n{report or answer}"
         else:
             text = f"{topic}は、調べきれませんでした。もう一度、言い方を変えて頼んでください。"
-        self.notify(text, "調べもの", source="ray")
+        self.notify(text, "調べもの", source="ray", cue="done" if answer and not missed else "error")
         push = getattr(self, "push", None)
         if push is not None:
             body = (scenes.strip_directives(answer) or answer) if answer else text
@@ -351,7 +372,7 @@ class Assistant:
         limit = self.cfg.get("notify", {}).get("wait_sec", 600)
         while True:
             try:
-                text, title, at, source = self.notices.get(timeout=5)
+                text, title, at, source, cue = self.notices.get(timeout=5)
             except queue.Empty:
                 return
             while not self.idle() and self.clock() - at < limit:
@@ -360,7 +381,7 @@ class Assistant:
                 print(f"（知らせを捨てました。会話が{limit}秒より長く続いたため：{title or text[:20]}）")
                 continue
             try:
-                self.announce(text, title, source)
+                self.announce(text, title, source, cue)
             except Exception as e:  # 知らせ1件の失敗で、受け口ごと止めない
                 print(f"知らせのエラー：{e}")
 
@@ -402,25 +423,26 @@ class Assistant:
         r._sync_timers(self.actions.now())
         return {"ok": ok}
 
-    def announce(self, text: str, title: str = "", source: str = "ray") -> None:
+    def announce(self, text: str, title: str = "", source: str = "ray", cue: str = "ask") -> None:
         """知らせを話す。「@画面」の行があれば画面も出す。Claude も Gemini も呼ばない
         source：会話の記録に残す名前"""
         with self.announce_lock:
-            self._announce(text, title, source)
+            self._announce(text, title, source, cue)
 
-    def _announce(self, text: str, title: str, source: str) -> None:
+    def _announce(self, text: str, title: str, source: str, cue: str) -> None:
         busy = self.busy.is_set()  # 話しかけられた流れの中（「おはよう」など）なら、busy は呼んだ側が戻す
         self.busy.set()
         try:
             self.cut.clear()
             label = f"Ray：{title}" if title else "Ray から"
             print(f"📨 {label}")
-            self.sfx.play("ack")
+            self.sfx.play(cue)
             long = self.cfg.get("auto_continue", True)
             budget = guard.Budget(limit=10**6) if long else guard.Budget()
             self.hub.set(state="speaking", question=label, text="", **({} if self.awaiting_confirm else {"scene": None}))
             if scenes.has_directive(text):
                 parsed = scenes.parse(text)
+                self.asking, self.keep_inside, self.deepen_until = f"{title}\n{scenes.strip_directives(text)}", True, 0.0
                 for sc in parsed:
                     sc.speech = guard.to_japanese(guard.drop_english(sc.speech))
                     self._prepare(sc)
@@ -443,7 +465,7 @@ class Assistant:
             self.speaker.wait(timeout=120)
             if self.cut.is_set():
                 return  # 途中で話しかけられた：状態はそちらに任せる
-            extra = {}
+            extra = self._play_state()
             if self.awaiting_confirm:
                 extra["scene"] = {"kind": "confirm", "data": {"text": self.hub.state.get("answer", "")}, "index": 0, "total": 1}
             self.hub.set(state="confirm" if self.awaiting_confirm else "idle", answer=answer, text="", **extra)
@@ -497,6 +519,7 @@ class Assistant:
                     text = self.transcribe(wav, self.cfg)
                 except Exception as e:
                     print(f"音声入力のエラー：{e}")
+                    self._cue_say("error")
                     self.speaker.say("聞き取りでエラーが出ました")
                     self.hub.set(state="idle", text="")
                     return
@@ -516,8 +539,6 @@ class Assistant:
                     self.sfx.play("listen")
                     self._follow_up()
                 return
-            if text.strip():
-                self.sfx.play("ack")  # 聞き取れた。考え始める合図
             self.handle_text(text)
         finally:
             self.busy.clear()
@@ -610,6 +631,14 @@ class Assistant:
                 return said
         if not self.awaiting_confirm and self._navigate(question):
             return "（画面の操作）"
+        inside = False
+        if not self.awaiting_confirm and not question.startswith("添付画像"):
+            deeper = self._deepen(question)
+            if deeper is False:
+                return self._to_talk(question)
+            if deeper:
+                question, inside = deeper, self.keep_inside
+        self.deepen_until, self.asking = 0.0, question
         self.rest = []
 
         confirmed = False
@@ -625,7 +654,7 @@ class Assistant:
         # 聞き取りモードの間は、時間があいても同じ話の続き（だれも話さないとモードごと終わる）
         fresh = self.listen_on or self.clock() - self.last < self._keep_sec()
         session = self.session_id if (fresh or confirmed) else None
-        self.hub.set(state="thinking", question=question, text="考えています…", scene=None, steps=[])
+        self.hub.set(state="thinking", question=question, text="考えています…", scene=None, steps=[], deck=None, play=None)
         self.on_screen = None  # 新しい返事の画面は、同じ種類でも開く音を鳴らす
         new_deck: list[scenes.Scene] = []
         # 1つの返事で話すのは6文まで。auto_continue なら止めずに最後まで
@@ -693,6 +722,8 @@ class Assistant:
             said = budget.take(speech.clean_for_speech(guard.drop_english(t)))
             if not said:
                 return
+            if new_deck and ((new_deck[-1].visual or {}).get("data") or {}).get("skipped"):
+                return  # 飛ばした項目の説明の続き
             if new_deck and next_step(new_deck[-1]):
                 # 手順の画面：続く文ごとに、次の手順を光らせる（2026-12-06：1番を光らせたまま、2番に進まなかった）
                 new_deck.append(next_step(new_deck[-1], said))
@@ -710,6 +741,8 @@ class Assistant:
         if done:
             # 決まった頼みごと：Ray が自分で書いた・読んだ（トークンを使わない）
             print(f"（Ray が自分で片づけました：{done.log.get('name')}）")
+            if done.log.get("file") and not done.log.get("skipped"):  # 書きこめた
+                self._cue_say("done")
             on_text(done.text)
             res = Result(answer=done.text, by="ray")
         else:
@@ -725,8 +758,12 @@ class Assistant:
                 self.hub.set(steps=list(steps))
             progress.set_sink(on_step)
             try:
+                if inside and hasattr(self.brain, "inside_next"):
+                    self.brain.inside_next = True  # 持ち主のデータの画面の深掘り：外の無料枠・Gemini・検索に渡さない
+                self.answering = True
                 res = self.brain.ask(prompt, on_text, session_id=session, confirmed=confirmed)
             finally:
+                self.answering = False
                 waiter.end()
                 progress.set_sink(None)
                 if steps:
@@ -756,6 +793,7 @@ class Assistant:
             self.session_id = res.session_id
         self.last, self.last_by = self.clock(), getattr(res, "by", "") or ""
         if res.is_error and not res.spoken:
+            self._cue_say("error")
             on_text(res.answer)
         self.awaiting_confirm = (not res.is_error) and (is_confirm(res.answer) or is_confirm(raw))
         self.log(self.cfg, question, res.answer,
@@ -778,13 +816,20 @@ class Assistant:
         if chat:
             self.hub.set(partial="")
         print("💬 " + json.dumps(self.last_reply, ensure_ascii=False))
+        if self.deck is new_deck and new_deck:
+            self.keep_inside = not self._outside_ok(question, res.answer, getattr(res, "by", "") or "") or inside
+        ask = (not chat and not res.is_error and not self.cut.is_set() and not self.awaiting_confirm and not self.quiet
+               and self._ask_deepen(res.answer, new_deck, budget.overflow))
         self.speaker.wait(timeout=120)
-        extra = {}
+        extra = {**self._board(), **self._play_state(ask=ask, focus=self.picked)} if self.deck is new_deck and new_deck else {}
         if self.awaiting_confirm:
             extra["scene"] = {"kind": "confirm", "data": {"text": res.answer}, "index": 0, "total": 1}
             self._screen("confirm")
         self.hub.set(state="confirm" if self.awaiting_confirm else "idle", answer=res.answer, text="", steps=[], **extra)
-        if not res.is_error and not self.cut.is_set() and (asks_more(res.answer) or budget.overflow):
+        if ask:
+            self.sfx.play("ask")
+            self.deepen_until = self.clock() + ASK_DEEPEN_SEC
+        if not res.is_error and not self.cut.is_set() and (ask or asks_more(res.answer) or budget.overflow):
             self._follow_up()
         return res.answer
 
@@ -802,6 +847,7 @@ class Assistant:
         def run() -> None:
             while self.busy.is_set() and gen == self.gen:  # いまの答えの処理が終わるまで待つ
                 time.sleep(0.1)
+            time.sleep(min(1.0, getattr(self.sfx, "left", lambda: 0.0)()))  # 効果音を、話した声と聞き間違えないように
             if gen != self.gen or self.cut.is_set():
                 return
             self.hub.set(state="listening", text="聞いています…")
@@ -823,16 +869,19 @@ class Assistant:
         if not sc.kind:
             return
         sc.visual = visuals.build(sc.kind, sc.params, self.cfg)
-        if sc.visual["kind"] == "web" and sc.params.get("url"):
+        if sc.visual["kind"] == "image":
+            self._prepare_image(sc)
+        if sc.visual["kind"] == "web" and decks.web_url(sc.visual["data"].get("url")):
             sc.visual["data"]["shot_pending"] = True
 
             def take(sc=sc):
-                name = self.shot(sc.params["url"], sc.params.get("quote", ""))
+                name = self.shot(sc.visual["data"]["url"], sc.visual["data"].get("quote", ""))
                 sc.visual["data"]["shot_pending"] = False
                 if name:
                     sc.visual["data"]["shot"] = f"/shot/{name}"
                     if 0 <= self.pos < len(self.deck) and self.deck[self.pos] is sc:
-                        self._show(self.pos)
+                        self._show(self.pos, state=self.hub.state.get("state") or "speaking")
+                self._refresh_board(sc)
             threading.Thread(target=take, daemon=True).start()
         elif sc.visual["kind"] == "sources":
             # 調べたページの一覧：上から SOURCE_SHOTS 件の写真を、裏で1件ずつ撮って足していく
@@ -849,6 +898,7 @@ class Assistant:
                     it["shot_pending"] = False
                     if name:
                         it["shot"] = f"/shot/{name}"
+                    self._refresh_board(sc)
                     if 0 <= self.pos < len(self.deck) and self.deck[self.pos] is sc:
                         self._show(self.pos, state=self.hub.state.get("state") or "speaking")
             if items:
@@ -858,16 +908,193 @@ class Assistant:
         sc = self.deck[i]
         last_visual = next((self.deck[j].visual for j in range(i, -1, -1) if self.deck[j].visual), None)
         scene = dict(last_visual, index=i, total=len(self.deck)) if last_visual else None
-        self._screen(scene["kind"] if scene else None)
-        self.hub.set(state=state, text=sc.speech, scene=scene)
+        self._cue_scene(i, scene["kind"] if scene else None)
+        self.seen, self.picked = max(self.seen, i) if self.board_of is self.deck else i, None
+        self.resume, self.told = None, False
+        self.hub.set(state=state, text=decks.subtitle(sc), scene=scene, **self._board(), **self._play_state(speaking=state == "speaking"))
 
-    def _screen(self, kind: str | None) -> None:
-        """画面の種類が変わったときだけ、開く・閉じる音を鳴らす"""
-        if kind and kind != self.on_screen:
-            self.sfx.play("open")
-        elif not kind and self.on_screen:
-            self.sfx.play("close")
+    # --- パネルを並べて残す画面（台本 deck と、再生の状態 play を画面へ送る） ---
+    def _board(self) -> dict:
+        """今の場面の列を台本にする。返事が文ごとに届く間は、場面がうしろに足されていく（id と前の場面は変わらない）"""
+        if not self.board or not self.deck:
+            return {}
+        if self.board_of is not self.deck:
+            self.board_of, self.board_id = self.deck, self.board_id + 1
+        return {"deck": {"id": self.board_id, "scenes": decks.build(self.deck)}}
+
+    def _play_state(self, speaking: bool = False, ask: bool = False, focus: str | None = None) -> dict:
+        """再生の状態。focus が None なら全体を見せる。target：「そこ」が指すパネル"""
+        if not self.board or not self.deck or self.board_of is not self.deck:
+            return {}
+        if speaking and 0 <= self.pos < len(self.deck):
+            focus = self._target()
+        return {"play": {"deck": self.board_id, "status": decks.statuses(len(self.deck), self.pos, self.seen, speaking),
+                         "focus": focus, "target": self._target(), "ask": ask, "resume": self._resume_panel()}}
+
+    def _resume_panel(self) -> str | None:
+        """「続きから話す」で始まるパネル。止めた説明がなければ None"""
+        if not self.resume or self.resume[0] is not self.deck:
+            return None
+        return decks.build(self.deck)[self.resume[1]]["focus"] or self._target()
+
+    def _target(self) -> str | None:
+        """「そこ」が指すパネル：画面で押したもの、なければ、いま（最後に）話したもの"""
+        script = decks.build(self.deck)
+        return self.picked or (script[self.pos]["focus"] if 0 <= self.pos < len(script) else None)
+
+    def _refresh_board(self, sc: scenes.Scene) -> None:
+        """あとから撮れた写真を、もう話し終えたパネルにも足す"""
+        if self.board_of is self.deck and any(x is sc for x in self.deck) and self.hub.state.get("scene"):
+            self.hub.set(**self._board())
+
+    def pick_panel(self, pid: str, side: str = "") -> bool:
+        """画面でパネルを押した：そのパネルに寄せる（空なら全体に戻す）。side は、押したパネルのある側。話している途中なら、話を止めてその場面へ"""
+        state = self.hub.state.get("state")
+        if self.board_of is not self.deck or not self.deck or state not in ("idle", "listening", "speaking") or (state == "speaking" and not pid):
+            return False
+        if pid and pid not in {p["id"] for p in decks.panels(decks.build(self.deck))}:
+            return False
+        if state == "speaking":
+            self.cut.set()  # 先に止める（このあと次の場面が始まって、止めた場所がずれないように）
+            i = self.pos + bool(self.told)
+            self.resume = (self.deck, i, self.answering) if 0 <= i < len(self.deck) else None
+            self.speaker.stop()
+            if self.brain:
+                self.brain.cancel()
+            self.hub.set(state="idle", text="")
+        if pid:
+            self.sfx.play("lock", side=side)
+        self.picked = pid or None
+        self.hub.set(**self._play_state(focus=self.picked, ask=self.clock() < self.deepen_until))
+        return True
+
+    def retry_panel(self, pid: str) -> bool:
+        """取れなかったパネルの「もう一度試す」。取れたら、パネルをその場で入れかえる"""
+        deck = self.deck
+        if self.board_of is not deck or not deck:
+            return False
+        ok = False
+        for sc, row in zip(deck, decks.build(deck)):
+            if (row["panel"] or {}).get("id") == pid and ((sc.visual or {}).get("data") or {}).get("retry"):
+                self._prepare(sc)
+                ok = not sc.visual["data"].get("error")
+                self._refresh_board(sc)
+                self.sfx.play("done" if ok else "error")
+        return ok
+
+    def _ask_deepen(self, answer: str, deck: list, overflow: bool) -> bool:
+        """パネルが2つ以上出た説明の終わりに、深掘りするかを聞く。ほかの問いかけで終わっているときは聞かない"""
+        if (not self.board or not self.cfg.get("present", {}).get("ask", True) or overflow or self.deck is not deck
+                or len(decks.panels(decks.build(deck))) < 2 or answer.rstrip().endswith(("？", "?"))):
+            return False
+        self._say_plain(ASK_DEEPEN)
+        return True
+
+    def _deepen(self, question: str) -> str | bool | None:
+        """深掘りの頼みなら、頭に渡す文。ふつうの対話に戻るなら False。どちらでもなければ None（ふつうの質問）"""
+        from . import local
+        asked, self_asked = self.clock() < self.deepen_until, bool(self.deck and self.hub.state.get("scene"))
+        if not self_asked or local.chatting():  # RayChat のチャットは、机の画面とは別の話
+            return None
+        if decks.BACK_RE.match(question) or (asked and (decks.DONE_RE.match(question) or classify_reply(question) == "no")):
+            return False
+        script = decks.build(self.deck[:max(self.seen, self.pos) + 1])
+        got = decks.deepen(script, self._target(), question, asked)
+        if not got and asked and len(question) <= 12 and classify_reply(question) == "yes":
+            got = decks.deepen(script, self._target(), "そこ詳しく")
+        if not got:
+            return None
+        print(f"（深掘り：{got[0]}）")
+        return got[0]
+
+    def _to_talk(self, question: str) -> str:
+        self.deck, self.pos, self.deepen_until = [], -1, 0.0
+        self._screen(None)
+        self.hub.set(scene=None, deck=None, play=None)
+        return self._local(question, "はい。いつでも話しかけてください")
+
+    def _outside_ok(self, question: str, answer: str, by: str) -> bool:
+        """この画面の深掘りを、ふだんの振り分け（外の無料枠を含む）に回してよいか。分からなければ回さない"""
+        from .route import maybe_owner
+        ok = getattr(self.brain, "_share_ok", None)
+        if ok is None or by in ("", "ray", "local"):
+            return False
+        text = json.dumps([p for p in decks.panels(decks.build(self.deck))], ensure_ascii=False)
+        return bool(ok(question, answer, by)) and not maybe_owner(re.sub(r"https?://[^\s\"]+", "", text), self.cfg["cmd_dir"])
+
+    def _prepare_image(self, sc: scenes.Scene) -> None:
+        """画像のパネル：Cmd の中の画像は写して出す。外の画像は、持ち主の話でないときだけ読みこむ
+        （アドレスに持ち主のデータを混ぜて、外へ送らせないため）。出せないときはリンクにする"""
+        from .route import maybe_owner
+        d = sc.visual["data"]
+        src, url = str(d.get("image") or ""), decks.web_url(d.get("image"))
+        if not url:
+            d["image"] = decks.local_image(src, self.cfg["cmd_dir"]) if src else None
+        elif maybe_owner(" ".join([self.asking, str(d.get("title") or ""), str(d.get("body") or ""), sc.speech]), self.cfg["cmd_dir"]):
+            d["image"], d["link"] = None, d.get("link") or url
+        if not d.get("image") and not d.get("link"):
+            d["body"] = "\n".join(x for x in (str(d.get("body") or ""), "（画像を出せませんでした）") if x)
+
+    def present(self, raw) -> int:
+        """手で書いた台本（JSON）を再生する。頭（AI）は呼ばない。場面の数を返す"""
+        parsed = decks.from_json(raw)
+        self.busy.set()
+        try:
+            self.cut.clear()
+            self.asking, self.keep_inside, self.seen = "", True, -1
+            for sc in parsed:
+                if not sc.visual:
+                    self._prepare(sc)
+            self.deck, self.pos, self.on_screen = parsed, -1, None
+            self.hub.set(state="speaking", question="", answer="", text="", scene=None, deck=None, play=None)
+            self._play_out(0)
+        finally:
+            self.busy.clear()
+        return len(parsed)
+
+    def _play_out(self, start: int, partial: bool = False) -> None:
+        """start の場面から終わりまで話して、深掘りするかを聞く。partial：答えを作っている途中で止めたので、この先の場面はない"""
+        deck = self.deck
+        self._play(start)
+        if partial and not self.cut.is_set():
+            self._say_plain(PARTIAL_END)
+        ask = not self.cut.is_set() and self._ask_deepen("", deck, False)
+        self.speaker.wait(timeout=600)
+        if self.deck is deck and (not self.cut.is_set() or self.picked):
+            ask = ask and not self.cut.is_set()
+            self.hub.set(state="idle", text="", **self._play_state(ask=ask, focus=self.picked))
+            if ask:
+                self.sfx.play("ask")
+                self.deepen_until = self.clock() + ASK_DEEPEN_SEC
+                self._follow_up()
+
+    def _screen(self, kind: str | None, side: str = "") -> None:
+        """画面が無い所に出たときだけ、開く音を鳴らす。種類が変わる・閉じるだけなら鳴らさない"""
+        if kind and not self.on_screen:
+            self.sfx.play("open", side=side)
         self.on_screen = kind
+
+    def _cue_say(self, name: str) -> None:
+        """声の順番が来たら、その前に音を鳴らす（声は、音が終わるまで待つ）"""
+        self.speaker.say("", on_start=lambda: None if self.cut.is_set() else self.sfx.play(name))
+
+    def _cue_scene(self, i: int, kind: str | None) -> None:
+        """場面の音：失敗・最初のパネル・同じパネルで光らせる所が変わったとき。次のパネルへ進むだけなら無音"""
+        script = decks.build(self.deck)
+        row = script[i]
+        was, self.cued = self.cued, (self.deck, row["focus"], row["highlight"])
+        if was[0] is self.deck and was[1:] == self.cued[1:]:  # 写真があとから入った、など
+            self.on_screen = kind
+            return
+        if ((self.deck[i].visual or {}).get("data") or {}).get("error"):
+            self.sfx.play("error")
+            self.on_screen = kind
+        elif was[0] is self.deck and was[1] == row["focus"] and row["highlight"] not in (None, []) and self.on_screen:
+            if self.clock() - self.marked >= MARK_GAP:  # 1文ごとに進む手順でも、同じ間隔で鳴り続けないように
+                self.marked = self.clock()
+                self.sfx.play("tick" if self.deck[i].kind in ("table", "timeline", "steps") else "mark")
+        else:  # パネルが1つだけの返事は、画面いっぱいに出るので、向きなし
+            self._screen(kind, decks.side(row) if self.board and len(decks.panels(script)) > 1 else "")
 
     def _play(self, start: int, stop: int | None = None, budget: guard.Budget | None = None) -> None:
         """start の場面から順に、読み上げの順番待ちに入れる。budget があれば、その文の数まで
@@ -879,6 +1106,10 @@ class Assistant:
         for i in range(start, end):
             if self.cut.is_set():
                 return
+            if self._skips(deck, i):
+                deck[i].visual["data"]["skipped"] = True
+                deck[i].speech = f"{deck[i].visual['data']['error']}。この項目を飛ばします。"
+                deck[i].params = {k: v for k, v in deck[i].params.items() if k != "subtitle"}
             text = deck[i].speech
             if budget is not None and text:
                 text = budget.take(text, opener_ok=False)  # 場面の文は全部数える
@@ -894,12 +1125,25 @@ class Assistant:
                 print(f"🔊 {text}")
             self.speaker.say(text or "", on_start=show)
 
+    def _skips(self, deck: list, i: int) -> bool:
+        """絵を出せず、やり直しても出ない場面か。前後に別の場面があるときだけ飛ばす（それだけの返事なら、答えを話す）"""
+        from . import local
+        data = (deck[i].visual or {}).get("data") or {}
+        return bool(self.board and len(deck) > 1 and data.get("skip") and not local.chatting())
+
     def _say_plain(self, said: str) -> None:
         """場面の指示のない文。字幕は、その文が鳴り始めたときに変える"""
-        self.speaker.say(said, on_start=lambda: self.hub.set(state="speaking", text=said))
+        def show() -> None:
+            self.told = True
+            self.hub.set(state="speaking", text=said)
+        self.speaker.say(said, on_start=show)
 
     def _navigate(self, question: str) -> bool:
         q = question.strip()
+        if self.resume and self.resume[0] is self.deck and RESUME_RE.match(q):
+            _, start, partial = self.resume
+            self._play_out(start, partial)
+            return True
         if self.rest and NEXT_RE.match(q) and not (self.deck and self.pos < len(self.deck) - 1):
             budget = guard.Budget()
             said = budget.take("".join(self.rest))
@@ -920,7 +1164,7 @@ class Assistant:
         if CLOSE_RE.match(q):
             self.deck, self.pos = [], -1
             self._screen(None)
-            self.hub.set(state="idle", scene=None, text="")
+            self.hub.set(state="idle", scene=None, text="", deck=None, play=None)
             return True
         if not self.deck:
             return False
@@ -936,9 +1180,10 @@ class Assistant:
             target = 0
         else:
             return False
-        self._play(target, None if AGAIN_RE.match(q) else target + 1)
+        again = bool(AGAIN_RE.match(q))
+        self._play(target, None if again else target + 1)
         self.speaker.wait(timeout=120)
-        self.hub.set(state="idle", text="")
+        self.hub.set(state="idle", text="", **self._play_state(focus=None if again else self._target()))
         return True
 
     # --- 聞き取りモード（「ずっと聞いて」） ---
@@ -978,7 +1223,7 @@ class Assistant:
         if not t:
             return False
         asked = str(self.hub.state.get("answer") or "").rstrip().endswith(("？", "?")) and self.clock() - self.last < 60
-        if self.awaiting_confirm or self.expect or asked:  # 「はい」「いいえ」・Ray から聞いたことへの答えを待っている
+        if self.awaiting_confirm or self.expect or asked or self.clock() < self.deepen_until:  # 「はい」「いいえ」・Ray から聞いたことへの答えを待っている
             return True
         if LISTEN_NOISE_RE.match(t):
             print(f"（聞き取りモード：聞き流しました：{t}）")

@@ -29,6 +29,8 @@ DEFAULTS: dict = {
                 # style：raw（そのまま）/ light（軽め）/ strong（しっかり・書く先のアプリに合わせる）。language："" は [stt] と同じ・"auto" は自動
                 # free_max_sec：キーを2回押して両手をあけて話すときの長さ（終わる1分前に知らせ、切れるときは自動で入れる）
                 "style": "light", "language": "", "free_max_sec": 1200, "file": "~/.ray/dictate.json"},
+    # 画面を見せながら話す（deck.py）：enabled = false で、パネルを残さず1場面ずつ見せる前の形に戻す。ask：終わりに「深掘りしますか？」と聞く
+    "present": {"enabled": True, "ask": True},
     # 操作モード（drive.py）：声で Mac をその場で動かす。右 Option を2回押すか「操作モードにして」で入る
     # candidates：画面の部品の名前を送ってよい先だけ（学習に使わない段・Codex）。speed：slow / normal / fast。instructions：いつもの決まり
     "drive": {"enabled": True, "candidates": ["tier:cloudflare:@cf/openai/gpt-oss-20b", "tier:cloudflare:@cf/openai/gpt-oss-120b", "codex"],
@@ -353,8 +355,9 @@ DEFAULTS: dict = {
     # RayChat の日記（diary.py）。token：iPhone の Overland が位置を送るときの合言葉（空なら Ray が作る）
     # places：名前をつける場所（{ 家 = "35.45, 139.63" }）。その場所は Google に送らず、Cmd にも緯度経度を書かない
     "diary": {"token": "", "places": {}},
-    # 効果音（起動・画面を開く／閉じる・聞き取り開始・聞き取れた）。Mac の afplay で鳴らす
-    "sfx": {"enabled": True, "volume": 0.5, "pitch": 0.5},
+    # 効果音（起動・終了・聞き取り開始・完了・失敗などの大事な出来事だけ）。Mac の afplay で鳴らす
+    # night の時間は night_volume まで下げる（0 なら夜は無音。night を空にすると、いつも同じ音量）
+    "sfx": {"enabled": True, "volume": 0.5, "pitch": 0.5, "night": "22:00-07:00", "night_volume": 0.25},
 }
 
 

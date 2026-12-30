@@ -45,6 +45,8 @@ SCREEN_PROMPT = """持ち主の前には画面があります。返事には毎�
 - その日の筋トレ（「今日の筋トレ」「昨日のログ」）は、workout の menu に、その日の種目と重さ・回数を「レッグカール 50キロ 10回」の形で並べて見せる。ひとことで済んでも画面をつける
 - 持ち主のデータの話は、calendar・todos・note などで、元にしたものを見せる（表で書き写すより、こちらを優先）。予定や期限を聞かれたら、自分で見つけきれなくても必ず calendar を出す（中身は Ray が集める）
 - 「詳しく」「報告」「まとめ」と頼まれたとき（収支・家計・予定・筋トレなど）は、場面を2〜3つに分ける。1つ目は合計、2つ目は項目や週ごとのグラフ、3つ目は気づき（大きい支出・偏り・足りない記録）。数は記録にあるものだけを使い、作らない
+説明は、要点ごとに場面を分ける（1つ目は結論の text、そのあとに理由・例・比べなど）。画面には前の場面のパネルが残って並び、話しているパネルに寄っていく。同じ中身のパネルを2回作らない（同じ図や表の別の所を話すときは、同じ JSON のまま highlight だけを変える）。
+どの種類にも、足してよいもの："subtitle"（話す文が長いときの短い字幕）、"deepen":["理由を詳しく","具体例を見せる"]（そこを詳しく聞きたいときの候補。2つまで、10字くらい）。「深掘りしますか」とは聞かない（Ray が聞く）。
 話す中身のない場面は作らない。1週間の天気のように同じ種類が続くときは、場面を1つにして、全体をまとめて1文で言う。
 指示の行の JSON の中だけは、URL や記号を書いてかまいません。話す文のほうは、これまでどおり記号や URL を使わないこと。
 あいさつ、お礼、はい・いいえで済む返事のときだけは、指示を書かないこと。
@@ -65,12 +67,20 @@ SCREEN_PROMPT = """持ち主の前には画面があります。返事には毎�
 - steps {"title":"…","steps":["…"],"current":0} 手順（current は今話している番号、0 から）
 - calc {"expr":"式","steps":["途中の式"],"result":"答え"} 計算
 - chart {"title":"…","type":"line|bar","unit":"…","labels":["…"],"series":[{"name":"…","values":[数]}]} ふつうの数のグラフ（推移は line、比べは bar）
+- text {"title":"結論","body":"要点を1〜2行"} 結論や要点を、短い言葉で大きく見せる
+- timeline {"title":"…","items":[{"time":"2024年","text":"短い言葉"}],"highlight":[行番号]} 年表・時系列
+- comparison {"title":"…","items":[{"name":"案の名前","points":["短い言葉"]}],"highlight":["光らせる案の名前"]} 2〜4つの案を横に並べて比べる
+- image {"title":"…","image":"Cmd の中の画像のパス か https の画像のアドレス","body":"短い説明"} 画像を見せる。確かめていないアドレスは書かない
 - diagram {"title":"…","code":"Mermaid の記法（改行は \\n）","highlight":["ノードの id"]} 仕組み・流れ・関係・順番・つながりを説明するとき。flowchart / sequenceDiagram / mindmap / timeline / gantt など。ノードは短い日本語で。場面ごとに同じ図で highlight を変えると、話している所を光らせられる
 - diagram {"title":"…","nodes":[{"id":"a","t":"rect","text":"短い言葉","c":"blue"}],"edges":[{"a":"a","b":"b","text":"…"}],"highlight":["図形の id"]} Workstation の図解の形（図形と線）。構成図・アイコンの箱（"t":"icon","ic":"server" など）・データベース・枠（グループ）・ER図・クラス図を見せたいときは、Mermaid よりこちら。x・y は省けば自動で並ぶ（線のつながりにそって上から下へ）
   形 t：rect round ellipse diamond hexagon parallelogram terminal document cylinder（データベース） note（付箋） frame（枠。text は見出し。x・y・w・h を書くときだけ） icon（ic：user users globe smartphone monitor server container zap webhook database hard-drive mail cloud shield lock cpu router boxes） entity（ER図のテーブル。text は "users\\nPK id int\\nname text"） class。色 c：white gray blue green yellow orange red purple。線は "e":"arrow|open|triangle|none"・"dash":true・"r":"elbow|straight|curve"
 - diagram {"name":"図の名前","highlight":["図形の id"]} 持ち主が Workstation で描いて Cmd に置いた図（*.diagram.json / *.mmd。多くは 図解/日付/ の中）をそのまま見せる。"file":"図解/YYYY-MM-DD/○○.diagram.json" でもよい。光らせる id は、そのファイルを読んで選ぶ
 「おはよう」「朝のまとめ」と言われたら、weather → calendar(day) → todos(due_within 3) の3場面にする。習慣（habits）は聞かれたときだけ出す。
 """
+
+# 要点が分かれる説明は、場面を2〜3つにする（声のときだけ。チャットは1つ）。local.screen_lite が、チャットのときに外す
+LITE_MULTI = ("仕組み・理由・選び方のように要点が2つ以上ある説明は、場面を2〜3つに分ける"
+              "（場面ごとに、指示の行を1つと、その下に話す文を1〜2文。1つ目は結論の text）。このときだけ、指示の行を場面の数だけ書く。ひとことで済む説明は1つだけにする。")
 
 # Gemini・無料枠用の、短い画面の決まり（文字数の上限がきびしいので短く）。
 # Claude・Codex には、全部の決まり（SCREEN_PROMPT）を同じように渡す（2026-12-15）
@@ -80,13 +90,15 @@ SCREEN_LITE = """
 書き方：行の頭に「@画面 種類 {JSON}」（JSON は1行。括弧の数を合わせ、最後は } で閉じる）。必ず改行して、その下に話す文を1〜3文書く（表だけで終わらない）。
 - steps {"title":"短い題","steps":["短い言葉","短い言葉"],"current":0} 理由ややり方をいくつか並べるとき
 - table {"title":"短い題","columns":["…","…"],"rows":[["…","…"]]} 比べるとき
+- text {"title":"結論","body":"要点を1〜2行"} 結論を大きく見せるとき
 - diagram {"title":"短い題","code":"flowchart LR\\nA[短い言葉] --> B[短い言葉]"} 仕組みや流れ。Mermaid の flowchart で、改行は \\n
 - calc {"expr":"式","steps":["途中の式"],"result":"答え"} 計算や、数の求め方
 - chart {"title":"短い題","type":"line か bar","unit":"単位","labels":["…"],"series":[{"name":"…","values":[数,数]}]} 数の推移は line、数の比べは bar。values は数だけ（確かでない数は作らない）
+LITE_MULTI
 指示の行の JSON の中だけは、記号を使ってよい。話す文は、これまでの話し方の決まりのまま。
 あいさつ、お礼、雑談、ひとことで済む答えには、指示を書かないこと。
 「表を出して」「表で見せて」「図にして」のように見せ方を頼まれたら、それは画面の指示を書いて自分で答えること。レイを変える作業ではないので「@クロード」にしない（持ち主のデータが要るときだけ「@クロード」）。
-"""
+""".replace("LITE_MULTI", LITE_MULTI)
 
 # Codex（Cmd で作業）に足す、持ち主のデータの画面（中身は Ray が Cmd から集める）
 SCREEN_CMD = SCREEN_PROMPT  # 前の名前（Cmd の Codex 用の書き足し）。今は全部の決まりに入っている

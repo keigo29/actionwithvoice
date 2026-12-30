@@ -58,15 +58,15 @@ class LogFixTest(unittest.TestCase):
         self.assertEqual(report_topic("近くの家系ラーメンを調べて"), "近くの家系ラーメン")
         a = Assistant.__new__(Assistant)
         notes = []
-        a.notify = lambda text, title="", source="ray": notes.append(text)
+        a.notify = lambda text, title="", source="ray", cue="ask": notes.append(text)
         a.report("近くの家系ラーメンを調べて", "", "調べた範囲では分かりませんでした。", "gemini")
         self.assertEqual(notes[0], "近くの家系ラーメンは、調べた範囲では分かりませんでした。")
         # 添え書き（公式では確かめられなかった）があっても、中身があれば「調べがつきました」
         a.report("家系ラーメン", "", "吉村家は横浜市にあります。公式のページでは確かめられませんでした。", "gemini")
-        self.assertTrue(notes[1].startswith("家系ラーメンについて、調べがつきました。"))
+        self.assertTrue(notes[1].startswith("家系ラーメンについて、見つけました。"))
         self.assertEqual(report_topic("えっと、何質問しようとしたか忘れた家系ラーメンの場所調べて"), "さっきの調べもの")
         a.report("近くの家系ラーメンを調べて", "", "吉村家があります。", "gemini")
-        self.assertTrue(notes[2].startswith("近くの家系ラーメンについて、調べがつきました。"))
+        self.assertTrue(notes[2].startswith("近くの家系ラーメンについて、見つけました。"))
 
 
 class NearSummaryTest(Base):
@@ -202,7 +202,7 @@ class BackgroundSearchTest(Base):
         a = Assistant(self.cfg, h, FakeSpeaker(), StateHub(), log=lambda *x, **k: None)
         self.assertEqual(h.on_report, a.report)
         notes, pushes = [], []
-        a.notify = lambda text, title="", source="ray": notes.append((text, title, source))
+        a.notify = lambda text, title="", source="ray", cue="ask": notes.append((text, title, source))
 
         class Push:
             def notify_later(self, *args, **kw):
@@ -210,7 +210,7 @@ class BackgroundSearchTest(Base):
         a.push = Push()
         a.report("近くの家系ラーメン教えて", "@画面 sources {\"items\": []}\n横浜駅の吉村家があります。", "横浜駅の吉村家があります。", "gemini")
         text, title, source = notes[0]
-        self.assertTrue(text.startswith("近くの家系ラーメンについて、調べがつきました。"))
+        self.assertTrue(text.startswith("近くの家系ラーメンについて、見つけました。"))
         self.assertIn("@画面 sources", text)
         self.assertEqual(source, "ray")
         self.assertEqual(pushes[0][0][0], "調べがつきました")

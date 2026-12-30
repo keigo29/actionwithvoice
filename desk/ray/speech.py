@@ -166,6 +166,8 @@ class Speaker:
         self.pending = 0      # まだ鳴らし終わっていない文の数
         self.idle = threading.Event()
         self.idle.set()
+        self.voicing = False  # 声が出ている間（効果音を重ねないため。sfx.py）
+        self.hold: Callable[[], float] = lambda: 0.0  # 効果音が終わるまでの秒数。声はそのあとに始める
         self.tmp = Path(tempfile.mkdtemp(prefix="ray-say-")) if self.lipsync else None
         if self.vv:
             threading.Thread(target=self._start_voicevox, daemon=True).start()
@@ -194,11 +196,21 @@ class Speaker:
             except Exception as e:  # 画面の失敗で、読み上げは止めない
                 print(f"画面を切り替えられませんでした：{e}")
 
+    def _after_sound(self, gen: int) -> bool:
+        """効果音が鳴り終わるのを待つ（長くても2秒）。その間に止められたら False"""
+        end = time.monotonic() + 2.0
+        while gen == self.gen and time.monotonic() < end and (left := self.hold()) > 0:
+            time.sleep(min(left, 0.05))
+        with self.lock:
+            self.voicing = gen == self.gen
+        return self.voicing
+
     def _done_one(self, gen: int) -> None:
         """1文を鳴らし終えた（stop() の前の番号のものは数えない）"""
         with self.lock:
             if gen != self.gen:
                 return
+            self.voicing = False
             self.pending = max(0, self.pending - 1)
             if self.pending == 0:
                 self.idle.set()
@@ -216,7 +228,7 @@ class Speaker:
             gen, text, on_start = self.q.get()
             if gen == self.gen:
                 self._started(on_start)
-                if text:
+                if text and self._after_sound(gen):
                     self._speak_direct(text)
             self._done_one(gen)
 
@@ -282,7 +294,7 @@ class Speaker:
             gen, text, path, env, on_start = self.ready.get()
             if gen == self.gen:
                 self._started(on_start)
-                if not text:
+                if not text or not self._after_sound(gen):
                     pass
                 elif path:
                     try:
@@ -303,6 +315,7 @@ class Speaker:
         with self.lock:
             self.gen += 1      # これより前の文は、もう鳴らさない・数えない
             self.pending = 0
+            self.voicing = False
         for q in (self.q, self.ready):
             while not q.empty():
                 try:

@@ -364,6 +364,7 @@ def run(cfg: dict) -> None:
     voice = VoiceMaker(cfg) if cfg["tts"].get("engine") == "voicevox" else None
     sounds = sfx.Sfx(cfg)  # ここでは鳴らさない。iPhone に渡す音のファイルを作るだけ
     assistant = Assistant(cfg, brain, RemoteSpeaker(hub, voice), hub)
+    assistant.board = False  # パネルを並べて残す画面は、机の Ray だけ（iPhone はこれまでどおり1場面ずつ）
     assistant.actions.kaggle.resume()  # Kaggle で学習中なら、終わるまで見守る
     assistant.actions.chores.me = "server"  # 「再起動して」：自分は返事を届けてから launchd に起動し直してもらう
     remote = RemoteRay(assistant)

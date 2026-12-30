@@ -272,7 +272,7 @@ SCENE_MARK = "@画面"
 # Gemini はときどき「@画面 diagram」を「@diagram」と書く。これも画面の指示として受ける（「@クロード」と取り違えて答えを捨てていた）
 # 「@note」のような短い書き方は、どの種類でも受ける（「@note」を、回す合図と取り違えたことがある）
 _SHORT_SCENE = re.compile(r"^[@＠]\s*(steps|table|diagram|calc|web|sources|note|calendar|todos|habits|body|kakei"
-                          r"|workout|weather|diff|text|chart)\b\s*")
+                          r"|workout|weather|diff|text|chart|image|link|timeline|comparison)\b\s*")
 
 
 # 体調の質問に出すパネル（先にあるほど優先。1つの返事に1枚）
