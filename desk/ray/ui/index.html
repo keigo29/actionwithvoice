@@ -1108,6 +1108,43 @@
   /* 下の入力欄とボタン：白いピル・白い角丸の四角（影はひかえめ、枠はつけない） */
   [data-theme="blueprint"] body.stage-on :is(#homebtn, #powerbar button, #remote button) { background: #fff; border: 0; box-shadow: 0 1px 3px rgba(24, 24, 24, .06); color: #181818; }
   [data-theme="blueprint"] body.stage-on #remote input#ask { background: #fff; border: 0; box-shadow: 0 1px 3px rgba(24, 24, 24, .06); border-radius: 999px; }
+  /* ================= 見た目 blueprint-dark：上の設計図風の、色だけを暗くしたもの（形・並び・動きは blueprint のまま） =================
+     data-theme="blueprint" に data-tone="dark" を足して使う。形を直すときは blueprint の方だけ直せばよい */
+  :root[data-theme="blueprint"][data-tone="dark"] { color-scheme: dark;
+    --bg: #10191d; --panel: #1a262b; --panel2: #243238; --line: #3a4b52;
+    --fg: #dfe9eb; --muted: #9aacb2; --hi: #e58d55; --good: #6fbdb4; --bad: #ff8278;
+    --idle: #dfe9eb; --listening: #dfe9eb; --thinking: #dfe9eb; --speaking: #e58d55; --confirm: #ff8278;
+    --neon: #dfe9eb; --neon2: #6fbdb4; --ring: rgba(196, 217, 222, .55); --teal: #285450; --copper: #e58d55; --rain: #7fb2ff; --core: rgba(22, 33, 38, .75); }
+  [data-tone="dark"][data-theme="blueprint"] body, [data-tone="dark"][data-theme="blueprint"] body.stage-on, [data-tone="dark"][data-theme="blueprint"] body.stage-on.board-on {
+    background: radial-gradient(circle at 50% 40%, #1b282d 0%, #111b1f 48%, #0b1215 100%); }
+  [data-tone="dark"][data-theme="blueprint"] .hud .halo { background: radial-gradient(circle, rgba(229, 141, 85, calc(.16 * var(--glow))) 0%, transparent 70%); }
+  [data-tone="dark"][data-theme="blueprint"] .hud[data-state="confirm"] { --neon: #ff8278; --neon2: #ff8278; --ring: rgba(255, 130, 120, .8); }
+  [data-tone="dark"][data-theme="blueprint"] a { color: #8fd0c8; }
+  [data-tone="dark"][data-theme="blueprint"] :is(.pill.ms, .calc .res) { color: #f0a878; }
+  [data-tone="dark"][data-theme="blueprint"] #usage .u { background: rgba(26, 38, 43, .8); }
+  [data-tone="dark"][data-theme="blueprint"] #usage .fill.ok { background: #6fbdb4; }
+  [data-tone="dark"][data-theme="blueprint"] #annot .tag { color: #e9f3f2; }
+  [data-tone="dark"][data-theme="blueprint"] .plog { box-shadow: 0 0 0 1px var(--line), 0 10px 30px rgba(0, 0, 0, .4); }
+  [data-tone="dark"][data-theme="blueprint"] #talk :is(.body, .mark) { color: var(--fg); }
+  [data-tone="dark"][data-theme="blueprint"] #talk :is(.ln.info, .none, .ln.info .body, .ln.you .body, .ln.you .mark) { color: var(--muted); }
+  [data-tone="dark"][data-theme="blueprint"] #talk .ln.warn, [data-tone="dark"][data-theme="blueprint"] #talk .ln.warn :is(.body, .mark) { color: var(--bad); }
+  [data-tone="dark"][data-theme="blueprint"] #talk.on::before { background: var(--teal); color: #e9f3f2; }
+  /* プレゼンの画面：黒いツヤは暗い画面で沈むので、今の手順は銅色の面、今日の日付は明るい丸にする（大きな白い面は、まぶしいので使わない） */
+  [data-tone="dark"][data-theme="blueprint"] #stagewrap, [data-tone="dark"][data-theme="blueprint"] body.board-on #stagewrap {
+    --panel: #1a262b; --panel2: #243238; --line: #3a4b52; --fg: #dfe9eb; --muted: #9aacb2;
+    --hi: #e58d55; --good: #6fbdb4; --bad: #ff8278; --warn: #f0be5a;
+    --shadow: 0 1px 3px rgba(0, 0, 0, .3); --shadow-lg: 0 8px 24px rgba(0, 0, 0, .45);
+    --c1: #dfe9eb; --c2: #8296a0; --c3: #6fbdb4; --c4: #e58d55; }
+  [data-tone="dark"][data-theme="blueprint"] header.bar .meta { background: var(--panel); }
+  [data-tone="dark"][data-theme="blueprint"] #stage .step.now, [data-tone="dark"][data-theme="blueprint"] #stage .bp .step.now {
+    background: color-mix(in srgb, var(--copper) 22%, var(--panel)); color: var(--fg); box-shadow: inset 0 0 0 1px var(--copper); }
+  [data-tone="dark"][data-theme="blueprint"] #stage .cal-day.today .cal-dnum { background: #dfe9eb; color: #10191d; }
+  [data-tone="dark"][data-theme="blueprint"] #stage .step.now .no { background: var(--copper); color: #10191d; }
+  [data-tone="dark"][data-theme="blueprint"] #stage .step.past .no { background: color-mix(in srgb, var(--good) 22%, var(--panel)); color: var(--good); }
+  [data-tone="dark"][data-theme="blueprint"] #stage .diagram:not(.mm) { --mm-accent: var(--copper); }
+  [data-tone="dark"][data-theme="blueprint"] #stage .bp::after { box-shadow: 0 0 0 1px #e58d55, 0 0 32px rgba(229, 141, 85, .28), 0 24px 64px rgba(0, 0, 0, .5); }
+  [data-tone="dark"][data-theme="blueprint"] body.stage-on :is(#homebtn, #powerbar button, #remote button, #remote input#ask) {
+    background: var(--panel); color: var(--fg); box-shadow: 0 0 0 1px var(--line); }
 </style>
 </head>
 <body>
@@ -1381,7 +1418,7 @@ R.workout = (d) => `<h2 class="ttl">${esc(d.title)}</h2>
 
 R.weather = (d) => d.error ? `<div class="err">${esc(d.error)}</div>` : d.days ? `<h2 class="ttl">${esc(d.title)}</h2>
   <div class="hours">${d.days.map((x) => `<div class="hour wday"><div class="muted">${md(x.date)}（${esc(x.dow)}）</div><div>${esc(x.sky)}</div>
-    <div class="tp">${x.max}° <span class="muted" style="font-size:.6em">/ ${x.min}°</span></div><div class="muted" style="color:${x.pop >= 50 ? "#2f7bff" : ""}">☂ ${x.pop}%</div></div>`).join("")}</div>` : `<h2 class="ttl">${esc(d.title)}</h2>
+    <div class="tp">${x.max}° <span class="muted" style="font-size:.6em">/ ${x.min}°</span></div><div class="muted" style="color:${x.pop >= 50 ? "var(--rain, #2f7bff)" : ""}">☂ ${x.pop}%</div></div>`).join("")}</div>` : `<h2 class="ttl">${esc(d.title)}</h2>
   <div style="display:flex;gap:28px;margin-bottom:18px"><div><div class="muted">最高 / 最低</div><div class="big">${d.max}° <span class="muted" style="font-size:.6em">/ ${d.min}°</span></div></div>
   <div><div class="muted">雨の確率</div><div class="big" style="color:${d.pop >= 50 ? "#7fb2ff" : "inherit"}">${d.pop}%</div></div></div>
   <div class="hours">${d.hours.map((h) => `<div class="hour"><div class="muted">${esc(h.time)}</div><div class="tp">${h.temp}°</div><div>${esc(h.sky)}</div><div class="muted">☂ ${h.pop}%</div></div>`).join("")}</div>`;
@@ -1619,9 +1656,13 @@ const WS_NEON = {
     "#e8590c": "#ffa463", "#e03131": "#ff6b6b", "#7048e8": "#a98bff", "#495057": "#7d8498", "#6a737d": "#8a90a2",
     "#adb5bd": "#5a6274", "#dee2e6": "#3a4256", "#fff": "#191e2b", "#ffffff": "#191e2b" },
 };
+// 暗い設計図風：線のふだんの色は、オレンジでなく明るい灰色（オレンジは、話している所だけに使う）
+const WS_DARK = { fill: { ...WS_NEON.fill, "#ffffff": "#1f2d33", "#fff": "#1f2d33", "#f1f3f5": "#243238", "#e2e6ea": "#2c3c43", "#e9ecef": "#243238", "#1f2328": "#dfe9eb" },
+  stroke: { ...WS_NEON.stroke, "#1f2328": "#c4d9de", "#fff": "#1f2d33", "#ffffff": "#1f2d33" } };
 function wsRecolor(svg, theme) {
   if (theme === "blueprint") return svg;
-  return svg.replace(/\b(fill|stroke)="(#[0-9a-fA-F]{3,6})"/g, (all, k, c) => { const to = WS_NEON[k][c.toLowerCase()]; return to ? `${k}="${to}"` : all; });
+  const map = theme === "neon" ? WS_NEON : WS_DARK;
+  return svg.replace(/\b(fill|stroke)="(#[0-9a-fA-F]{3,6})"/g, (all, k, c) => { const to = map[k][c.toLowerCase()]; return to ? `${k}="${to}"` : all; });
 }
 async function drawWs(box, d, id) {
   const D = await loadWs();
@@ -1629,7 +1670,7 @@ async function drawWs(box, d, id) {
   await document.fonts.ready;  // 字の幅を測ってから箱の大きさと折り返しを決めるので、フォントを先に読む
   const doc = D.normalize({ nodes: d.nodes, edges: d.edges || [], assets: d.assets || {} });
   if (!doc.nodes.length) throw new Error("図形がありません");
-  const theme = document.documentElement.dataset.theme === "blueprint" ? "blueprint" : "neon";
+  box.redraw = () => drawWs(box, d, id);  // 見た目を切りかえたとき、色を塗り直す（setTheme）
   const b = D.bounds(doc), pad = 24, W = Math.ceil(b.w + pad * 2), H = Math.ceil(b.h + pad * 2);
   const inner = wsRecolor(D.contentSVG(doc, { hit: true }), theme);
   if (!document.getElementById(id)) return;
@@ -1744,18 +1785,29 @@ function dots(n, rMin, rMax, seed) {
   return o;
 }
 /* ---------- 見た目（テーマ） ---------- */
-// 決め方：URL の ?theme= ＞ Ray の設定（[ui] theme。状態と一緒に届く）＞ neon。T キーで切り替えて見比べられる
-const THEMES = ["neon", "blueprint"];
+// 決め方：URL の ?theme= ＞ Ray の設定（[ui] theme。状態と一緒に届く）＞ blueprint。T キーで切り替えて見比べられる
+// blueprint-dark は、blueprint の形のまま色だけ暗い。data-theme は blueprint にして、data-tone="dark" を足す
+const THEMES = ["blueprint", "blueprint-dark", "neon"];
+const THEME_KEY = "ray-theme";  // 前に使った設定の見た目。開いた直後の一瞬だけ明るい画面が出る、をなくす
+const savedTheme = () => { try { return localStorage.getItem(THEME_KEY); } catch (e) { return null; } };
+const isBlueprint = () => theme !== "neon";
 const urlTheme = new URLSearchParams(location.search).get("theme");
-let theme = THEMES.includes(urlTheme) ? urlTheme : "blueprint";
-document.documentElement.dataset.theme = theme;
+let theme = [urlTheme, savedTheme()].find((t) => THEMES.includes(t)) || "blueprint";
+function markTheme() {
+  const d = document.documentElement.dataset, bar = document.querySelector('meta[name="theme-color"]');
+  d.theme = isBlueprint() ? "blueprint" : "neon";
+  d.tone = theme === "blueprint" ? "light" : "dark";
+  if (bar) bar.content = { neon: "#0b0d12", "blueprint-dark": "#111b1f" }[theme] || "#e8eef0";  // ホーム画面のアプリの、上の帯
+}
+markTheme();
 function setTheme(t) {
   if (!THEMES.includes(t) || t === theme) return;
   theme = t;
-  document.documentElement.dataset.theme = t;
+  markTheme();
   buildHud($("orb"));
   buildHud($("orb2"), { name: false });
   layoutAnnot();
+  document.querySelectorAll(".diagram").forEach((b) => { if (b.redraw) b.redraw(); });
 }
 document.addEventListener("keydown", (e) => {
   if (e.target.closest && e.target.closest("input, textarea")) return;  // 文字を書いているときは、見た目を変えない
@@ -1800,7 +1852,7 @@ function buildBlueprint(el, { name = true } = {}) {
         ${radialText(130, [[-120, "R-01"], [30, "R-02"], [150, "R-03"]])}</g>`)) +
     // まん中：内側の輪・声に合わせて濃くなる放射の線（中心は RAY の文字だけ）
     L("--d:0s;--ix:-4.8%;--iy:2.7%;--iz:-30deg;--iy3:62deg;--is:.66",
-      ringSvg(`<g class="core"><circle cx="200" cy="200" r="100" fill="rgba(246,249,249,.75)" stroke="var(--neon)" stroke-width="1.6"/>
+      ringSvg(`<g class="core"><circle cx="200" cy="200" r="100" fill="var(--core, rgba(246,249,249,.75))" stroke="var(--neon)" stroke-width="1.6"/>
         <circle cx="200" cy="200" r="88" ${ink} stroke-width=".8" stroke-dasharray="3 3"/>
         <g class="vbars" stroke="var(--copper)" stroke-width="2">${ticks(64, 80, 72, 3, 4)}</g>
         </g>`)) +
@@ -1813,8 +1865,8 @@ function buildBlueprint(el, { name = true } = {}) {
     (name ? '<div class="name"><b>Ray</b></div>' : "");
 }
 function buildHud(el, opts = {}) {
-  (theme === "blueprint" ? buildBlueprint : buildNeon)(el, opts);
-  if (el.id === "orb2") el.querySelectorAll("[stroke-width]").forEach((x) => x.setAttribute("stroke-width", x.getAttribute("stroke-width") * (theme === "blueprint" ? 2.4 : 1.4)));  // 小さい円でも、待機の円と同じ太さの線に見せる
+  (isBlueprint() ? buildBlueprint : buildNeon)(el, opts);
+  if (el.id === "orb2") el.querySelectorAll("[stroke-width]").forEach((x) => x.setAttribute("stroke-width", x.getAttribute("stroke-width") * (isBlueprint() ? 2.4 : 1.4)));  // 小さい円でも、待機の円と同じ太さの線に見せる
 }
 function buildNeon(el, { name = true } = {}) {
   const ig = `inglow-${el.id}`;  // 内側の光のグラデーション（円ごとに別の名前）
@@ -2509,7 +2561,7 @@ function layoutAnnot() {
   placeUsage();
   placeTalk();
   const A = $("annot");
-  if (theme !== "blueprint") { A.innerHTML = ""; return; }
+  if (!isBlueprint()) { A.innerHTML = ""; return; }
   const { r, cx, cy, R, lx, tx } = columns();
   if (!r.width) return;
   // 右に3つ、左に2つ。円の上の点（角度）→ 横へ → 札
@@ -2630,13 +2682,13 @@ function tickLog() {
   document.querySelectorAll("#a-log-bar i").forEach((c, i) => c.classList.toggle("f", i < n));
 }
 function fillAnnot() {
-  if (theme !== "blueprint") return;
+  if (!isBlueprint()) return;
   const set = (id, v) => { const e = $(id); if (e) e.querySelector("b").textContent = v || "—"; };
   set("a-state", annot.state); set("a-date", annot.date); set("a-q", annot.question); set("a-scene", annot.scene);
   $("annot").classList.toggle("dim", $("orb").dataset.state === "idle");
 }
 function tickAnnot() {
-  if (theme === "blueprint") {
+  if (isBlueprint()) {
     const n = new Date(), t = $("a-time");
     if (t) t.textContent = [n.getHours(), n.getMinutes(), n.getSeconds()].map((x) => String(x).padStart(2, "0")).join(":");
     const v = $("a-voice"); if (v) v.querySelector("b").textContent = voiceLevel.toFixed(2);
@@ -2782,7 +2834,7 @@ function apply(s) {
   gestureFollow(s);
   listenFollow(s);
   // 設定の見た目は、変わったときだけ当てる（T キーで選んだ見た目を、毎回の状態で戻さないため）
-  if (!urlTheme && s.theme && s.theme !== lastServerTheme) { lastServerTheme = s.theme; setTheme(s.theme); }
+  if (!urlTheme && s.theme && s.theme !== lastServerTheme) { lastServerTheme = s.theme; try { localStorage.setItem(THEME_KEY, s.theme); } catch (e) {} setTheme(s.theme); }
   for (const id of ["orb", "orb2"]) $(id).dataset.state = s.state;
   takeVoice(s);
   takeSteps(s);

@@ -705,8 +705,8 @@ Workstation の「図解」と同じ見た目の図を、Ray の画面に出せ�
 - **持ち主の図を出す**：「レイの構成の図を見せて」のように言うと、Workstation で描いて Cmd に置いた図（`*.diagram.json` と `*.mmd`。多くは `図解/日付/` の中）を名前で探して出します。`@画面 diagram {"name": "レイの構成", "highlight": ["route"]}`（場所で指すなら `"file": "図解/2026-11-27/レイの構成.diagram.json"`）
   - 名前は「同じ」→「含む」の順に探し、同じなら新しいものを使います。Cmd の外と、`.` で始まるフォルダは見ません
   - 貼った画像（`名前.assets/`）も出します（合わせて 4MB まで）
-- 色：neon（暗い画面）では Workstation の色を暗い画面に合う色に置きかえ、blueprint（明るい画面）では Workstation の色のままです
-- Mermaid の図（`code`）も使えます。こちらは neon でも blueprint でも、紺の画面に細い枠の箱と直角の線で描き、話している所を青く光らせます
+- 色：neon（暗い画面）と blueprint-dark（暗い設計図風）では Workstation の色を暗い画面に合う色に置きかえ、blueprint（明るい画面）では Workstation の色のままです
+- Mermaid の図（`code`）も使えます。こちらはどの見た目でも、紺の画面に細い枠の箱と直角の線で描き、話している所を青く光らせます
 
 Workstation 側で図の描き方が変わったら、写し直します（Workstation をクローンした場所を渡す）：
 
