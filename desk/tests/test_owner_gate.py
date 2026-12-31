@@ -124,7 +124,35 @@ class NoTrainingTest(unittest.TestCase):
         self.assertEqual(h.ask("上司とうまくいかない", lambda t: None).by, "claude")
         self.assertEqual(http.calls, [])
 
-    def test_default_config_trusts_only_cloudflare(self):
+    def test_default_config_trusts_cloudflare_then_groq(self):
         from ray import config
+        from ray.freetier import FreeTierBrain
         c = config.load("/nonexistent.toml")
-        self.assertEqual([t["name"] for t in c["free"]["tiers"] if t.get("no_training")], ["cloudflare"])
+        self.assertEqual(FreeTierBrain(c, env={}).no_training(), ["cloudflare", "groq"])
+
+    def test_groq_is_the_backup_for_records(self):
+        """Cloudflare が使えないとき、同じ記録を Groq に渡す。学習に使う段には渡さない。「記録を持っていない」の決まりは付けない"""
+        from tests.test_freetier import cfg
+        c = cfg()
+        for t in c["free"]["tiers"]:
+            t["no_training"] = t["name"] in ("cloudflare", "groq")
+        gem = FakeGeminiHttp([["来ません。"]])
+        for q in ("私の体重どう？", "今日の予定は？"):
+            http = FakeHttp({"cloudflare": [500] * 3, "groq": [["横ばいです。"]] * 3})
+            h, claude = hybrid(gem, http, c=c)
+            res = h.ask(q, lambda t: None)
+            names = [x[0] for x in http.calls]
+            self.assertEqual(res.by, "groq", q)
+            self.assertEqual(names[0], "cloudflare", q)
+            self.assertLessEqual(set(names), {"cloudflare", "groq"})
+            self.assertNotIn("1つも持っていない", str(http.calls[-1]))
+        self.assertEqual(gem.bodies, [])
+
+    def test_records_too_long_for_groq_are_not_sent(self):
+        from tests.test_freetier import free
+        http = FakeHttp({"groq": [["はい。"]] * 2})
+        f = free(http)
+        next(t for t in f.c["tiers"] if t["name"] == "groq")["tpm"] = 8000
+        self.assertIsNone(f.ask([], "予定は？", lambda t: None, data="記録" * 5000, only=["groq"]))
+        self.assertEqual((http.calls, f.tried), ([], [{"name": "groq", "result": "too_long"}]))
+        self.assertEqual(f.ask([], "予定は？", lambda t: None, data="10時に会議", only=["groq"]), "はい。")

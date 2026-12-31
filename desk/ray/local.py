@@ -1590,11 +1590,12 @@ class HybridBrain:
 
     def _stage_safe_cmd(self, t: "Turn") -> Result | None:
         """持ち主の記録（Cmd）を読むだけの質問は、Codex の前に、学習に使わない段（no_training）に聞く（2026-12-21 決定）。
-        線引きは「無料か」ではなく「学習に使うか」。Cmd を見せるのは学習に使わない段だけで、Gemini・Groq などには見せない。
+        線引きは「無料か」ではなく「学習に使うか」。Cmd を見せるのは学習に使わない段（Cloudflare → Groq）だけで、Gemini などには見せない。
         無料枠はファイルを読めないので、Ray が先に読んだもの（_cmd_reading）を渡す。渡すものが無い・書き換えの頼み・
         画面のログの話は Codex へ。答えられない（「@クロード」）ときも Codex へ"""
         c = self.cfg.get("free", {})
         safe = self.free.no_training() if c.get("enabled", True) and c.get("cmd", True) else []
+        safe = sorted(safe, key=lambda n: n != getattr(self, "pick", ""))  # チャットで選んだ頭には、先に聞く
         if (not safe or t.tried_cmd or t.confirmed or t.reply or t.screen_asked or getattr(t, "inside", False)
                 or not (t.private or t.mine or getattr(t, "handed", False)) or self.cut.is_set()):
             return None
@@ -1660,6 +1661,8 @@ class HybridBrain:
             return None
         if answer and self.free.last_by:
             print(f"（Cmd の記録を、学習に使わない段（{self.free.last_by}）に渡して答えました）")
+            if self.free.last_by == self.pick:
+                self.pick_note = ""  # 選んだ頭が答えた
             return self._done(t.text, f"{lead}{answer}" if not answer.lstrip().startswith("@") else answer, self.free.last_by)
         return None
 

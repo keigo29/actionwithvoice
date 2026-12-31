@@ -156,17 +156,27 @@ class ChatRouteTest(unittest.TestCase):
         self.assertEqual(h.pick_note, "")
 
     def test_picked_outside_never_gets_private_talk(self):
-        from tests.test_freetier import FakeGeminiHttp, FakeHttp, hybrid
+        from tests.test_freetier import FakeGeminiHttp, FakeHttp, cfg, hybrid, training
         http = FakeHttp({"groq": [["来ません。"]]})
-        h, claude = hybrid(FakeGeminiHttp([["来ません。"]]), http)
+        h, claude = hybrid(FakeGeminiHttp([["来ません。"]]), http, c=training(cfg(), "groq"))
         h.pick = "groq"
         res = h.ask("今月の家計の残高は？", lambda t: None)
         self.assertEqual(res.by, "claude")
         self.assertEqual(http.calls, [])
         self.assertIn("いつもの振り分け", h.pick_note)
 
-    def test_choices(self):
+    def test_picked_safe_tier_reads_records_first(self):
+        """学習しない段（既定の Groq）を選んでいれば、記録の質問も、記録を渡して先に聞く"""
         from tests.test_freetier import FakeGeminiHttp, FakeHttp, hybrid
+        http = FakeHttp({"groq": [["予定は1件です。"]], "cloudflare": [["来ません。"]]})
+        h, claude = hybrid(FakeGeminiHttp([["来ません。"]]), http)
+        h.pick = "groq"
+        self.assertEqual(h.ask("今日の予定は？", lambda t: None).by, "groq")
+        self.assertEqual([c[0] for c in http.calls], ["groq"])
+        self.assertEqual(h.pick_note, "")
+
+    def test_choices(self):
+        from tests.test_freetier import FakeGeminiHttp, FakeHttp, cfg, hybrid, training
         h, _ = hybrid(FakeGeminiHttp([]), FakeHttp({}))
         ids = [c["id"] for c in h.choices()]
         self.assertEqual(ids, ["auto", "groq", "gemini", "chatgpt", "claude"])

@@ -128,14 +128,16 @@ DEFAULTS: dict = {
     # no_training（段ごと）：送った文を学習に使わないと確かめた段だけ true（2026-12-12 決定）。
     #   true の段には、持ち主の話（悩み・身近な人・体の痛みなど。お金・予定・記録・個人を特定できるものは除く）も渡してよい。
     #   Mistral は管理画面の Privacy で学習を切ったら、OpenRouter は設定で「学習する会社に送らない」にしたら true にする
-    #   Groq は「学習しない」を規約の本文で確かめたら true にする（2026-12-12 時点では確かめられていない）
+    #   Groq は規約の本文で確かめて true にした（2026-12-31）。不具合や悪用を調べるときだけ最大30日残ることがあり、管理画面の Data Controls で止められる
+    # tpm（段ごと）：1分あたりのトークンの上限。記録を渡すとき、これに入りきらなければ送らずに次の段へ
     "free": {
         "enabled": True,
         "voice_max_tiers": 2,    # 3段だと、だめなときに Claude まで最大20秒待った（2026-12-05 に2段へ）
         "health_outside": False,
         # cmd：学習に使わない段（no_training）には、Ray が Cmd から読んだ記録（お金・予定・体・メモ）も渡して答えさせる。
-        # 線引きは「無料か」ではなく「学習に使うか」（2026-12-21 決定）。学習に使う段（Gemini・Groq など）には、これまでどおり見せない
+        # 線引きは「無料か」ではなく「学習に使うか」（2026-12-21 決定）。学習に使う段（Gemini・Mistral など）には、これまでどおり見せない
         "cmd": True,
+        "cmd_first": ["cloudflare"],  # 学習に使わない段が2つ以上あるとき、先に聞く段（記録の長さに余裕がある Cloudflare が先）
         "cmd_chars": 9000,       # 渡す記録の字数の上限（無料枠の文脈の長さと、1日の枠を食いすぎないため）
         "timeout": 4,            # つながって返事が始まるまでの上限（秒）。だめな段で長く待たない
         "chat_timeout": 10,      # チャット（RayChat）のときの上限（秒）。チャットは段をぜんぶ試す（voice_max_tiers は使わない）
@@ -147,7 +149,7 @@ DEFAULTS: dict = {
             # Groq：gpt-oss-120b は無料で1日1,000回（llama-3.3-70b は終了予定の一覧に入ったので使わない）。考える量は少なめ（速さ優先）
             {"name": "groq", "url": "https://api.groq.com/openai/v1/chat/completions",
              "model": "openai/gpt-oss-120b", "key_env": "GROQ_API_KEY", "daily_limit": 900, "reset_hour": 9,
-             "body": {"reasoning_effort": "low"}, "no_training": False},
+             "body": {"reasoning_effort": "low"}, "tpm": 8000, "no_training": True},  # 利用規約 4.2（2026-06-22 版）：許可なしに入力・出力を学習に使わない。2026-12-31 に確認
             # Mistral：無料の Experiment プラン（電話番号の確認が要る。送った内容は学習に使われうる）。1日の上限は公開なし
             {"name": "mistral", "url": "https://api.mistral.ai/v1/chat/completions",
              "model": "mistral-small-latest", "key_env": "MISTRAL_API_KEY", "daily_limit": 0, "reset_hour": 9,
