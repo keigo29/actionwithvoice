@@ -186,6 +186,8 @@ REF_RULES: list[tuple[re.Pattern, list[str]]] = [
     (re.compile(r"レイ|Ray|音声|振り分け", re.I), ["Notes/音声連携.md"]),
     (re.compile(r"AIに頼|ＡＩに頼"), ["Notes/AIに頼むこと.md"]),
     (re.compile(r"インボックス|inbox", re.I), ["Inbox.md"]),
+    # 「cmdのしくみについて教えて」に「まだ確認できていません」と答えた（2026-12-31）
+    (re.compile(r"(?:cmd|コマンド)(?:の|って|とは|について).{0,8}(?:しくみ|仕組み|構成|使い方|ルール|決まり|何|なに|$)", re.I), ["README.md", "Notes/はじめに.md", "CLAUDE.md"]),
     (re.compile(r"やること|タスク|ToDo|todo", re.I), ["{today}", "Inbox.md"]),
     (re.compile(r"予定|カレンダー|今日|きょう|デイリー|日記|メモ"), ["{today}"]),
 ]

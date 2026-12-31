@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import facecheck, facts, hours, intent, mail, news, pcops, progress, quickweb, recall, records, screenlog, sushida, visuals, waiting
+from . import facecheck, facts, hours, intent, mail, news, pcops, progress, quickweb, recall, records, screenlog, script, sushida, visuals, waiting
 from .brain import BRIEF_RULES, LITE_MULTI, PRESENT_ASK, PRESENT_RULES, SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .codex import CodexBrain, is_limit
@@ -1086,7 +1086,7 @@ class HybridBrain:
     # ------------------------------------------------------------ 振り分け（段の表）
     # ask() は、下の STAGES を上から順に試すだけ。段は答え（Result）か None（次の段へ）を返す。
     # 段ごとに「受ける条件・渡してよいやり取り・だめなら次」を、その段の関数の先頭に書く（2026-12-12 に ask() を分けた）
-    STAGES = ("_stage_sushida", "_stage_mail", "_stage_screen", "_stage_browser", "_stage_photo", "_stage_pick", "_stage_money_report", "_stage_explain", "_stage_code", "_stage_codex_continue", "_stage_light",
+    STAGES = ("_stage_sushida", "_stage_mail", "_stage_screen", "_stage_browser", "_stage_photo", "_stage_pick", "_stage_money_report", "_stage_script", "_stage_explain", "_stage_code", "_stage_codex_continue", "_stage_light",
               "_stage_safe_cmd", "_stage_codex_cmd", "_stage_claude_resting")
 
     def ask(self, text: str, on_text: Callable[[str], None], session_id: str | None = None,
@@ -1334,6 +1334,25 @@ class HybridBrain:
             return None
         if not scenes:
             return None
+        print("（Ray が数えて答えました：収支）")
+        return self._play_scenes(t, scenes, "money_report")
+
+    def _stage_script(self, t: "Turn") -> Result | None:
+        """ノートに台本のある解説（「cmdの仕組みについて解説して」）：そのまま話す（script.py。外へは出さない）"""
+        if t.confirmed or t.screen_asked:
+            return None
+        try:
+            scenes = script.find(Path(self.cfg["cmd_dir"]).expanduser(), t.text)
+        except Exception as e:  # noqa: BLE001 読めなければ、ふつうの経路で答える
+            print(f"台本を読めませんでした：{e}")
+            return None
+        if not scenes:
+            return None
+        print("（ノートの台本を話しました）")
+        return self._play_scenes(t, scenes, "script")
+
+    def _play_scenes(self, t: "Turn", scenes: list[tuple[str, list[str]]], why: str) -> Result:
+        """Ray が自分で組んだ場面を話す。Cmd を読んだ答えの扱い（_share_ok）にする"""
         spoken, raw = [], []
         for line, sentences in scenes:
             emit = with_panel(t.on_text, line)
@@ -1342,18 +1361,16 @@ class HybridBrain:
             spoken += sentences
             raw.append(line + "\n" + "".join(sentences))
         answer = "".join(spoken)
-        print("（Ray が数えて答えました：収支）")
-        self.history.append((t.text, answer, "codex_cmd"))  # お金の話：外の無料枠に渡さない扱い
+        self.history.append((t.text, answer, "codex_cmd"))
         self.unseen.append((t.text, answer))
-        return Result(answer="\n".join(raw), session_id=self.conv, by="codex_cmd",
-                      usage={"why": "money_report", "where": "ray"})
+        return Result(answer="\n".join(raw), session_id=self.conv, by="codex_cmd", usage={"why": why, "where": "ray"})
 
     def _stage_explain(self, t: "Turn") -> Result | None:
         """「kaggleとは」「ギットハブとは」：ノートの題や作業の言葉に当たって外の段を飛ばす、一般的な説明の質問を、速い段（free.first）に聞く
         （2026-12-31 決定）。渡すのは質問の文と、外に出してよいやり取りだけ。Gemini・検索には広げない。だめなら、いつもの振り分けへ"""
         first = list(self.free.c.get("first") or [])
         if (not first or t.confirmed or t.reply or t.inside or t.screen_asked or t.pick_intent.get("do") in ("mine", "private")
-                or not explain_ask(t.text)):
+                or not (explain_ask(t.text) or (explain_terms(t.text) and not t.private))):  # 「javascriptについて教えて」：ノートの話でなければ同じ
             return None
         if not (t.private or needs_claude(t.text) or is_code(t.text)):
             return None  # 何にも当たっていない：いつもの軽い段が、同じ段に聞く
