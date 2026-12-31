@@ -30,6 +30,7 @@ from typing import Callable
 from urllib.parse import urlparse
 
 from . import hours, progress
+from .brain import SEARCH_PRESENT, SEARCH_PRESENT_ASK
 
 JST = timezone(timedelta(hours=9))
 WEEKDAYS = "月火水木金土日"
@@ -293,7 +294,8 @@ class SearchBrain:
         asked = f"{text}\n（「近く」は{self.near()}のあたり。検索もそこで調べた）" if self.near() and _NEAR.search(text) else text
         # 開いている店探しは、答えがそろうまで話さず調べ直しも決めるので、これまでどおり短く。予備の Cloudflare（Llama）は JSON を崩すので画面なし
         shown = system if shop_open else self._present(system, text)
-        answer = self.gemini.summarize(shown, history, asked, on_text) if gemini_ok else None
+        ask = asked + SEARCH_PRESENT_ASK if SEARCH_PRESENT in shown else asked
+        answer = self.gemini.summarize(shown, history, ask, on_text) if gemini_ok else None
         if answer and not (shop_open and hours.UNKNOWN_RE.match(answer)):
             return self._found(answer, "gemini", log, sources, out, held)
         if answer:
@@ -371,7 +373,7 @@ class SearchBrain:
 
     def _present(self, system: str, text: str) -> str:
         """まとめの指示に、画面の決まり（「手短に」なら短く）を足す"""
-        from .brain import BRIEF_RULES, SEARCH_PRESENT
+        from .brain import BRIEF_RULES
         from .local import brief_ask, chatting
         if brief_ask(text):
             return system + BRIEF_RULES

@@ -55,6 +55,16 @@ class DeniedTest(unittest.TestCase):
         self.assertEqual(q, "確認です。変更をギットハブに送るとレイを再起動することをします。よいですか？")
         self.assertTrue(brain.is_confirm("送れませんでした。\n" + q))
 
+    def test_which_denials_need_an_ok(self):
+        long = "吉村家は家系ラーメンの元祖とされるお店で、豚骨に醤油だれを合わせたスープが特徴です。"
+        bash = lambda c: [{"tool_name": "Bash", "tool_input": {"command": c}}]  # noqa: E731
+        self.assertEqual(brain.needs_ok(bash("curl x"), long), [])
+        self.assertEqual(len(brain.needs_ok(bash("curl x"), "")), 1)
+        self.assertEqual(len(brain.needs_ok(bash("curl x"), long + "ただし、一覧はコマンドの許可がなくて読めていません。")), 1)
+        for c in ("git push", "rm a.txt", "git commit -m x", "launchctl kickstart x"):
+            self.assertEqual(len(brain.needs_ok(bash(c), long)), 1, c)
+        self.assertEqual(len(brain.needs_ok([{"tool_name": "Write", "tool_input": {}}], long)), 1)
+
     def test_confirm_survives_candidate_line(self):
         # 声の整形で「候補：」が「候補、」になっても、確認の問いかけとして読む
         self.assertTrue(brain.is_confirm("確認です。送ることをします。よいですか？\n候補：はい｜やめておく"))

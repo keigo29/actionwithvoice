@@ -117,6 +117,9 @@ SEARCH_PRESENT = """
 - 出典の画面は書かない（あとで自動で付く）
 - 答えが1つの事実だけ（公開日・営業時間・値段の1つなど）のときは、画面の指示を書かず1〜2文で答える
 - 分からなかったときは、画面の指示を書かず「調べた範囲では分かりませんでした」とだけ書く"""
+# 質問のすぐ後ろにも添える（指示だけだと「おすすめは？」に1軒を1文で答えて終わることがあった。2026-12-31）
+SEARCH_PRESENT_ASK = ("\n（おすすめ・店や物選び・比べ・説明・これからの予定を聞いているなら、「@画面」の行をつけた2〜4枚の場面で。"
+                      "おすすめは検索結果にある候補を2〜4つ挙げて table で比べる。1つの事実を聞いているだけなら1〜2文で）")
 
 # 「手短に教えて」（route.brief_ask）：いちばん後ろに足す
 BRIEF_RULES = """
@@ -326,6 +329,32 @@ class Result:
     search: dict | None = None   # 調べものの経路と結果（search.py）
     usage: dict | None = None    # 実際に使った量（トークン・時間・往復の回数）。プロンプトの効率を確かめる用（promptcheck.py）
     denied: list = field(default_factory=list)  # 許可がなくて断られた操作（tool_name・tool_input）。確認待ちにする元（2026-12-08）
+
+
+# 答えの中で「できなかった」と言っている（断られた操作が要った合図）
+_STUCK_RE = re.compile(r"許可|権限|できませんでした|できていません|できない|実行していません|動かせ|進められ|止まって")
+
+
+def needs_ok(denied: list, answer: str) -> list:
+    """断られた操作のうち、持ち主に聞くもの。送る・消す・書きかえる・再起動はかならず聞く。
+    ほかのコマンド（ページを読む・調べるなど）は、答えが出ていれば聞かない
+    （2026-12-31：ラーメンの説明をし終えてから「コマンドを動かすことをします。よいですか？」と聞いた）"""
+    said = "".join(l for l in (answer or "").splitlines() if not l.lstrip().startswith("@")).strip()
+    done = len(said) >= 30 and not _STUCK_RE.search(said)
+    return [d for d in denied or [] if not done or not _PLAIN_ASK_RE.search(describe_denied([d]))]
+
+
+_PLAIN_ASK_RE = re.compile(r"^確認です。(?:コマンドを動かす|許可のいる操作をする)ことをします")
+
+
+def confirmed_note(denied: list) -> str:
+    """「はい」のあとに頭脳へ渡す、断られた操作の中身（Ray が代わりに聞いたので、頭脳は何の確認か知らない）"""
+    ops = []
+    for d in denied or []:
+        inp = d.get("tool_input") if isinstance(d.get("tool_input"), dict) else {}
+        what = str(inp.get("command") or inp.get("file_path") or "")[:600]
+        ops.append(f"- {d.get('tool_name') or '操作'}：{what}".rstrip("："))
+    return "\n（確認した操作。さきほど許可がなくて断られたもの）\n" + "\n".join(ops) if ops else ""
 
 
 def describe_denied(denied: list) -> str:

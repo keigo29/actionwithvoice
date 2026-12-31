@@ -18,7 +18,7 @@ from . import actions, deck as decks, facecheck, intent, progress, cmdlog, guard
 from .audio import MIN_SEC, duration, save_wav
 from . import bodylog, brain as brain_mod, route, templates
 from .rewrite import tidy
-from .brain import RESET_RE, Result, classify_reply, describe_denied, is_confirm
+from .brain import RESET_RE, Result, classify_reply, confirmed_note, describe_denied, is_confirm, needs_ok
 
 SOURCE_SHOTS = 3  # 調べたページの一覧で写真を撮る数（1件 数秒かかるので上位だけ）
 
@@ -184,6 +184,7 @@ class Assistant:
         self.last = -1e9
         self.last_by = ""  # 直前に答えた頭（Claude・Codex のあとは、続きとみなす時間を長くする）
         self.awaiting_confirm = False
+        self.denied: list = []  # 確認待ちの、断られた操作（「はい」のときに中身を頭脳へ渡す）
         self.worker: threading.Thread | None = None
         self.busy = threading.Event()
         self.deck: list[scenes.Scene] = []  # 今の返事の場面
@@ -704,13 +705,14 @@ class Assistant:
 
         confirmed = False
         prompt = question
+        asked_ops, self.denied = self.denied, []  # 前の確認の分だけ。古い操作を、別の「はい」に混ぜない
         if self.awaiting_confirm:
             self.awaiting_confirm = False
             kind = classify_reply(question)
             if kind == "no":
                 return self._local(question, "やめておきますね")
             if kind == "yes":
-                confirmed, prompt = True, CONFIRMED_PROMPT
+                confirmed, prompt = True, CONFIRMED_PROMPT + confirmed_note(asked_ops)
 
         # 聞き取りモードの間は、時間があいても同じ話の続き（だれも話さないとモードごと終わる）
         fresh = self.listen_on or self.clock() - self.last < self._keep_sec()
@@ -848,8 +850,9 @@ class Assistant:
         raw = res.answer = guard.call_name(res.answer or "")
         # 許可がなくて操作を断られたのに、頭脳が「確認です。」の形で聞かなかったとき：Ray が代わりに聞いて、確認待ちにする。
         # （「はい」を受けて、次の1回だけ全部のコマンドを許す仕組みは、返事が「確認です。」で始まらないと働かない。どの頭脳でも同じにする 2026-12-08）
-        denied = getattr(res, "denied", None)
+        denied = needs_ok(getattr(res, "denied", None), raw)
         if denied and not confirmed and not res.is_error and not is_confirm(raw):
+            self.denied = denied
             ask = describe_denied(denied)
             raw = (raw.rstrip() + "\n" if raw.strip() else "") + ask
             res.answer = raw
