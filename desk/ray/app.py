@@ -27,6 +27,7 @@ WORK_BY = {"claude", "codex", "codex_cmd"}  # 作業や記録の話を受ける�
 MORE_SCENES = "続きは、次と言ってください。"
 ASK_DEEPEN = "気になる所を、深掘りしますか？"
 PARTIAL_END = "説明を作っている途中で止めたので、ここまでです。"
+SPEAK_MAX = 600  # 話し終わるのを待つ上限の秒数。短いと、長いプレゼンの途中で聞き取りに戻り、自分の声を拾って止まる（2026-12-31、120秒で起きた）
 ASK_DEEPEN_SEC = 120  # 聞いたあと、番号や「はい」だけの返事を深掘りとして受ける秒数
 MORE_TEXT = "続きを聞くときは、続きと言ってください。"
 EMPTY_ANSWER = "うまく答えを作れませんでした。言い方を少し変えて、もう一度聞いてください。"
@@ -466,7 +467,7 @@ class Assistant:
                     self.speaker.say(MORE_TEXT)
             answer = scenes.strip_directives(text) or text
             self.log(self.cfg, label, answer, extra={"brain": source})
-            self.speaker.wait(timeout=120)
+            self.speaker.wait(timeout=SPEAK_MAX)
             if self.cut.is_set():
                 return  # 途中で話しかけられた：状態はそちらに任せる
             extra = self._play_state()
@@ -900,7 +901,7 @@ class Assistant:
             self.keep_inside = not self._outside_ok(question, res.answer, getattr(res, "by", "") or "") or inside
         ask = (not chat and not res.is_error and not self.cut.is_set() and not self.awaiting_confirm and not self.quiet
                and self._ask_deepen(res.answer, new_deck, budget.overflow))
-        self.speaker.wait(timeout=120)
+        self.speaker.wait(timeout=SPEAK_MAX)
         extra = {**self._board(), **self._play_state(ask=ask, focus=self.picked)} if self.deck is new_deck and new_deck else {}
         if self.awaiting_confirm:
             extra["scene"] = {"kind": "confirm", "data": {"text": res.answer}, "index": 0, "total": 1}
@@ -1141,7 +1142,7 @@ class Assistant:
         if partial and not self.cut.is_set():
             self._say_plain(PARTIAL_END)
         ask = not self.cut.is_set() and self._ask_deepen("", deck, False)
-        self.speaker.wait(timeout=600)
+        self.speaker.wait(timeout=SPEAK_MAX)
         if self.deck is deck and (not self.cut.is_set() or self.picked):
             ask = ask and not self.cut.is_set()
             self.hub.set(state="idle", text="", **self._play_state(ask=ask, focus=self.picked))
@@ -1235,7 +1236,7 @@ class Assistant:
             self.speaker.say(said)
             if self.rest:
                 self.speaker.say(MORE_TEXT)
-            self.speaker.wait(timeout=120)
+            self.speaker.wait(timeout=SPEAK_MAX)
             self.hub.set(state="idle", text="")
             return True
         if not self.deck and not self.hub.state.get("scene"):
@@ -1264,7 +1265,7 @@ class Assistant:
             return False
         again = bool(AGAIN_RE.match(q))
         self._play(target, None if again else target + 1)
-        self.speaker.wait(timeout=120)
+        self.speaker.wait(timeout=SPEAK_MAX)
         self.hub.set(state="idle", text="", **self._play_state(focus=None if again else self._target()))
         return True
 

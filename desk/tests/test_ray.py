@@ -301,6 +301,14 @@ class FakeSpeaker:
 
 
 class AssistantTest(unittest.TestCase):
+    def test_long_talk_is_not_cut_at_two_minutes(self):
+        """長いプレゼンの途中で、話し終わったことにしない（2026-12-31、120秒で聞き取りに戻って止まった）"""
+        a, _, s, _ = self.make(["長い話です。"])
+        waits = []
+        s.wait = lambda timeout=None: waits.append(timeout) or True
+        a.handle_text("長い話をして")
+        self.assertTrue(waits and min(waits) >= 600, waits)
+
     def make(self, answers, now=[0.0]):
         self.now = [0.0]
         self.logs = []
