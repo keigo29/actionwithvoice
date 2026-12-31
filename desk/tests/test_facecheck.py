@@ -158,8 +158,15 @@ class AssistantTest(unittest.TestCase):
         self.assertFalse(a.finish_face({"id": 1, "samples": samples(64)})["ok"])
         self.assertEqual((len(self.said), len(list(Path(self.dir.name).rglob("*.json")))), (1, 1))
 
+    def test_auto_is_off_by_default(self):
+        a = self.make()
+        a.face_tick()
+        self.assertFalse(a.face_due())
+        self.assertFalse(self.hub.state.get("face_auto", False))
+
     def test_auto(self):
         a = self.make()
+        a.cfg["face"]["auto"] = True
         a.face_tick()
         self.assertTrue(self.hub.state["face_auto"])
         self.assertEqual(a.finish_face({"auto": True, "look": True, "samples": samples(None, sec=10.1)}), {"ok": True, "more": True})

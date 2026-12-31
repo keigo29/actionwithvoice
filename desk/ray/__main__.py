@@ -541,7 +541,7 @@ def run(cfg: dict, use_ui: bool) -> None:
             assistant.vision = vision
             local["face"] = assistant.finish_face
             local["present"], local["retry"] = assistant.pick_panel, assistant.retry_panel
-            if vision is not None and cfg["face"].get("enabled", True) and cfg["face"].get("auto", True):
+            if vision is not None and cfg["face"].get("enabled", True) and cfg["face"].get("auto", False):
                 assistant.face_watch()  # 言わなくても、画面の前に顔が映れば測る
             local["gesture"] = lambda on: assistant.set_gesture(on, quiet=True)
         try:

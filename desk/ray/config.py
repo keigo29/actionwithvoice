@@ -269,8 +269,8 @@ DEFAULTS: dict = {
     # 手で操作するモード：「手で操作して」で、カメラで手の形を見て Ray を動かす（👍 はい・👎 いいえ・✋ 止める・左右に払って次／前）
     # カメラは Mac の中だけで使う（映像は外に送らない）。手が見えないまま idle_minutes 分たつと止まる
     "gesture": {"enabled": True, "idle_minutes": 10},
-    # 顔チェック（facecheck.py）：「顔チェック」で、カメラに顔を映して心拍数を測る。10秒続けて映れば測れ、はっきり取れないときは seconds 秒まで続ける。auto なら、言わなくても、画面の前に顔が映れば測る（測れたら every_hours 時間は休み、カメラも切る）。映像は残さず、外にも送らない
-    "face": {"enabled": True, "seconds": 45, "auto": True, "every_hours": 3},
+    # 顔チェック（facecheck.py）：「顔チェック」で、カメラに顔を映して心拍数を測る。10秒続けて映れば測れ、はっきり取れないときは seconds 秒まで続ける。既定は、言われたときだけ。auto = true なら、言わなくても、画面の前に顔が映れば測る（測れたら every_hours 時間は休み、カメラも切る）。映像は残さず、外にも送らない
+    "face": {"enabled": True, "seconds": 45, "auto": False, "every_hours": 3},
     "wake": {
         "enabled": False,
         # openWakeWord のモデル（.onnx / .tflite）。「レイ」は自分で学習させたものを指定

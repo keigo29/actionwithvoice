@@ -1412,7 +1412,7 @@ class Assistant:
 
     def face_due(self) -> bool:
         f = self.cfg.get("face", {})
-        if not (f.get("enabled", True) and f.get("auto", True)) or self.vision is None or not self.vision.face_ready:
+        if not (f.get("enabled", True) and f.get("auto", False)) or self.vision is None or not self.vision.face_ready:
             return False
         now = self.actions.now()
         if self.face_next and now < self.face_next:
