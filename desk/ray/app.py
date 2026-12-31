@@ -211,6 +211,7 @@ class Assistant:
         self.routine = None                  # Ray から声をかける係（routine.Routine）。「今日は静かに」に使う
         self.restart = None                  # Ray を起動し直す関数。None なら使わない（サーバーの Ray など）
         self.expect: tuple[str, float] | None = None  # Ray から聞いたことへの答えを待っている（mood / sleep, 締め切り）
+        self.mood_retry = False  # 気分を、もう1回聞き直したか
         self.guess: dict | None = None  # 「気分は4でよいですか？」と聞いている、体の記録の読み取り（bodylog.py）
         self.driver = None    # 操作モードの係（drive.Driver）。机の Ray だけ
         self.dictator = None  # 声で書く係（dictate.Dictator）。机の Ray だけ
@@ -485,6 +486,7 @@ class Assistant:
 
     def ask_back(self, text: str, kind: str, title: str = "") -> None:
         """Ray から聞いて、答えを待つ（ボタンなしで少し聞く。キーを押して答えてもよい）"""
+        self.mood_retry = False
         self.announce(text, title=title, source="ray")
         if not self.cut.is_set():
             self._expect(kind)
@@ -505,6 +507,17 @@ class Assistant:
             return routine.sleep_phrase(question, self.cfg["cmd_dir"], self.actions.now())
         return None
 
+    def _mood_again(self, question: str) -> str:
+        """気分を聞いたのに、まわりの会話が返ってきた：AI に回さず、1回だけ聞き直す。2回目は黙って待つ（2026-12-31：Groq が慰めた）"""
+        if self.mood_retry:
+            print(f"（気分の答えではなさそうなので、聞き流しました：{question[:30]}）")
+            self.hub.set(state="idle", text="")
+            return ""
+        self.mood_retry = True
+        self._local(question, bodylog.AGAIN)
+        self._expect("mood")
+        return bodylog.AGAIN
+
     def _body_turn(self, question: str, kind: str):
         """体の記録（気分・体重・睡眠）の、ルールで決めつけられない文と、書いたすぐあとの言い直しを読む（bodylog.py）
         書けたら Done、聞き返したらその文、体の記録の話でなければ None（ふつうの流れへ）"""
@@ -512,7 +525,7 @@ class Assistant:
         now, last = self.actions.now(), self.actions.last_body()
         if kind == "guess" and guess:
             reply = classify_reply(question)
-            if reply == "yes":
+            if reply == "yes" or bodylog.agrees(question, guess["slots"]):
                 return self.actions.write_body(guess["slots"], fix=guess["type"] == "fix")
             if reply == "no" and not bodylog.said_numbers(question):
                 return self._local(question, "やめておきますね")
@@ -540,6 +553,14 @@ class Assistant:
         self._local(question, ask)
         self._expect("guess")
         return ask
+
+    def _cannot_do(self, res) -> bool:
+        """答えた頭が、何も操作できない立場だったか（道具のない無料枠・Gemini・ローカル、読むだけで動かした Codex）"""
+        by = getattr(res, "by", "") or ""
+        if by in WORK_BY:
+            return bool((getattr(res, "usage", None) or {}).get("read_only"))
+        free = getattr(self.brain, "free", None)
+        return by in {"gemini", "local"} | {t["name"] for t in (free.tiers() if hasattr(free, "tiers") else [])}
 
     def _not_saved(self, question: str, res, began: float, confirmed: bool) -> bool:
         """「記録しました」と答えたが、書けていないか。書けない頭（無料枠・Gemini）はその言葉だけで、書ける頭はファイルを見て決める"""
@@ -663,6 +684,8 @@ class Assistant:
                 body = self._body_turn(question, waiting_kind)
                 if isinstance(body, str):
                     return body
+                if not body and waiting_kind in ("mood", "guess") and not self.alarm_ringing() and bodylog.aside(question):
+                    return self._mood_again(question)
         if self.alarm_ringing() and alarm_mod.STOP_RE.match(question.strip()):
             self.stop_alarm()
             return self._local(question, "アラームを止めました")
@@ -817,7 +840,7 @@ class Assistant:
                 began, held = time.time(), []  # held：「記録しました」と言い出したら、書けたかを確かめるまで話さない
 
                 def gated(t: str) -> None:
-                    if held or guard.claims_saved(t):
+                    if held or guard.claims_saved(t) or guard.claims_did(question, t):
                         held.append(t)
                     else:
                         on_text(t)
@@ -829,6 +852,13 @@ class Assistant:
                         self.brain.correct_last(res.answer, right)
                     res.answer = right
                     held = [guard.drop_claims("\n".join(held))] if held else [guard.NOT_SAVED]
+                if not confirmed and guard.claims_did(question, res.answer or "") and self._cannot_do(res):
+                    print(f"（操作できないのに「した」と答えたので、言い直します：{res.by}）")
+                    right = guard.drop_claims(res.answer, guard.NOT_DONE, guard.DID_RE)
+                    if hasattr(self.brain, "correct_last"):
+                        self.brain.correct_last(res.answer, right)
+                    res.answer = right
+                    held = [guard.drop_claims("\n".join(held), guard.NOT_DONE, guard.DID_RE)] if held else [guard.NOT_DONE]
                 for t in held:
                     on_text(t)
             finally:

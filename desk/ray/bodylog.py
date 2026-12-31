@@ -19,11 +19,16 @@ from .route import WRITE_CMD_RE
 FIX_SEC = 180     # 記録してから、言い直しを受ける秒数
 DOWN = {"type": "down"}  # 読み取りの AI が使えなかった
 MAX_CHARS = 120   # これより長い文は、記録や言い直しではなく話
+AGAIN = "気分は、1から5の数で教えてください。"
 NAMES = {"mood": "気分", "weight": "体重", "sleep": "睡眠"}
 TOPIC_RE = re.compile(r"気分|体重|睡眠|寝|眠|起き")
 # 言い直しかもしれない：数か、打ち消しの言葉がある（無ければ AI に聞かない）
 MAYBE_FIX_RE = re.compile(r"\d|[一二三四五六七八九十]|違|ちが|じゃな|ではな|間違|まちが|訂正|(?:^|[、。\s])(?:いち|に|さん|よん|し|ご)(?:$|[、。\sでだね])")
 NEGATE_RE = re.compile(r"違|ちが|いや|じゃな|ではな|間違|まちが|訂正|直して")
+_AGREE_RE = re.compile(r"で(?:いい|よい|良い|大丈夫)(?:です|よ|ね)*(?:[。.!、\s]|$|(?=\d))")
+_bare_len = re.compile(r"[、。.!\s]")
+_REQUEST_RE = re.compile(r"[?？]|教え|見せ|何|なに|(?<![あこそど])いつ|どこ|どう|なぜ|なんで|誰|だれ|いくら|どれ|とは|について|天気|予定|やること|タスク|アラーム|タイマー"
+                         r"|オン|オフ|モード|レイ|Ray|気分|体重|睡眠|お願い|ください|下さい|ほしい|って$|[てで][。.!]?$|は[。.!]?$", re.I)
 _KANJI = {c: i for i, c in enumerate("〇一二三四五六七八九")}
 _KANA = {"いち": 1, "さん": 3, "よん": 4, "ろく": 6, "なな": 7, "はち": 8, "きゅう": 9, "じゅう": 10}
 _KANA_ALONE = {"に": 2, "し": 4, "ご": 5}
@@ -140,6 +145,26 @@ def wanted(text: str) -> bool:
 def maybe_fix(text: str) -> bool:
     t = unicodedata.normalize("NFKC", text)
     return len(t) <= MAX_CHARS and bool(MAYBE_FIX_RE.search(t))
+
+
+def agrees(text: str, slots: dict) -> bool:
+    """「気分は4でよいですか？」への「4でいいです」か。4で→「読んで」の聞き違いと、聞き返した声が混ざったのも受ける
+    （2026-12-31：「気分は読んでよいですか?読んでいいです…」を、記録を読む頼みにした）"""
+    t = unicodedata.normalize("NFKC", text)
+    if slots.get("mood") == 4:
+        t = re.sub(r"読んで(?=いい|よい|良い|大丈夫)", "4で", t)
+    if "読んで" in t:
+        return False  # 4 と聞いていないのに「読んでいい」：記録を読む話かもしれない
+    if not _AGREE_RE.search(t) or NEGATE_RE.search(t):
+        return False
+    said = said_numbers(t)
+    return not said or ("mood" in slots and said == {float(slots["mood"])})
+
+
+def aside(text: str) -> bool:
+    """Ray が聞いた答えでも、頼み・質問でもない話（まわりの会話を拾った）らしいか。短い言葉と、頼みらしい文は入れない"""
+    t = unicodedata.normalize("NFKC", text).strip()
+    return len(_bare_len.sub("", t)) >= 6 and not _REQUEST_RE.search(t)
 
 
 def read(free, text: str, now: dt.datetime, asked: str = "", last: dict | None = None) -> dict | None:

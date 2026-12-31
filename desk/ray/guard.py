@@ -201,16 +201,29 @@ def claims_saved(text: str) -> bool:
     return any(SAVED_RE.search(l) for l in text.splitlines() if not l.lstrip().startswith("@"))
 
 
-def drop_claims(text: str, note: str = NOT_SAVED) -> str:
+# 操作の頼み（「コントローラーオフ」）に、操作できない頭が「オフにしました」と答えた（2026-12-31）
+OPERATE_RE = re.compile(r"(?:オン|オフ)(?:に)?(?:して|する)?(?:ください|ね|よ)?[。.!！]?$"
+                        r"|(?:止め|とめ|消し|けし|つけ|付け|切っ|変え|下げ|上げ|開い|閉じ|切り替え|送っ|(?:再生|起動|停止|設定|送信|接続)し)て(?:ください|ね|よ)?[。.!！]?$")
+DID_RE = re.compile(r"(?:(?:オン|オフ)に(?:し|なり)|止め|消し|つけ|付け|切り|変え|下げ|上げ|開き|閉じ|切り替え|送り|(?:再生|起動|停止|設定|送信|接続)(?:を)?し)(?:ておき)?ました")
+NOT_DONE = "すみません、それはわたしからは操作できていません。"
+
+
+def claims_did(question: str, text: str) -> bool:
+    """操作を頼まれて「しました」と答えているか（質問・昔の話への答えは入れない）"""
+    return bool(OPERATE_RE.search(question.strip())) and any(
+        DID_RE.search(l) for l in text.splitlines() if not l.lstrip().startswith("@"))
+
+
+def drop_claims(text: str, note: str = NOT_SAVED, claim: re.Pattern = SAVED_RE) -> str:
     """「記録しました」の文を、書けていないという文に置きかえる（画面の指示の行には触らない。note は1回だけ）"""
     said, out = False, []
     for line in text.split("\n"):
-        if line.lstrip().startswith("@") or not SAVED_RE.search(line):
+        if line.lstrip().startswith("@") or not claim.search(line):
             out.append(line)
             continue
         keep = []
         for s in re.findall(r"[^。]+。?", line):
-            if not SAVED_RE.search(s):
+            if not claim.search(s):
                 keep.append(s)
             elif not said:
                 said = True

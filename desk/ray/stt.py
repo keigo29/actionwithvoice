@@ -68,6 +68,15 @@ def echoes_prompt(text: str, prompt: str) -> bool:
     return hits >= ECHO_WORDS
 
 
+def parrots(text: str, prompt: str) -> bool:
+    """文字起こしが、ほとんどヒントの言葉だけか（「クロード、クロード、…」「ジェミニ、ソースコード、…」）"""
+    t = _bare(text)
+    rest = t
+    for w in sorted({_bare(x) for x in re.split(r"[、,]", prompt or "")} - {""}, key=len, reverse=True):
+        rest = rest.replace(w, "")
+    return len(t) >= 8 and len(rest) <= max(3, len(t) // 5)
+
+
 def unsure(segments: list[dict], s: dict) -> bool:
     """Whisper が自信を持てなかった（雑音・聞き取れない声）。全部の区切りが怪しいときだけ True
     「撃烈」「コ lease パ downloadedろ」のような雑音の文字起こしを、頭脳に渡さない（2026-12-21）"""
@@ -110,9 +119,16 @@ def transcribe(wav_path: str | Path, cfg: dict, run=subprocess.run) -> str:
         with _LOCK:
             # 温度を 0 だけにする：既定（0〜1.0 の6段）だと、雑音のとき自信が出るまで最大6回解き直し、7〜13秒かかっていた。
             # 前の区切りの文を次のヒントにしない：雑音で同じ言葉を繰り返すのを防ぐ（2026-12-21）
-            out = mlx_whisper.transcribe(str(wav_path), path_or_hf_repo=s["mlx_model"], language=s["language"],
-                                         initial_prompt=s.get("prompt") or None,
-                                         temperature=s.get("temperature", 0.0), condition_on_previous_text=False)
+            def hear(prompt):
+                return mlx_whisper.transcribe(str(wav_path), path_or_hf_repo=s["mlx_model"], language=s["language"],
+                                              initial_prompt=prompt, temperature=s.get("temperature", 0.0),
+                                              condition_on_previous_text=False)
+            out = hear(s.get("prompt") or None)
+            # 本物の声でも、ヒントの読み上げに化けることがある（2026-12-31：録音の「レイ、起きて」で確かめた）。ヒントなしで聞き直す
+            text, hint = out.get("text", ""), s.get("prompt", "")
+            if echoes_prompt(text, hint) or (parrots(text, hint) and unsure(out.get("segments") or [], s)):
+                print("（ヒントの言葉のくり返しになったので、ヒントなしで聞き直します）")
+                out = hear(None)
         if unsure(out.get("segments") or [], s):
             number = lone_number(out.get("text", ""))
             if number:

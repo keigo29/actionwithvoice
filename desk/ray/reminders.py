@@ -252,9 +252,51 @@ _CLOCK_ALARM = re.compile(r"(今日|明日|あした|あさって|明後日)?(?:
 _CLOCK_NO = re.compile(r"止めて|とめて|消して|キャンセル|解除|やめて|なし|いらない|[？?]")
 
 
+_DIGITS_CLOCK = re.compile(r"(?<!\d)([01]?\d|2[0-3]):?([0-5]\d)分?(?=(?:に|で|の)?[、\s]*(?:アラーム|目覚まし))")
+_ALARM_CANCEL = re.compile(r"止めて|とめて|キャンセル|消して|けして|やめて|解除|取り消|取消")
+_ALL = re.compile(r"全部|ぜんぶ|すべて|全て")
+
+
+def _clock_text(text: str) -> str:
+    """「2150分にアラーム」「21:50にアラーム」→「21時50分に…」（2026-12-31：3けた以上か「:」のときだけ）"""
+    return _DIGITS_CLOCK.sub(lambda m: f"{int(m[1])}時{m[2]}分" if ":" in m[0] or len(m[1] + m[2]) >= 3 else m[0], _n(text))
+
+
+def parse_alarm_cancel(text: str) -> dict | None:
+    """「明日のアラームをキャンセル」→ {"op":"cancel_clock","day":1}。時刻や「全部」も読む。当たらなければ None"""
+    t = _clock_text(text)
+    if (len(t) > 40 or not re.search(r"アラーム|目覚まし", t) or "タイマー" in t or not _ALARM_CANCEL.search(t)
+            or _TIMER_SET.search(t) or _TIMER_META.search(t) or re.search(r"[?？]|カタカナ|文字|\d+(?:分|秒|時間)(?:後|たったら)", t)):
+        return None
+    if len(re.findall(_CLOCK, t)) > 1 or re.search(r"かけて|掛けて|セット|つけて|鳴らして", t):
+        return None  # かける話も混ざっている：どれを止めるか決めつけない
+    out: dict = {"op": "cancel_clock"}
+    if (m := re.search(r"今日|明日|あした|あさって|明後日", t)):
+        out["day"] = _DAYS[m[0]]
+    if (m := re.search(_CLOCK, t)):
+        h = int(m[2]) + (12 if m[1] in ("午後", "夕方", "夜") and int(m[2]) < 12 else 0)
+        out.update(hour=h, minute=30 if m[3] else int(m[4] or 0))
+    if _ALL.search(t):
+        out["all"] = True
+    if len(out) == 1 and re.search(r"止めて|とめて", t):
+        return None  # 「アラームを止めて」だけは、鳴っている音を止める頼み（alarm.py が受ける）
+    return out
+
+
+def parse_alarms(text: str) -> dict | None:
+    """「21時50分にアラーム、明日のアラームはキャンセル」：かける・止めるを1文で頼まれた。全部の部分が読めたときだけ"""
+    parts = [p for p in re.split(r"[、。,]+|(?<=して)|(?<=消して)|(?<=止めて)|(?<=やめて)", _n(text)) if p.strip()]
+    if not 2 <= len(parts) <= 4:
+        return None
+    steps = [parse_alarm_cancel(p) or parse_clock_alarm(p) for p in parts]
+    if not all(steps) or not any(s["op"] == "cancel_clock" for s in steps):
+        return None
+    return {"op": "alarms", "steps": sorted(steps, key=lambda s: s["op"] != "cancel_clock")}  # 止めるのが先（新しい分を止めない）
+
+
 def parse_clock_alarm(text: str) -> dict | None:
     """時刻のアラーム。「6時半にアラームをかけて」→ {"op":"clock","hour":6,"minute":30}。当たらなければ None"""
-    t = _n(text)
+    t = _clock_text(text)
     if len(t) > 40 or not re.search(r"アラーム|目覚まし", t) or "タイマー" in t or _CLOCK_NO.search(t):
         return None
     # 「7時にアラーム」のように動詞がなくても、時刻のすぐあとにアラームで終われば受ける（2026-12-09：Codex に回った）
@@ -274,7 +316,7 @@ def parse_clock_alarm(text: str) -> dict | None:
 
 def parse_timer(text: str) -> dict | None:
     """タイマーの頼み。{"op":"set","seconds":180,"label":"ラーメン"}／{"op":"cancel"}／{"op":"ask"}／当たらなければ None"""
-    if (c := parse_clock_alarm(text)):
+    if (c := parse_alarms(text) or parse_alarm_cancel(text) or parse_clock_alarm(text)):
         return c
     t = _TIME_MISHEARD.sub(r"\1タイマー", _n(text))
     if len(t) > 60 or "タイマー" not in t and not _TIMER_SET.search(t):

@@ -346,7 +346,8 @@ class CodexBrain:
             with self.lock:
                 self.proc = None
         answer = (out or "").strip()
-        usage = {"prompt_chars": len(prompt), "wall_ms": int((time.monotonic() - started) * 1000)}
+        usage = {"prompt_chars": len(prompt), "wall_ms": int((time.monotonic() - started) * 1000),
+                 **({"read_only": True} if question else {})}
         m = re.search(r"tokens used\s*\n\s*([\d,]+)", err or "")
         if m:
             usage["tokens"] = int(m.group(1).replace(",", ""))
