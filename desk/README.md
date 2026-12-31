@@ -1039,6 +1039,7 @@ python3 -m unittest discover -s tests -t .   # マイク・スピーカーなし
 | `ray/hands.py` | Ray の手（段階A：読むだけ）：RayScreen に前面の窓の部品の一覧を頼む・伏せ字・AI の試験（`--hands-look`・`--hands-bench`） |
 | `ray/usage.py` | 画面の右下に出す、Claude（Pro の5時間枠・1週間枠の残り％）と Gemini（無料枠の残り回数）。`[ui] usage = false` で消せる |
 | `ray/scenes.py` | 返事を `@画面` の行で場面に分ける |
+| `ray/script.py` | ノートの `## 台本` を、AI を使わずにそのままプレゼンで話す（「〇〇について解説して」。聞かれ方は先頭の `yobikata`） |
 | `ray/facts.py` | 名前の説明の前に、ウィキペディアの書き出しを読む |
 | `ray/deck.py` | 場面データ（台本の JSON）を作る・読む。深掘りの言い方を見分ける |
 | `ray/visuals.py` | 場面の絵のデータを Cmd から作る（カレンダー・やること・習慣など） |

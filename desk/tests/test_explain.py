@@ -50,6 +50,20 @@ class RouteTest(unittest.TestCase):
         self.assertIn("言葉の説明です", sent)
         self.assertEqual(claude.calls, [])
 
+    def test_about_a_language_goes_to_groq_but_a_note_does_not(self):
+        http = FakeHttp({"groq": [["ウェブの言語です。"]]})
+        h, claude = self.make(http)
+        self.assertEqual(h.ask("javascriptについて教えて", lambda t: None).by, "groq")
+        self.assertEqual(h.ask("kaggleについて教えて", lambda t: None).by, "claude")
+        self.assertEqual(len(http.calls), 1)
+
+    def test_how_cmd_works_reads_the_overview(self):
+        for f in ("README.md", "CLAUDE.md", "Notes/はじめに.md"):
+            (self.root / f).write_text("x", encoding="utf-8")
+        for q in ("cmdのしくみについて教えて", "コマンドの使い方は？"):
+            self.assertIn("README.md", route.ref_paths(q, self.root), q)
+        self.assertNotIn("README.md", route.ref_paths("コマンドを動かして", self.root))
+
     def test_handoff_does_not_spread_to_other_outside_tiers(self):
         http = FakeHttp({"groq": [["@検索"]], "mistral": [["来ません。"]]})
         gem = FakeGeminiHttp([["来ません。"]])

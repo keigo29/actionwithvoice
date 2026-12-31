@@ -339,6 +339,35 @@ class AssistantTest(unittest.TestCase):
         self.assertEqual(s.said[-1], "やめておきますね")
         self.assertFalse(a.awaiting_confirm)
 
+    def denied(self, answers, cmd):
+        """操作を断られた答えのまね"""
+        a, b, s, hub = self.make(answers)
+        ask = b.ask
+
+        def once(text, on_text, **kw):
+            res = ask(text, on_text, **kw)
+            if len(b.calls) == 1:
+                res.denied = [{"tool_name": "Bash", "tool_input": {"command": cmd}}]
+            return res
+        b.ask = once
+        return a, b
+
+    def test_finished_answer_does_not_ask_for_a_side_command(self):
+        a, b = self.denied(["吉村家は家系ラーメンの元祖とされるお店で、豚骨に醤油だれを合わせたスープが特徴です。"], "curl https://example.com")
+        a.handle_text("そこ詳しく教えて")
+        self.assertFalse(a.awaiting_confirm)
+
+    def test_yes_tells_which_operation(self):
+        a, b = self.denied(["ギットハブに送る許可がありません。", "送りました。", "確認です。別のことをします。よいですか？", "しました。"], "git -C /x push")
+        a.handle_text("送っておいて")
+        self.assertTrue(a.awaiting_confirm)
+        a.handle_text("はい")
+        self.assertTrue(b.calls[1]["confirmed"])
+        self.assertIn("git -C /x push", b.calls[1]["text"])
+        a.handle_text("別のことをして")
+        a.handle_text("はい")
+        self.assertEqual(b.calls[3]["text"], CONFIRMED_PROMPT)  # 前の操作は混ざらない
+
     def test_confirm_other_question_is_not_confirmed(self):
         a, b, s, hub = self.make(["確認です。消します。よいですか？", "晴れです"])
         a.handle_text("消して")
