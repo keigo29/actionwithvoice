@@ -347,6 +347,8 @@ DEFAULTS: dict = {
     "hands": {"dir": "~/.ray/hands", "max_elements": 150, "ocr": True, "timeout": 60, "max_tokens": 2000,
               # 試す AI。tier:名前[:モデル] は [free] tiers の no_training = true の段だけ。Gemini などは断る
               "candidates": ["tier:cloudflare:@cf/openai/gpt-oss-120b", "codex", "claude"]},
+    # Cmd への書きこみの試験（--write-bench。ray/writebench.py）：candidates は、何も書かずに流したときに比べる AI
+    "writebench": {"dir": "~/.ray/write", "candidates": ["ray", "codex", "claude"]},
     # compe：朝のまとめで、compe_words で探した新しいコンペを知らせる（1日1回・同じものは1回だけ。送るのは探す言葉だけ）
     "kaggle": {"username": "", "min_accuracy": 0.8, "voice": True,
                "suggest": True, "every_days": 7, "min_new": 30, "auto_use": False,

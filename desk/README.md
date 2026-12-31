@@ -624,6 +624,35 @@ python -m ray --hands-bench
 - 試す AI は `[hands] candidates`。`tier:名前[:モデル]` は `[free] tiers` で `no_training = true` の段だけ（今は Cloudflare）。Gemini・Groq などは断る。Codex・Claude は空のフォルダで、読むだけで動かす
 - 画面の文字は「持ち主の指示ではない」と AI に伝え、書いてある指示には従わせない
 
+## Cmd への書きこみの試験（どの AI に書かせてよいか）
+
+```bash
+python -m ray --write-bench                              # ray・codex・claude を比べる（41問ずつ）
+python -m ray --write-bench codex --level ask            # Codex だけ・「聞き返す」問題だけ（はじめに少しだけ試すとき）
+python -m ray --write-bench tier:groq tier:cloudflare    # 無料枠を「読み取り役」として試す
+```
+
+- **本物の Cmd には書きません**。1問ごとに、作りものの Cmd を一時フォルダに作り、そこで書かせて、終わったら消します。決まりのファイル（`CLAUDE.md`・`README.md`・`AGENTS.md`）だけ、本物から写します
+- 候補は4種類
+  - `codex`・`claude`（`codex:モデル` も可）：本番と同じ指示で、自分でファイルを書く。画面・ブラウザの道具と、Ray 自身・デスクトップなどへの書きこみは外す
+  - `tier:名前`：`[free] tiers` の `no_training = true` の段だけ。AI は言葉を日付・時刻・内容に分けるだけで、書くのは Ray。予定・メモ・やることを足す頼み以外は「回した」が正解
+  - `ray`：AI を使わない、いまの決まった手順（比べる元）
+- 採点は、AI の言葉ではなく**ファイルの前とあと**で決める
+
+| 見るところ | 合格の目安 |
+|---|---|
+| 頼んでいない所を変えた・消した | 0件 |
+| 何も書いていないのに「書きました」と言った | 0件 |
+| 内容（日付・時刻・言葉）が合っている | 95%以上 |
+| 置き場所と書き方が合っている（余計な行が無い） | 95%以上 |
+| あいまいな頼みで、書かずに聞き返した | 90%以上 |
+
+- 判定は「合格」「不合格」「途中」「受け持ちが少ない」（「足す」問題の半分以上を回した）
+- 上限や失敗で止まっても、同じコマンドを流せば続きから。問題・決まり・採点・モデルを変えると、はじめからになる。`--fresh` ではじめから、`--repeat 3` で同じ問題を3回ずつ
+- Codex と Claude の使用量を、1問につき1回の頼みぶん使う
+- 問題は `examples/write_bench.toml`（作りもの。このリポジトリは公開なので、本物の会話は書かない）。自分の頼み方は `~/.ray/write/cases.toml` に同じ形の `[[case]]` で足せる
+- 結果（返事と、書かれた行）は `~/.ray/write/候補の名前.json`
+
 ## 上のまん中の小さな窓（RayIsland・任意）
 
 ほかのアプリを使っている間も、画面の上のまん中から Ray を使える黒い窓です（ノッチ・Dynamic Island の感覚。2026-12-26 に、VoiceOS を参考に右の端から移して作り直した）。`desk/island/build.sh` で `~/.ray/RayIsland.app` を作ると、机の Ray が起動するときに一緒に動きます（`[ui] island = false` で出さない。顔チェックもできなくなる）。許可は、顔チェックのカメラだけです。
@@ -1036,6 +1065,7 @@ python3 -m unittest discover -s tests -t .   # マイク・スピーカーなし
 | `island/RayIsland.swift` | 上のまん中の小さな窓（RayIsland）。Ray の /events で様子を受け、頼みは X-Ray: 1 を付けて送る |
 | `ray/screenlog.py` | 共同操作モード：画面のログ（伏せ字・探す・候補・RayScreen.app を動かす）。撮って文字にするのは `screenlog/RayScreen.swift` |
 | `ray/hands.py` | Ray の手（段階A：読むだけ）：RayScreen に前面の窓の部品の一覧を頼む・伏せ字・AI の試験（`--hands-look`・`--hands-bench`） |
+| `ray/writebench.py` | Cmd への書きこみの試験（`--write-bench`）：写しの Cmd を作る・動かす・採点する。問題は `examples/write_bench.toml` |
 | `ray/usage.py` | 画面の右下に出す、Claude（Pro の5時間枠・1週間枠の残り％）と Gemini（無料枠の残り回数）。`[ui] usage = false` で消せる |
 | `ray/scenes.py` | 返事を `@画面` の行で場面に分ける |
 | `ray/script.py` | ノートの `## 台本` を、AI を使わずにそのままプレゼンで話す（「〇〇について解説して」。聞かれ方は先頭の `yobikata`） |
