@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import facecheck, facts, hours, intent, mail, news, pcops, progress, quickweb, recall, records, screenlog, script, sushida, visuals, waiting
+from . import facecheck, facts, hours, intent, mail, news, pcops, progress, quickweb, recall, records, replay, screenlog, script, sushida, visuals, waiting
 from .brain import BRIEF_RULES, LITE_MULTI, PRESENT_ASK, PRESENT_RULES, SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .codex import CodexBrain, is_limit
@@ -174,6 +174,10 @@ PRESENT_SWAPS = (("全部で3文まで。", "説明は全部で8文まで。"), 
                  (LITE_MULTI + "\n", ""))
 
 
+def now_line(now: datetime | None = None) -> str:
+    return f"\n今は{_now_text(now)}です。"
+
+
 LOCAL_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま日本語で読み上げられます。
 今は{now}です。
 あなたが自分で答えてよいのは、あいさつ、お礼、ひとことの雑談、日付や時刻{data_ok}だけです。
@@ -185,8 +189,8 @@ LOCAL_PROMPT = """あなたは、机の前にいる持ち主の音声アシス�
 - 自信がない、詳しい説明を頼まれた、または長い説明が必要
 {rules}{data}"""
 
+# 時刻は、組み立てたあとのいちばん後ろに足す（now_line）：前に置くと、1分ごとに後ろの決まりのキャッシュが効かなくなる（2026-12-31）
 GEMINI_PROMPT = """あなたは、机の前にいる持ち主の音声アシスタント「レイ」です。返事はそのまま日本語で読み上げられます。
-今は{now}です。
 一般知識、公開されている情報の説明、料理や物の作り方・手順、翻訳や言い換え、考え方の相談に、短く分かりやすく答えてください。方法やレシピを聞かれただけなら作業ではないので、自分で答えること。
 肉・魚・卵の加熱、薬、けが、火や電気など、体に危険がありうる話では、聞かれたこと（作り方や手順）を2文で答えてから、最後の1文だけを安全の目安にしてください。安全の話だけで終わらないこと。肉のかたまりや鶏肉なら、中心を63度で30分以上、または75度で1分以上。確かでない数字は作らないこと。
 それ以外の話（飲み物の淹れ方、道具や機能の説明など）には、安全や注意の一言を足さないこと。
@@ -601,12 +605,13 @@ class GeminiBrain(_Cancelable):
         if search:
             system = GEMINI_SEARCH_PROMPT.format(now=_now_text(self.now()), rules=speak_rules())
         else:
-            system = GEMINI_PROMPT.format(now=_now_text(self.now()), rules=speak_rules(), data=(
+            system = GEMINI_PROMPT.format(rules=speak_rules(), data=(
                 f"\n持ち主の体調・健康の記録（これを元に答える。聞かれた期間だけの話をする。数は書いてあるものをそのまま使い、自分で計算しない。無いことは無いと言う）：\n{data}" if data else ""))
             system += screen_lite(self.cfg, data)  # 説明や手順には、画面（手順・表・図）をつける
             if not data:
                 system, ask = lengthen(system, text, length_rules(self.cfg, text))
                 contents[-1] = {"role": "user", "parts": [{"text": ask}]}
+            system += now_line(self.now())
         return self._run(for_chat(system), contents, on_text, search)
 
     def spend(self, model: str = "") -> bool:
@@ -734,11 +739,14 @@ class Turn:
     pick_intent: dict = field(default_factory=dict)  # 段階2：ルールで決まらず、モデルの当てで振り分けた（intent.pickup）
     cut_by: str = "local"   # 止められたときに、だれの番だったか
     reading: tuple | None = None  # Ray が Cmd から先に読んだもの（_cmd_reading）。学習に使わない段と Codex で使い回す
-    inside: bool = False  # 持ち主のデータの画面の深掘り（題だけでは持ち主の話と分からないので、印で外に出さない）
     talked: bool = False  # 悩み・身近な人の話として、学習しない段にもう聞いた
     handed: bool = False  # 外の無料枠が「@クロード」（持ち主のデータか作業が要る）と返した
     heard: str = ""  # 動画の URL：音声を Mac で文字にしたもの（Codex がだめなら Claude にも渡す）
 
+
+# 「じっくり考えて」：はじめから深いほうに、考える量を増やして聞く
+DEEP_THINK_RE = re.compile(r"じっくり|(?:深く|よく|ちゃんと|しっかり|本気で|真剣に)考え|徹底的|熟考|深い(?:時|とき)?(?:モード|ほう|方)で")
+LIGHT_TURNS, LIGHT_CHARS = 4, 800  # 軽い Claude に渡すやり取りの数と、1つの長さ
 
 SEARCH_LATER = "調べておきますね。わかったら知らせます。"
 
@@ -781,12 +789,13 @@ class HybridBrain:
         self.search = search or SearchBrain(cfg, self.gemini, backup=self.free)
         self.conv: str | None = None
         self.claude_session: str | None = None
+        self.last_light = False  # 直前に答えた Claude が軽いほうか（続きの話を、どちらが受けるか）
         self.history: list[tuple[str, str, str]] = []  # (質問, 答え, 答えた頭脳)
         self.unseen: list[tuple[str, str]] = []         # Claude がまだ知らない、ほかで答えたやり取り
         self.cut = threading.Event()
-        self.inside_next = False  # 次の頼みは、持ち主のデータの画面の深掘り（Assistant が入れる）。Codex と Claude だけに渡す
-        self.inside_texts: set[str] = set()  # その頼みの文（あとの話で、外に渡すやり取りから外す）
         self.explained: set[str] = set()  # 速い段が答えた、一般的な説明の質問（_stage_explain）
+        self.decks = replay.Store(cfg)  # 前に作った説明のプレゼン（replay.py）
+        self.replayed: tuple[str, str] | None = None  # 直前に出した・とっておいたプレゼンの（質問, 見出し）。「作り直して」用
         self.pick = ""       # チャットで選んだ頭（auto・groq などの無料枠の名前・gemini・claude）。Assistant.chatting が入れる
         self.pick_note = ""  # 選んだ頭で答えなかった理由（チャットの吹き出しの下に出す）
         self.last_intent: dict = {}  # 直前の頼みで、モデルの当てで振り分けたか（記録に intent_pick として残す）
@@ -1086,7 +1095,7 @@ class HybridBrain:
     # ------------------------------------------------------------ 振り分け（段の表）
     # ask() は、下の STAGES を上から順に試すだけ。段は答え（Result）か None（次の段へ）を返す。
     # 段ごとに「受ける条件・渡してよいやり取り・だめなら次」を、その段の関数の先頭に書く（2026-12-12 に ask() を分けた）
-    STAGES = ("_stage_sushida", "_stage_mail", "_stage_screen", "_stage_browser", "_stage_photo", "_stage_pick", "_stage_money_report", "_stage_script", "_stage_explain", "_stage_code", "_stage_codex_continue", "_stage_light",
+    STAGES = ("_stage_sushida", "_stage_mail", "_stage_screen", "_stage_browser", "_stage_photo", "_stage_pick", "_stage_money_report", "_stage_script", "_stage_replay", "_stage_explain", "_stage_code", "_stage_codex_continue", "_stage_light",
               "_stage_safe_cmd", "_stage_codex_cmd", "_stage_claude_resting")
 
     def ask(self, text: str, on_text: Callable[[str], None], session_id: str | None = None,
@@ -1097,30 +1106,82 @@ class HybridBrain:
             self.claude_session, self.history, self.unseen = None, [], []
         self.pick_note = ""
         self.last_intent = {}
-        t = self._turn(text, on_text, confirmed)
+        if not confirmed and replay.redo(text) and self.replayed and self.history and self.history[-1][0] == self.replayed[0]:
+            text = self._forget_deck()  # 「作り直して」：とっておいた分を消して、同じ質問に新しく答える
+        self.replayed = None
+        pieces: list[str] = []
+
+        def keep(s: str) -> None:
+            pieces.append(s)
+            on_text(s)
+        fresh = not self.history  # 前の話を受けた答えは、とっておかない
+        t = self._turn(text, keep, confirmed)
         self.last_intent = t.pick_intent
         for name in self.STAGES:
             res = getattr(self, name)(t)
             if res is not None:
-                return res
+                return self._keep_deck(t, res, pieces, fresh)
             if self.cut.is_set():
                 return self._cut(t.cut_by)
-        return self._stage_claude(t)
+        return self._keep_deck(t, self._stage_claude(t), pieces, fresh)
+
+    # --- 説明のプレゼンの使い回し（replay.py）
+    def _deck_key(self, t: "Turn") -> str:
+        if (t.confirmed or t.reply or t.screen_asked or chatting() or t.pick_intent.get("do") in ("mine", "private")
+                or not self.cfg.get("ui", {}).get("enabled", True)):
+            return ""
+        return replay.topic(t.text, t.private)
+
+    def _stage_replay(self, t: "Turn") -> Result | None:
+        """前に作った説明のプレゼンがあれば、AI を呼ばずに同じものを出す"""
+        got = self.decks.get(key) if (key := self._deck_key(t)) else None
+        if not got:
+            return None
+        print("（前に作ったプレゼンを出しました。新しくするなら「作り直して」）")
+        for p in got["pieces"]:
+            if self.cut.is_set():
+                break
+            t.on_text(p)
+        answer, by = got["answer"], got["by"]
+        self.history.append((t.text, answer, by))
+        self.unseen.append((t.text, answer))
+        if by not in ("claude", "codex", "codex_cmd"):
+            self.explained.add(t.text)
+        self.replayed = (t.text, key)
+        return Result(answer=answer, session_id=self.conv, spoken=[answer], by=by, usage={"why": "replay", "where": "ray"})
+
+    def _keep_deck(self, t: "Turn", res: Result, pieces: list[str], fresh: bool) -> Result:
+        """使い回してよい説明なら、とっておく。ファイルやウェブを読んだ答え・途中で止めた答えは残さない"""
+        used = res.usage if isinstance(res.usage, dict) else {}
+        by = res.by or ""
+        plain = by == "gemini" or by in {x["name"] for x in self.free.tiers()} or (by == "claude" and used.get("tools") == [])
+        if (not fresh or self.replayed or not plain or res.is_error or res.search or not res.answer or self.cut.is_set()
+                or self.wants_search or not self._share_ok("", res.answer, by)):
+            return res
+        key = self._deck_key(t)
+        if key and self.decks.put(key, res.answer, by, pieces):
+            self.replayed = (t.text, key)
+        return res
+
+    def _forget_deck(self) -> str:
+        text, key = self.replayed
+        self.decks.drop(key)
+        self.history.pop()
+        if self.unseen and self.unseen[-1][0] == text:
+            self.unseen.pop()
+        if not self.history:
+            self.claude_session = None
+        return text
 
     def _turn(self, text: str, on_text: Callable[[str], None], confirmed: bool) -> "Turn":
         cmd_dir = self.cfg["cmd_dir"]
         t = Turn(text=text, on_text=on_text, confirmed=confirmed)
-        t.inside, self.inside_next = self.inside_next, False
-        if t.inside:
-            self.inside_texts.add(text)
         t.everything = [(q, a) for q, a, _ in self.history]
         # 外（Gemini・無料枠）に渡すのは、Claude と Cmd の Codex が答えたもの（お金・予定などを含みうる）を除いたやり取りだけ
         # 持ち主の話かもしれない頼み（maybe_owner）も、だれが答えたかによらず渡さない（2026-12-12）
         t.outside_ok = [(q, a) for q, a, by in self.history if self._share_ok(q, a, by)]
         t.private = maybe_owner(text, cmd_dir)  # 持ち主の話かもしれない：外の段（無料枠・Gemini・検索）を飛ばす
         t.mine = personal(text)  # 自分・身近な人・体などの話：学習しない無料枠に回せるかを見るのにも使う
-        if t.inside:
-            t.private = t.mine = True
         t.pick = self.pick if chatting() else ""
         if confirmed:
             return t
@@ -1156,8 +1217,6 @@ class HybridBrain:
         Claude と Cmd の Codex の答えは Cmd を読んでいるので、答えにも持ち主のデータらしいものがないときだけ渡す。
         頭が切り替わっても話が続くように（2026-12-14。share_answers = false で、前のように渡さない）"""
         cmd_dir = self.cfg["cmd_dir"]
-        if q in getattr(self, "inside_texts", ()):
-            return False
         if maybe_owner(q, cmd_dir) or intent.kept_inside(self.cfg, q):  # 段階2でモデルがお金・予定などと当てた問いも
             return False
         if by in ("claude", "codex_cmd"):
@@ -1369,7 +1428,7 @@ class HybridBrain:
         """「kaggleとは」「ギットハブとは」：ノートの題や作業の言葉に当たって外の段を飛ばす、一般的な説明の質問を、速い段（free.first）に聞く
         （2026-12-31 決定）。渡すのは質問の文と、外に出してよいやり取りだけ。Gemini・検索には広げない。だめなら、いつもの振り分けへ"""
         first = list(self.free.c.get("first") or [])
-        if (not first or t.confirmed or t.reply or t.inside or t.screen_asked or t.pick_intent.get("do") in ("mine", "private")
+        if (not first or t.confirmed or t.reply or t.screen_asked or t.pick_intent.get("do") in ("mine", "private")
                 or not (explain_ask(t.text) or (explain_terms(t.text) and not t.private))):  # 「javascriptについて教えて」：ノートの話でなければ同じ
             return None
         if not (t.private or needs_claude(t.text) or is_code(t.text)):
@@ -1402,7 +1461,7 @@ class HybridBrain:
     def _stage_code(self, t: "Turn") -> Result | None:
         """コードの話（と、Codex の問いかけへの返事）は、Claude より先に Codex（Ray のフォルダ）へ。
         渡すのは外に出してよいやり取りだけ（Ray のフォルダの Codex には持ち主のデータを渡さない）"""
-        if not self.use_codex or t.confirmed or t.reply or t.inside or not (
+        if not self.use_codex or t.confirmed or t.reply or not (
                 is_code(t.text) or continues_claude(self.history, t.text, by="codex")):
             return None
         t.cut_by = "codex"
@@ -1428,7 +1487,7 @@ class HybridBrain:
     def _stage_light(self, t: "Turn") -> Result | None:
         """軽い段：天気・持ち主の話（学習しない段だけ）・体調（設定したときだけ）・調べもの・あいさつや一般知識
         持ち主の話かもしれないもの（t.private）は、学習しうる外の段（無料枠・Gemini・検索）に渡さない"""
-        if t.reply or t.confirmed or t.inside:
+        if t.reply or t.confirmed:
             return None
         text, on_text, cmd_dir = t.text, t.on_text, self.cfg["cmd_dir"]
         t.cut_by = "local"
@@ -1630,6 +1689,8 @@ class HybridBrain:
     def _stage_claude(self, t: "Turn") -> Result:
         """最後の段：Claude。上限なら Codex（持ち主のデータの話は待ってもらう）"""
         text, on_text, confirmed, everything = t.text, t.on_text, t.confirmed, t.everything
+        light = self._light_ok(t)
+        deep = bool(DEEP_THINK_RE.search(text))
         prompt = text
         if t.past:
             prompt = recall.prompt(text, t.past)
@@ -1641,6 +1702,14 @@ class HybridBrain:
         # Claude の起動には数秒かかるので、先にひとこと言って待たせる
         if not self.cut.is_set():
             on_text(waiting.connecting(text, "claude"))  # 「明日の予定ですね。確認します。」など（AI の名前は、長く待たせたときだけ言う 2026-12-15）
+        if light and not self.cut.is_set():
+            res, why = self._ask_light(t)
+            if res:
+                return res
+            if self.cut.is_set():
+                return self._cut("claude")
+            deep = deep or why == "think"
+            print(f"（深い Claude に回します：{ {'tools': '道具か記録が要る', 'think': 'じっくり考える'}.get(why, '軽いほうが答えられなかった')}）")
         # Claude 行きと決まったあと：長い発話・長い履歴なら、ローカルで短い依頼に変換する（失敗したら原文のまま）
         # 問いかけへの短い返事（「はい」「許可する」）は変換しない。待ちが増え、「許可するって」が別の頼みに書き換わるため
         rw = None
@@ -1673,7 +1742,8 @@ class HybridBrain:
         if chatting():
             prompt = chat_note() + prompt  # 変換のあとに添える（変換で消えないように）
         started = time.monotonic()
-        res = self.claude.ask(prompt, on_text, session_id=session, confirmed=confirmed)
+        res = self.claude.ask(prompt, on_text, session_id=session, confirmed=confirmed, **({"deep": True} if deep else {}))
+        self.last_light = False
         if is_limit(res) and not self.cut.is_set():
             # 5時間の上限：コードや一般の話なら Codex が受ける。持ち主のデータの話は、待ってもらう
             self.claude_limited_at = self.clock()
@@ -1689,7 +1759,7 @@ class HybridBrain:
         res.rewrite = rw.log if rw else None
         if isinstance(res.usage, dict):
             # 送った文の長さ・続きの会話か・Ray 側で測った時間（起動を含む）も残す
-            res.usage.update(prompt_chars=len(prompt), resumed=bool(session),
+            res.usage.update(prompt_chars=len(prompt), resumed=bool(session), **({"deep": True} if deep else {}),
                              wall_ms=int((time.monotonic() - started) * 1000))
         res.search = t.search_log
         if res.session_id:
@@ -1700,6 +1770,36 @@ class HybridBrain:
         res.session_id = self.conv
         res.by = "claude"
         return res
+
+    def _light_ok(self, t: "Turn") -> bool:
+        """軽い Claude（道具なし）に先に聞いてよいか。記録・作業・調べもの・道具が要ると分かっているものと、
+        「じっくり考えて」は、はじめから深いほうへ（2回分使わないように）。迷うものは軽いほうに聞き、要れば「@深く」と返させる"""
+        text = t.text
+        if (not self.cfg.get("claude", {}).get("light", True) or not callable(getattr(self.claude, "ask_light", None))
+                or t.confirmed or t.past or t.screen_asked or t.search_log or t.handed or text.startswith("添付画像")
+                or URL_RE.search(text) or RAY_SELF_RE.search(text) or DEEP_THINK_RE.search(text) or needs_search(text)
+                or t.pick_intent.get("do") in ("mine", "private") or pcops.wanted(self.cfg, text)):
+            return False
+        if self.history and not self.last_light and (continues_claude(self.history, text) or is_followup(self.history, text, "claude")):
+            return False  # 深いほうがしていた話の続き
+        return explain_ask(text) or not (needs_claude(text) or is_code(text) or EDIT_RE.search(text))
+
+    def _ask_light(self, t: "Turn") -> tuple[Result | None, str]:
+        talk = "\n".join(f"持ち主：{q[:LIGHT_CHARS]}\nレイ：{a[:LIGHT_CHARS]}" for q, a in t.everything[-LIGHT_TURNS:])
+        prompt = (f"（ここまでのやり取り）\n{talk}\n（今の質問）\n" if talk else "") + t.text + now_line()
+        if chatting():
+            prompt = chat_note().split("持ち主の予定・やることが関わる話は")[0] + "）\n" + prompt  # ファイルを読む決まりは渡さない
+        started = time.monotonic()
+        res, why = self.claude.ask_light(prompt, t.on_text)
+        if not res or self.cut.is_set():
+            return None, why  # 上限のときも：深いほうが同じ返事を受けて、いつもの受け皿に回す
+        if isinstance(res.usage, dict):
+            res.usage.update(prompt_chars=len(prompt), resumed=False, wall_ms=int((time.monotonic() - started) * 1000))
+        self.claude_limited_at, self.last_light = None, True
+        self.history.append((t.text, res.answer, "claude"))
+        self.unseen.append((t.text, res.answer))  # 深いほうは、このやり取りをまだ知らない
+        res.session_id, res.by = self.conv, "claude"
+        return res, ""
 
     def _claude_resting(self) -> bool:
         if self.claude_limited_at is None:

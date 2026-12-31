@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -46,7 +47,7 @@ SCREEN_PROMPT = """持ち主の前には画面があります。返事には毎�
 - 持ち主のデータの話は、calendar・todos・note などで、元にしたものを見せる（表で書き写すより、こちらを優先）。予定や期限を聞かれたら、自分で見つけきれなくても必ず calendar を出す（中身は Ray が集める）
 - 「詳しく」「報告」「まとめ」と頼まれたとき（収支・家計・予定・筋トレなど）は、場面を2〜3つに分ける。1つ目は合計、2つ目は項目や週ごとのグラフ、3つ目は気づき（大きい支出・偏り・足りない記録）。数は記録にあるものだけを使い、作らない
 説明は、要点ごとに場面を分ける（1つ目は結論の text、そのあとに理由・例・比べなど）。画面には前の場面のパネルが残って並び、話しているパネルに寄っていく。同じ中身のパネルを2回作らない（同じ図や表の別の所を話すときは、同じ JSON のまま highlight だけを変える）。
-どの種類にも、足してよいもの："subtitle"（話す文が長いときの短い字幕）、"deepen":["理由を詳しく","具体例を見せる"]（そこを詳しく聞きたいときの候補。2つまで、10字くらい）。「深掘りしますか」とは聞かない（Ray が聞く）。
+どの種類にも、足してよいもの："subtitle"（話す文が長いときの短い字幕）。
 話す中身のない場面は作らない。1週間の天気のように同じ種類が続くときは、場面を1つにして、全体をまとめて1文で言う。
 指示の行の JSON の中だけは、URL や記号を書いてかまいません。話す文のほうは、これまでどおり記号や URL を使わないこと。
 あいさつ、お礼、はい・いいえで済む返事のときだけは、指示を書かないこと。
@@ -310,6 +311,36 @@ def build_command(cfg: dict, session_id: str | None = None, confirmed: bool = Fa
     return cmd
 
 
+# --- 軽い Claude（2026-12-31 決定：軽いほうを標準にし、要るときだけ道具つきの深い Claude にする）
+# 道具・Cmd の決まり・コードを直す案内を渡さない。同じ短い質問でも、毎回それを約18,000トークン読んでいた
+DEEPER = "@深く"  # 軽い Claude が「道具か記録が要る」と返す合図
+THINK = DEEPER + "考える"  # 同じく「じっくり考える必要がある」（考える量を増やして、深いほうが答える）
+_WORK_LINES = ("- 作業ディレクトリは", "- Cmd のファイルを変えても", "- 許可されていない操作", "- 長い作業の前には", "- ウェブで調べるときは",
+               "- 作業の途中のひとこと", "- 持ち主には許可の画面は", "- ファイル名は")
+LIGHT_RULES = f"""
+今のあなたには、道具がありません。ファイル・持ち主の記録・ウェブを読むこと、書きこむこと、パソコンやアプリの操作はできません。もう一人のあなた（深いほう）にはできます。
+次のどれかなら、答えずに「{DEEPER}」とだけ書く（前置きも画面の指示も書かない。深いほうが代わりに答える）：
+- 持ち主の記録（予定・やること・お金・体・筋トレ・メモ・ノート・前にしたこと）を見ないと答えられない
+- 今の情報を調べないと答えられない、または間違えると困る事実（値段・期限・営業時間・制度・製品の仕様・最近の出来事）で、確かでない
+- 何かを書く・直す・動かす・送る・設定する頼みや、レイ自身の仕組み・設定・不具合の話
+- 前のやり取りで、レイが作業や操作を申し出ていて、「はい」などと返事をされた
+いくつもの条件をつき合わせて、じっくり考えないと良い答えにならないときは、答えずに「{THINK}」とだけ書く。
+どれでもなければ、自分で答える。推測で作らない。説明・比べ・選び方は3〜4枚の場面にして、1枚目は結論の text にする。「調べます」「やっておきます」とは言わない。画面は、中身を自分で全部書ける種類（text・table・steps・diagram・chart・timeline・comparison・calc）だけを使う。
+"""
+
+
+def light_prompt(cfg: dict) -> str:
+    voice = "\n".join(l for l in VOICE_PROMPT.splitlines() if not l.startswith(_WORK_LINES)) + "\n"
+    return voice + (SCREEN_PROMPT if cfg.get("ui", {}).get("enabled", True) else "") + LIGHT_RULES
+
+
+def build_light_command(cfg: dict) -> list[str]:
+    c = cfg["claude"]
+    return [c["bin"], "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+            "--system-prompt", light_prompt(cfg), "--tools", "", "--safe-mode", "--strict-mcp-config", "--no-session-persistence",
+            *(["--model", c["model"]] if c.get("model") else []), *(["--effort", c["effort"]] if c.get("effort") else [])]
+
+
 def clean_env(env: dict | None = None) -> dict:
     """API キーがあると従量課金になるので、子プロセスには渡さない（Pro のログインで動かす）"""
     env = dict(os.environ if env is None else env)
@@ -516,11 +547,14 @@ class Brain:
         self.ops: set[str] = set()  # 今の会話で使っている PC の操作（「はい」の返事でも道具を残す）
 
     def ask(self, text: str, on_text: Callable[[str], None], session_id: str | None = None,
-            confirmed: bool = False) -> Result:
+            confirmed: bool = False, deep: bool = False) -> Result:
+        """道具つきの Claude。deep：考える量を増やす（[claude] deep_effort）"""
         self.ops = pcops.wanted(self.cfg, text) | (self.ops if session_id or confirmed else set())
         if "browser" in self.ops:
             pcops.start_browser(self.cfg, popen=self.popen)
-        cmd = build_command(self.cfg, session_id=session_id, confirmed=confirmed, ops=self.ops)
+        c = self.cfg["claude"]
+        cfg = {**self.cfg, "claude": {**c, "effort": c.get("deep_effort") or c.get("effort")}} if deep else self.cfg
+        cmd = build_command(cfg, session_id=session_id, confirmed=confirmed, ops=self.ops)
         # Cmd の書き込みは Ray に集める（2026-12-12）：Claude は git を使わず、終わったあとに Ray が形を確かめてコミットする
         root = Path(self.cfg["cmd_dir"]).expanduser()
         before = None
@@ -554,6 +588,53 @@ class Brain:
             timer.cancel()
             with self.lock:
                 self.proc = None
+
+    def ask_light(self, text: str, on_text: Callable[[str], None]) -> tuple[Result | None, str]:
+        """道具なしの軽い Claude。(答え, "")。深いほうに回すなら (None, "tools" か "think" か "error")。途中まで話したら、そのまま答えにする"""
+        from .codex import LIMIT_RE
+        held: list[str] = []
+        spoke: list[str] = []
+
+        def gate(t: str) -> None:
+            flat = t.replace("＠", "@").replace(" ", "")
+            if DEEPER in flat:
+                held.append(flat)
+            elif not spoke and (LIMIT_RE.search(t) or t.startswith("API Error")):
+                held.append("error")  # 上限・通信のエラーは声に出さず、深いほうの受け皿に任せる
+            elif not held:
+                spoke.append(t)
+                on_text(t)
+        progress.step("Claude に頼みました")
+        proc = self.popen(build_light_command(self.cfg), cwd=tempfile.gettempdir(), env=clean_env(), text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        with self.lock:
+            self.proc = proc
+        timer = threading.Timer(min(60, self.cfg["claude"]["timeout"]), proc.kill)
+        timer.start()
+        try:
+            proc.stdin.write(text)
+            proc.stdin.close()
+            res = parse_stream(proc.stdout, gate)
+            proc.wait()
+        except OSError as e:  # 起動してすぐ落ちた（古い Claude Code が知らない指定など）
+            print(f"（軽い Claude が動きませんでした：{e}）")
+            res = Result(is_error=True)
+        finally:
+            timer.cancel()
+            with self.lock:
+                self.proc = None
+        res.session_id = None  # 会話は残していない
+        if isinstance(res.usage, dict):
+            res.usage["light"] = True
+        if held and not spoke:
+            return None, "error" if held[0] == "error" else "think" if any(THINK in h for h in held) else "tools"
+        if res.is_error or not res.answer:
+            if len(spoke) < 2:  # エラーの文だけ・何も無い
+                return None, "error"
+            res.is_error = False
+        if held or not res.answer:
+            res.answer = "\n".join(spoke)
+        return res, ""
 
     def _keep(self, root: Path, before: set[str], res: Result) -> None:
         """Claude が変えた Cmd のファイルを、形を確かめてコミットする（push は会話のログとまとめる）"""

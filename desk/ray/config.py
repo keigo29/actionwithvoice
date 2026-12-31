@@ -29,8 +29,9 @@ DEFAULTS: dict = {
                 # style：raw（そのまま）/ light（軽め）/ strong（しっかり・書く先のアプリに合わせる）。language："" は [stt] と同じ・"auto" は自動
                 # free_max_sec：キーを2回押して両手をあけて話すときの長さ（終わる1分前に知らせ、切れるときは自動で入れる）
                 "style": "light", "language": "", "free_max_sec": 1200, "file": "~/.ray/dictate.json"},
-    # 画面を見せながら話す（deck.py）：enabled = false で、パネルを残さず1場面ずつ見せる前の形に戻す。ask：終わりに「深掘りしますか？」と聞く
-    "present": {"enabled": True, "ask": True},
+    # 画面を見せながら話す（deck.py）：enabled = false で、パネルを残さず1場面ずつ見せる前の形に戻す
+    # reuse_days：一般的な説明のプレゼンをとっておき、同じ質問には AI を呼ばずに出す日数（replay.py。0 でやめる）
+    "present": {"enabled": True, "reuse_days": 30, "file": "~/.ray/decks.json"},
     # 操作モード（drive.py）：声で Mac をその場で動かす。右 Option を2回押すか「操作モードにして」で入る
     # candidates：画面の部品の名前を送ってよい先だけ（学習に使わない段・Codex）。speed：slow / normal / fast。instructions：いつもの決まり
     "drive": {"enabled": True, "candidates": ["tier:cloudflare:@cf/openai/gpt-oss-20b", "tier:cloudflare:@cf/openai/gpt-oss-120b", "codex"],
@@ -76,6 +77,8 @@ DEFAULTS: dict = {
     # tools：Claude に載せる道具。使わない道具（サブエージェントなど）の説明も毎回読まれるので、Ray が使うものだけにする
     # （測ると、毎回読む量が約2.5万→約1.2万トークンに半減。空なら Claude Code の既定の道具を全部載せる）
     "claude": {"bin": "claude", "model": "sonnet", "effort": "low", "mcp": False, "timeout": 180,
+               # light：道具の要らない質問は、道具なしの軽い Claude に先に聞く（読む量が約4分の1。2026-12-31）。deep_effort：「じっくり考えて」のときの考える量
+               "light": True, "deep_effort": "high",
                "tools": ["Read", "Grep", "Glob", "Edit", "MultiEdit", "Write", "TodoWrite", "Bash", "WebSearch", "WebFetch"],
                # ray_commits：Claude は Cmd の git を使わず、終わったあとに Ray が形を確かめてコミットする（2026-12-12）
                "ray_commits": True},

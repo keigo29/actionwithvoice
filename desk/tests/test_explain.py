@@ -147,13 +147,6 @@ class SpeechTest(unittest.TestCase):
         self.assertEqual(answer, "話します。")
         self.assertIn("2年", got[0])
 
-    def test_no_followed_by_a_request(self):
-        from ray import deck
-        self.assertEqual(deck.after_no("いいえプロジェクト減量を消しこのプランを入れて"), "プロジェクト減量を消しこのプランを入れて")
-        self.assertEqual(deck.after_no("いや、明日の予定を教えて"), "明日の予定を教えて")
-        for t in ("いいえ", "いいえ、大丈夫です", "いいえいらないです", "いいえ、もういいです", "大丈夫です", "はい", "いいえ、しなくていいです"):
-            self.assertEqual(deck.after_no(t), "", t)
-
     def test_titles(self):
         for q, want in [("kaggleとは", "kaggle"), ("トニースタークについて", "トニースターク"), ("AとBの違いは", "AとBの違い"),
                         ("明日の予定について", ""), ("私について", ""), ("やかんの作り方", "")]:

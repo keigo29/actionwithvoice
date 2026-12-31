@@ -26,13 +26,7 @@ TYPE_OF = {"text": "text", "note": "text", "calc": "text", "diff": "text", "imag
            "chart": "chart", "body": "chart", "kakei": "chart", "workout": "chart", "weather": "chart", "habits": "chart",
            "table": "table", "todos": "table", "timeline": "timeline", "steps": "timeline", "calendar": "timeline",
            "comparison": "comparison"}
-# 深掘りの候補を書いてこなかったときの、種類ごとの候補
-DEEPEN = {"text": ["理由を詳しく", "具体例を見せる"], "image": ["仕組みを詳しく", "具体例を見せる"],
-          "link": ["要点を詳しく", "ほかの出典も調べる"], "chart": ["内訳を詳しく", "前と比べる"],
-          "table": ["大事な所を詳しく", "おすすめを1つに絞る"], "timeline": ["次にやることを詳しく", "理由を詳しく"],
-          "comparison": ["違いを詳しく", "おすすめを1つに絞る"]}
-DEEPEN_MAX = 3
-# 場面の指示の JSON のうち、パネルの中身ではなく場面のもの（同じパネルかを見分けるときは外す）
+# 場面の指示の JSON のうち、パネルの中身ではなく場面のもの（同じパネルかを見分けるときは外す）。deepen は前の台本に残っているもので、使わない
 SCENE_KEYS = ("subtitle", "focus", "highlight", "current", "deepen", "deepen_candidates", "panel")
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
@@ -46,11 +40,6 @@ def web_url(v) -> str | None:
     """http(s) のアドレスだけ通す（javascript: などを画面のリンクにしない）"""
     s = _text(v) or ""
     return s if re.match(r"https?://[^\s/]+", s, re.I) else None
-
-
-def candidates(v, ptype: str) -> list[str]:
-    got = [x for x in (_text(x) for x in (v if isinstance(v, list) else [])) if x]
-    return [x[:40] for x in got[:DEEPEN_MAX]] or list(DEEPEN[ptype])
 
 
 def local_image(path: str, root: Path, out: Path | None = None) -> str | None:
@@ -123,9 +112,7 @@ def build(deck: list[Scene]) -> list[dict]:
             focus = want if want in ids.values() else panel["id"]
         title = (panel or {}).get("title")
         out.append({"id": f"scene-{i}", "index": i, "total": len(deck), "title": title, "speech": sc.speech,
-                    "subtitle": subtitle(sc), "panel": panel, "focus": focus, "highlight": mark,
-                    "deepen_candidates": candidates(sc.params.get("deepen_candidates") or sc.params.get("deepen"),
-                                                    panel["type"]) if panel else []})
+                    "subtitle": subtitle(sc), "panel": panel, "focus": focus, "highlight": mark})
     return out
 
 
@@ -194,8 +181,7 @@ def from_json(raw) -> list[Scene]:
             body.update({k: p[k] for k in ("body", "image", "link") if p.get(k)})
         if mark is not None:
             body["current" if kind == "steps" else "highlight"] = mark
-        extra = {"subtitle": r.get("subtitle"), "panel": p["id"], "focus": r.get("focus"),
-                 "deepen_candidates": r.get("deepen_candidates")}
+        extra = {"subtitle": r.get("subtitle"), "panel": p["id"], "focus": r.get("focus")}
         sc = Scene(speech=r["speech"], kind=kind, params={**data, **body, **{k: v for k, v in extra.items() if v}})
         if view:  # 中身はもう集めてある（Cmd から集め直さない）
             sc.visual = {"kind": kind, "data": {**data, **body}}
@@ -203,67 +189,5 @@ def from_json(raw) -> list[Scene]:
     return out
 
 
-# ---------------------------------------------------------------- 深掘り
-
-_MORE = r"(?:もっと|もう少し|もうちょっと)?(?:詳しく|くわしく|深掘り|ふかぼり|掘り下げ)(?:して|する|て)?(?:教えて|説明して|聞かせて|お願い|知りたい)?(?:ください|くれる|します|です)?[。！!？?\s]*$"
-HERE_RE = re.compile(r"^(?:レイ[、。,\s]*)?(?:そこ|ここ|それ|これ|そのパネル|このパネル|今の(?:ところ|所|話)?|さっきの(?:ところ|所)?)(?:を|は|について|のこと)?[、\s]*" + _MORE)
-BARE_RE = re.compile(r"^" + _MORE)
-NUM_RE = re.compile(r"^(\d{1,2}|[一二三四五六七八九十])(?:番目?|つ目|枚目|個目)?(?:のパネル)?(?:を|の|について|は)?[、\s]*(?:" + _MORE + r")?$")
-QUOTED_RE = re.compile(r"^「(.+?)」[：:の、\s]*(.+?)[。！!\s]*$")
+# 「通常の対話に戻る」：並べたパネルを片づける
 BACK_RE = re.compile(r"^(?:通常の?(?:対話|会話)|ふつうの?(?:対話|会話)|普通の?(?:対話|会話)|対話|会話)に?(?:戻る|戻って|戻して|もどる|もどって)(?:ください)?[。！!\s]*$")
-DONE_RE = re.compile(r"^(?:いい(?:です|よ)?|大丈夫(?:です)?|もういい(?:です|よ)?|終わり(?:で|です)?|おわり|十分(?:です)?|なし|ない(?:です)?|結構(?:です)?)[。！!\s]*$")
-_NO_HEAD_RE = re.compile(r"^(?:いいえ|いえいえ|いえ|いや|ううん)[、。,\s]*")
-
-
-def after_no(text: str) -> str:
-    """「いいえ、〇〇して」の〇〇して（深掘りは断って、別の頼みを続けて言った）。断っただけなら空
-    （2026-12-31：「いいえプロジェクト減量を消しこのプランを入れて」が、断りとだけ取られて頼みが消えた）"""
-    m = _NO_HEAD_RE.match(text.strip())
-    rest = text.strip()[m.end():] if m else ""
-    return rest if len(rest) >= 6 and not DONE_RE.match(rest) and not re.match(r"(?:もう)?(?:いらない|要らない|しなくて|やめ|大丈夫|結構|いい)", rest) else ""
-
-
-_KANJI = {c: i for i, c in enumerate("一二三四五六七八九十", 1)}
-
-
-def deepen(script: list[dict], target: str | None, text: str, asked: bool = False) -> tuple[str, dict] | None:
-    """深掘りの頼みなら（頼む文, そのパネル）。違えば None（ふつうの質問として扱う）
-    target：いま（または最後に）説明したパネル。asked：「深掘りしますか？」と聞いた直後（番号や「はい」だけでも受ける）"""
-    ps = panels(script)
-    if not ps:
-        return None
-    by_id = {p["id"]: p for p in ps}
-    here = by_id.get(target) or ps[-1]
-    offers = {}
-    for s in script:
-        for c in s["deepen_candidates"]:
-            offers.setdefault(s["panel"]["id"], []).append(c)
-    t = text.strip()
-    end = t.rstrip("。！!？? ")
-    if m := QUOTED_RE.match(t):  # 画面のボタン：「題」の理由を詳しく
-        p = next((p for p in ps if p["title"] == m[1]), None)
-        return (ask_text(p, m[2]), p) if p else None
-    if HERE_RE.match(t) or (asked and BARE_RE.match(t)):
-        return ask_text(here, ""), here
-    m = NUM_RE.match(t)
-    if m and (asked or BARE_RE.search(t[m.end(1):]) or re.search(_MORE, t)):
-        n = _KANJI.get(m[1]) or int(m[1])
-        return (ask_text(ps[n - 1], ""), ps[n - 1]) if 1 <= n <= len(ps) else None
-    for p in [here, *ps]:  # 候補の言葉そのもの
-        if end in offers.get(p["id"], []):
-            return ask_text(p, end), p
-    for p in ps:  # 「結論を詳しく」。題だけは、聞いた直後だけ
-        if p["title"] and t.startswith(p["title"]):
-            rest = re.sub(r"^(?:を|の|について|は)[、\s]*", "", t[len(p["title"]):])
-            if BARE_RE.match(rest) or rest.rstrip("。！!？? ") in offers.get(p["id"], []) or (asked and not rest.strip("。！!？? ")):
-                return ask_text(p, "" if BARE_RE.match(rest) else rest.rstrip("。！!？? ")), p
-    return None
-
-
-def ask_text(panel: dict, want: str) -> str:
-    """頭に渡す文。パネルの中身は書かない（前のやり取りは、これまでの決まりのまま頭が持っている）"""
-    want = want.strip("。 ") or "詳しく"
-    if not re.search(r"(?:教えて|見せて|見せる|調べ|絞[るっ]|比べ|説明)", want):
-        want += "教えて"
-    want = re.sub(r"見せる$", "見せて", re.sub(r"絞る$", "絞って", re.sub(r"比べる$", "比べて", re.sub(r"調べる$", "調べて", want))))
-    return f"さっきの説明の「{(panel['title'] or panel['body'] or '最後の所')[:40]}」について、{want}"

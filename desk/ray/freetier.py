@@ -177,11 +177,11 @@ class FreeTierBrain:
         """答えた文をつないで返す。どの段も答えなければ None（まだ何も話していない）
         timeout：返事が始まるまで待つ秒数（段ごとの timeout が無いとき。チャットは声より長く待つ）"""
         from . import facts as wiki
-        from .local import GEMINI_PROMPT, _now_text, brief_ask, chatting, explain_title, for_chat, length_rules, lengthen, screen_lite, speak_rules
+        from .local import GEMINI_PROMPT, brief_ask, chatting, explain_title, for_chat, length_rules, lengthen, now_line, screen_lite, speak_rules
 
         self.last_by, self.last_usage, self.tried = None, None, []
         self.wants_search = False  # 最後の段が「@検索」（今の情報を調べないと答えられない）と返した
-        system = GEMINI_PROMPT.format(now=_now_text(self.now()), rules=speak_rules(), data=(
+        system = GEMINI_PROMPT.format(rules=speak_rules(), data=(
             f"\n持ち主の記録（これを元に答える。数は書いてあるものをそのまま使い、自分で計算しない。無いことは無いと言う）：\n{data}"
             if data else ""))
         # Gemini と同じく、説明や手順には画面（手順・表・図）をつける
@@ -217,6 +217,8 @@ class FreeTierBrain:
             if length:
                 system, ask = lengthen(sent[0]["content"], text, length)
                 sent = [{"role": "system", "content": system}, *sent[1:-1], {"role": "user", "content": ask}]
+            # 時刻はいちばん後ろ：その前の決まりが毎回同じになり、Groq のキャッシュが効く（効いた分は1分あたりの上限に数えない）
+            sent = [{"role": "system", "content": sent[0]["content"] + now_line(self.now())}, *sent[1:]]
             if "gpt-oss" in tier["model"] and not chatting():
                 tier = {**tier, "max_tokens": max(2048, tier.get("max_tokens", 1024))}  # 何枚かのプレゼンは、考える分も入れると 1024 では切れる
             if screen and tier.get("cmd_model"):

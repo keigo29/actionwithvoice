@@ -2074,7 +2074,7 @@ function boardShow(panels, s) {
     BOARD.id = s.deck.id;
     document.body.classList.add("board-on");
     st.classList.add("board"); st.scrollTop = 0;
-    st.innerHTML = '<ol class="toc" aria-label="目次" hidden></ol><div class="dbar" role="group" aria-label="深掘り" hidden></div>';
+    st.innerHTML = '<ol class="toc" aria-label="目次" hidden></ol><div class="dbar" role="group" aria-label="説明の操作" hidden></div>';
     BOARD.ro = new ResizeObserver(() => { if (!BOARD.raf) BOARD.raf = requestAnimationFrame(() => { BOARD.raf = 0; boardLayout(); }); });  // 図や写真があとから入って、高さが変わる
     BOARD.ro.observe(st);
   }
@@ -2119,18 +2119,15 @@ function boardShow(panels, s) {
   boardBar(panels, s);
   BOARD.turn = turn; BOARD.step = 0; boardLayout(); BOARD.turn = false;
 }
-function boardBar(panels, s) {  // 深掘りの候補と、ふつうの対話に戻るボタン（話し終えたあとだけ）
+function boardBar(panels, s) {  // 続きから話す・全体を見る・ふつうの対話に戻る（話し終えたあとだけ）
   const bar = $("stage").querySelector(".dbar"), p = panels.get(s.play.focus || s.play.target);
-  const on = ["idle", "listening"].includes(s.state) && !!p && (s.play.ask || !!s.play.focus || !!s.play.resume);
-  const key = on ? JSON.stringify([s.play.resume, p.sc.panel.id, p.sc.deepen_candidates, !!s.play.focus]) : "";
+  const on = ["idle", "listening"].includes(s.state) && !!p;
+  const key = on ? JSON.stringify([s.play.resume, !!s.play.focus]) : "";
   if (bar.key === key) return;
   bar.key = key; bar.hidden = !on;
   document.body.classList.toggle("board-ask", on);
   if (on) fadeIn([bar], 150);
-  const title = p?.sc.panel.title;
-  bar.innerHTML = !on ? "" : `${s.play.resume ? `<button type="button" class="go" data-say="続きから話す">${PLAY_ICON}続きから話す</button>` : ""}<span>${title ? `「${esc(title)}」を` : ""}深掘りしますか？</span>${title ? (p.sc.panel.data?.error ? [] : p.sc.deepen_candidates).map((c) =>
-    `<button type="button" data-say="${esc(`「${title}」の${c}`)}">${esc(c)}</button>`).join("") : '<button type="button" data-say="そこ詳しく">詳しく</button>'}
-    ${s.play.focus && !s.play.resume ? '<button type="button" class="back" data-whole="1">全体を見る</button>' : ""}<button type="button" class="back" data-say="通常の対話に戻る">通常の対話に戻る</button>`;
+  bar.innerHTML = !on ? "" : `${s.play.resume ? `<button type="button" class="go" data-say="続きから話す">${PLAY_ICON}続きから話す</button>` : ""}${s.play.focus && !s.play.resume ? '<button type="button" class="back" data-whole="1">全体を見る</button>' : ""}<button type="button" class="back" data-say="通常の対話に戻る">通常の対話に戻る</button>`;
 }
 const Z_TOP = 1.4, Z_MAX = { diagram: 1.2, image: 1.2, chart: 1.3 };  // 字の拡大の上限。図や画像は幅いっぱいに広がるので、題の字だけの話
 function boardFit(el, w, h, min) {  // 中身を、枠（w×h まで）に入るいちばん大きい字にする。中身が短ければ枠の高さも縮める（min まで）
@@ -2311,7 +2308,7 @@ function boardLayout() {
   $("stagewrap").style.setProperty("--base", base + "px");
   const bar = st.querySelector(".dbar"), els = [...BOARD.els.values()], at = st.getBoundingClientRect();
   for (const el of els) if (el.at) { const r = el.getBoundingClientRect(); el.was = { x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }; }
-  const low = base + Math.max(8 + 104 * k, bar.hidden ? 0 : bar.offsetHeight + 32);  // 字幕と深掘りの場所
+  const low = base + Math.max(8 + 104 * k, bar.hidden ? 0 : bar.offsetHeight + 32);  // 字幕とボタンの場所
   if (BOARD.now) {
     const top = narrow ? 72 : 8, area = { x: PAD, y: top, w: W - PAD * 2 - (narrow ? 0 : TOC + PAD), h: H0 - top - low };
     const room = Math.max(160, area.h - LAB), past = els.filter((el) => el !== BOARD.now);

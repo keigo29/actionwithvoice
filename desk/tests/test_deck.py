@@ -1,4 +1,4 @@
-"""場面データ（台本）と、パネルを並べて残す画面・深掘り（ray/deck.py。2026-12-30）"""
+"""場面データ（台本）と、パネルを並べて残す画面（ray/deck.py。2026-12-30）"""
 
 import contextlib
 import io
@@ -33,13 +33,11 @@ def built(text):
 class ScriptTest(unittest.TestCase):
     def test_shape(self):
         s = built(TWO)
-        self.assertEqual(set(s[0]), {"id", "index", "total", "title", "speech", "subtitle", "panel", "focus", "highlight", "deepen_candidates"})
+        self.assertEqual(set(s[0]), {"id", "index", "total", "title", "speech", "subtitle", "panel", "focus", "highlight"})
         self.assertEqual(set(s[0]["panel"]), {"id", "type", "title", "body", "image", "link", "data"})
         self.assertEqual((s[0]["id"], s[0]["index"], s[0]["total"]), ("scene-1", 1, 3))
         self.assertEqual((s[0]["subtitle"], s[1]["subtitle"]), ("まず結論", "1行目です。"))  # 省いたら speech
         self.assertEqual((s[0]["panel"]["body"], s[0]["panel"]["data"], s[0]["highlight"]), ("水出しが向いています", None, None))
-        self.assertEqual(s[0]["deepen_candidates"], ["産地を詳しく"])
-        self.assertTrue(s[1]["deepen_candidates"])  # 書いてこなければ、種類ごとの候補
         self.assertNotIn("status", json.dumps(s))  # 状態は台本に入れない
 
     def test_same_panel_when_only_highlight_differs(self):
@@ -73,7 +71,7 @@ class ScriptTest(unittest.TestCase):
         raw = json.loads(EXAMPLE.read_text(encoding="utf-8"))
         got = deck.build(deck.from_json(raw))
         for a, b in zip(raw, got, strict=True):
-            for k in ("id", "index", "total", "speech", "focus", "highlight", "panel", "deepen_candidates"):
+            for k in ("id", "index", "total", "speech", "focus", "highlight", "panel"):
                 self.assertEqual(a[k], b[k], (a["id"], k))
             self.assertEqual(b["subtitle"], a["subtitle"] or a["speech"])
 
@@ -97,53 +95,28 @@ class ScriptTest(unittest.TestCase):
                 self.assertIsNone(deck.local_image(bad, root, out))
 
 
-class DeepenWordsTest(unittest.TestCase):
-    def ask(self, text, target="panel-2", asked=False):
-        got = deck.deepen(built(TWO), target, text, asked)
-        return got and got[1]["title"], got and got[0]
-
-    def test_what_it_points_to(self):
-        self.assertEqual(self.ask("そこ詳しく")[0], "比べ")
-        self.assertEqual(self.ask("そこ、もう少し詳しく教えて。")[0], "比べ")
-        self.assertEqual(self.ask("そこ詳しく", "panel-1")[0], "結論")
-        self.assertEqual(self.ask("1番を詳しく")[0], "結論")
-        self.assertEqual(self.ask("結論を詳しく")[0], "結論")
-        self.assertEqual(self.ask("産地を詳しく"), ("結論", "さっきの説明の「結論」について、産地を詳しく教えて"))
-        self.assertEqual(self.ask("「結論」の理由を詳しく"), ("結論", "さっきの説明の「結論」について、理由を詳しく教えて"))
-
-    def test_short_words_only_right_after_asking(self):
-        for t in ("1", "一番", "結論", "詳しく"):
-            self.assertEqual(self.ask(t), (None, None), t)
-            self.assertIsNotNone(self.ask(t, asked=True)[0], t)
-
-    def test_plain_questions_are_left_alone(self):
-        for t in ("明日の天気は？", "1番近い駅は？", "3分タイマー", "9番を詳しく", "結論から言うと何？", "これは何？"):
-            self.assertEqual(self.ask(t, asked=True), (None, None), t)
-
-
 class BoardTest(unittest.TestCase):
     setUp, tearDown, make = (test_screen.PresentTest.setUp, test_screen.PresentTest.tearDown, test_screen.PresentTest.make)
 
-    def test_plays_then_asks_then_deepens(self):
+    def test_plays_then_shows_all(self):
         a, b, s, hub, shown = self.make([TWO, "理由はこうです。"])
         plays, orig = [], hub.set
         hub.set = lambda **kw: (orig(**kw), kw.get("play") and plays.append(kw["play"]))
         a.handle_text("お茶の選び方")
         self.assertEqual([p["status"] for p in plays[:3]], [["now"] + ["todo"] * 2, ["done", "now", "todo"], ["done", "done", "now"]])
         self.assertEqual([p["focus"] for p in plays[:3]], ["panel-1", "panel-2", "panel-2"])
-        self.assertEqual(s.said[-1], app.ASK_DEEPEN)
+        self.assertEqual(len(s.said), 3)  # 終わりに何も聞かない
         last = hub.state["play"]
-        self.assertEqual((last["ask"], last["focus"], last["target"]), (True, None, "panel-2"))  # 全体を見せる
+        self.assertEqual((last["focus"], last["target"]), (None, "panel-2"))  # 全体を見せる
         self.assertEqual(len(hub.state["deck"]["scenes"]), 3)
-        # 押したパネルが「そこ」になる
         self.assertTrue(a.pick_panel("panel-1"))
         self.assertFalse(a.pick_panel("nothing"))
-        a.handle_text("はい")
-        self.assertEqual(b.calls[-1]["text"], "さっきの説明の「結論」について、詳しく教えて")
+        a.handle_text("そこ詳しく")
+        self.assertEqual(b.calls[-1]["text"], "そこ詳しく")  # ふつうの質問として渡す
         self.assertIsNone(hub.state["deck"])  # 新しい返事では、前のパネルを片づける
 
-    def test_no_goes_back_to_talk(self):
-        for word in ("いいえ", "大丈夫です", "通常の対話に戻る"):
+    def test_goes_back_to_talk(self):
+        for word in ("通常の対話に戻る", "会話に戻って"):
             a, b, s, hub, shown = self.make([TWO])
             a.handle_text("お茶の選び方")
             a.handle_text(word)
@@ -155,18 +128,6 @@ class BoardTest(unittest.TestCase):
         a.handle_text("明日の天気は？")
         self.assertEqual(b.calls[-1]["text"], "明日の天気は？")
 
-    def test_does_not_ask(self):
-        a, b, s, hub, shown = self.make([TWO + "\nどちらにしますか？"])
-        a.handle_text("お茶の選び方")
-        self.assertNotIn(app.ASK_DEEPEN, s.said)
-        a, b, s, hub, shown = self.make(['@画面 table {"title":"x","columns":["a"],"rows":[["1"]]}\nこうです。'])
-        a.handle_text("お茶の選び方")  # パネル1つ
-        self.assertNotIn(app.ASK_DEEPEN, s.said)
-        a, b, s, hub, shown = self.make([TWO])
-        with a.chatting():  # RayChat
-            a.handle_text("お茶の選び方")
-        self.assertNotIn(app.ASK_DEEPEN, s.said)
-
     def test_off_for_phone(self):
         a, b, s, hub, shown = self.make([TWO])
         a.board = False
@@ -174,7 +135,6 @@ class BoardTest(unittest.TestCase):
         self.assertIsNone(hub.state.get("deck"))
         self.assertIsNone(hub.state.get("play"))
         self.assertEqual([x[:2] for x in shown], [("text", 0), ("table", 1), ("table", 2)])
-        self.assertNotIn(app.ASK_DEEPEN, s.said)
 
     def test_navigation_keeps_panels(self):
         a, b, s, hub, shown = self.make([TWO])
@@ -195,28 +155,16 @@ class BoardTest(unittest.TestCase):
                 self.assertTrue(a.pick_panel("conclusion"))
         s.say, a.brain = pick_on_third, None
         a.present(EXAMPLE.read_text(encoding="utf-8"))
-        self.assertEqual(len(s.said), 3)  # 残りの場面も、深掘りの問いかけも話さない
+        self.assertEqual(len(s.said), 3)  # 残りの場面は話さない
         self.assertEqual((hub.state["state"], hub.state["play"]["focus"]), ("idle", "conclusion"))
-        # 「続きから話す」：止めた場面の頭から、終わりまで話して、深掘りするかを聞く
+        # 「続きから話す」：止めた場面の頭から、終わりまで話す
         self.assertEqual(hub.state["play"]["resume"], "caffeine")
         self.assertTrue(a.pick_panel(""))  # 全体を見ても、続きは消えない
         self.assertEqual(hub.state["play"]["resume"], "caffeine")
         cut, s.say = s.said[2], say
         a.handle_text("続きから話す")
-        self.assertEqual((s.said[3], len(s.said), s.said[-1]), (cut, 7, app.ASK_DEEPEN))
-        self.assertEqual((hub.state["play"]["resume"], hub.state["play"]["ask"], hub.state["state"]), (None, True, "idle"))
-
-    def test_nothing_to_resume_after_the_last_scene(self):
-        a, b, s, hub, shown = self.make([])
-        say = s.say
-
-        def pick_on_ask(text, on_start=None):
-            say(text, on_start=on_start)
-            if text == app.ASK_DEEPEN:
-                self.assertTrue(a.pick_panel("conclusion"))
-        s.say, a.brain = pick_on_ask, None
-        a.present(EXAMPLE.read_text(encoding="utf-8"))
-        self.assertIsNone(hub.state["play"]["resume"])
+        self.assertEqual((s.said[3], len(s.said)), (cut, 6))
+        self.assertEqual((hub.state["play"]["resume"], hub.state["state"]), (None, "idle"))
 
     def test_resume_when_the_answer_was_cut_short(self):
         a, b, s, hub, shown = self.make([TWO])
@@ -257,7 +205,7 @@ class BoardTest(unittest.TestCase):
     def test_example_plays_without_ai(self):
         a, b, s, hub, shown = self.make([])
         self.assertEqual(a.present(EXAMPLE.read_text(encoding="utf-8")), 5)
-        self.assertEqual(len(s.said), 6)
+        self.assertEqual(len(s.said), 5)
         self.assertEqual(b.calls, [])
 
     def test_outside_image_is_not_loaded_for_owner_talk(self):
@@ -270,45 +218,6 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(image("富士山の写真")["image"], "https://example.com/x.png")
         p = image("今月の家計は？")
         self.assertEqual((p["image"], p["link"]), (None, "https://example.com/x.png"))
-
-
-class InsideTest(unittest.TestCase):
-    """持ち主のデータの画面の深掘りは、題だけでは持ち主の話と分からなくても、外の無料枠・Gemini・検索に渡さない"""
-
-    def brain(self):
-        c = cfg()
-        b = local.HybridBrain(c, claude=mock.Mock())
-        for n in ("_outside", "_private_outside", "_search", "_search_later"):
-            setattr(b, n, mock.Mock(side_effect=AssertionError(n)))
-        b.free.ask = b.gemini.ask = mock.Mock(side_effect=AssertionError("外"))
-        b._codex_cmd_ready = lambda: True
-        b._ask_codex = mock.Mock(return_value=brain.Result(answer="はい", by="codex_cmd"))
-        return b
-
-    def test_goes_only_to_codex(self):
-        b = self.brain()
-        text = "さっきの説明の「大きい支出」について、内訳を詳しく教えて"
-        b.inside_next = True
-        b.ask(text, lambda t: None)
-        self.assertEqual(b._ask_codex.call_args.kwargs["where"], "cmd")
-        self.assertFalse(b.inside_next)  # 1回だけ
-        self.assertFalse(b._share_ok(text, "短い答え", "codex_cmd"))  # そのあとの話でも、外に渡さない
-
-    def test_assistant_marks_owner_panels(self):
-        c = cfg()
-        for by, title, inside in (("groq", "お茶", False), ("codex_cmd", "今月の家計", True), ("ray", "お茶", True)):
-            fake = FakeBrain([TWO.replace("結論", title), "はい。"])
-            ask = fake.ask
-            def named(*x, _ask=ask, _by=by, **k):
-                r = _ask(*x, **k)
-                r.by = _by
-                return r
-            fake.ask, fake.inside_next = named, False
-            fake._share_ok = lambda q, a, b: True
-            a = app.Assistant(c, fake, test_screen.FakeSpeaker(), StateHub(), log=lambda *x, **k: None)
-            a.handle_text("お茶の選び方")
-            a.handle_text("そこ詳しく")
-            self.assertEqual(fake.inside_next, inside, by)
 
 
 class PromptTest(unittest.TestCase):
@@ -390,7 +299,7 @@ class PageTest(unittest.TestCase):
         script = deck.build(deck.from_json(EXAMPLE.read_text(encoding="utf-8")))
         def at(pos, focus="same"):
             hub.set(state="speaking", scene={"kind": "text", "data": {}, "index": pos, "total": 5}, deck={"id": 1, "scenes": script},
-                    play={"deck": 1, "status": deck.statuses(5, pos, pos, True), "focus": script[pos]["focus"] if focus == "same" else focus, "target": script[pos]["focus"], "ask": False})
+                    play={"deck": 1, "status": deck.statuses(5, pos, pos, True), "focus": script[pos]["focus"] if focus == "same" else focus, "target": script[pos]["focus"]})
         # 動いたものを全部覚えておく（途中の絵の早い遅いに左右されない）
         spy = """(() => { window.moved = []; const f = Element.prototype.animate; Element.prototype.animate = function (k, o) {
           if (this.closest('#stage')) moved.push({ panel: this.dataset.panel || '', keys: Object.keys(k[0]), pseudo: o.pseudoElement || '', end: (o.delay || 0) + o.duration }); return f.call(this, k, o); }; })()"""
@@ -492,7 +401,7 @@ class PageTest(unittest.TestCase):
             page.wait_for_function(f"({ink}) === '{dark}'")
             for pos in (1, 4):
                 hub.set(scene={"kind": "text", "data": {}, "index": pos, "total": 5}, deck={"id": 1, "scenes": script},
-                        play={"deck": 1, "status": deck.statuses(5, pos, pos, True), "focus": script[pos]["focus"], "target": script[pos]["focus"], "ask": False})
+                        play={"deck": 1, "status": deck.statuses(5, pos, pos, True), "focus": script[pos]["focus"], "target": script[pos]["focus"]})
                 page.wait_for_function("n => document.querySelectorAll('.bp').length === n", arg={1: 2, 4: 4}[pos])
                 self.assertEqual(page.evaluate(self.LOW), [], pos)
             page.route("**/events", lambda r: r.abort())  # 次に開いた直後（まだ設定が届く前）から暗い
@@ -511,7 +420,7 @@ class PageTest(unittest.TestCase):
             hub.set(state="speaking" if speaking else "idle", scene={"kind": "text", "data": {}, "index": pos, "total": 5},
                     deck={"id": 1, "scenes": script},
                     play={"deck": 1, "status": deck.statuses(5, pos, pos, speaking), "focus": focus or (script[pos]["focus"] if speaking else None),
-                          "target": script[pos]["focus"], "ask": not speaking})
+                          "target": script[pos]["focus"]})
         with sync_playwright() as p:
             b = p.chromium.launch(executable_path=CHROMIUM if Path(CHROMIUM).exists() else None)
             page = b.new_page(viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
@@ -548,7 +457,7 @@ class PageTest(unittest.TestCase):
             self.apart(page, 4)
             self.assertFalse(page.locator(".toc").is_visible())
             self.assertEqual(page.locator(".dbar .go").count(), 0)
-            hub.set(play={**hub.state["play"], "focus": "conclusion", "ask": False, "resume": "caffeine"})  # 途中で目次を押した
+            hub.set(play={**hub.state["play"], "focus": "conclusion", "resume": "caffeine"})  # 途中で目次を押した
             page.wait_for_selector(".dbar .go")
             self.assertIn("途中", page.locator('.toc button[data-to="caffeine"]').inner_text())
             self.assertEqual(page.locator(".bp.gone").count(), 0)  # 済んだパネルの札は、どれも隠れない
@@ -561,7 +470,7 @@ class PageTest(unittest.TestCase):
             self.assertEqual(page.locator('.bp[data-panel="today"] .rows div.on').inner_text().split(), ["16:05", "飲める"])
             self.assertEqual(page.locator(".bp.gone").count(), 0)
             self.apart(page, 4)
-            hub.set(play={**hub.state["play"], "focus": None, "ask": True, "resume": None})  # 広い画面の全体：格子にしない
+            hub.set(play={**hub.state["play"], "focus": None, "resume": None})  # 広い画面の全体：格子にしない
             page.wait_for_function("!document.querySelector('.bp.now')")
             page.wait_for_timeout(200)
             self.apart(page, 4)
@@ -570,7 +479,7 @@ class PageTest(unittest.TestCase):
             self.assertGreaterEqual(len({(round(b["width"] / 40), round(b["height"] / 40)) for b in boxes}), 3, boxes)  # 大きさがばらばら
             page.set_viewport_size({"width": 1280, "height": 800})
             page.wait_for_function("innerWidth === 1280")
-            hub.set(play={**hub.state["play"], "focus": None, "ask": True, "resume": None})
+            hub.set(play={**hub.state["play"], "focus": None, "resume": None})
             page.wait_for_function("!document.querySelector('.dbar .go') && !document.querySelector('.bp.now')")
             low = max(b["y"] + b["height"] for b in (page.locator(".bp").nth(i).bounding_box() for i in range(4)))
             self.assertGreater(low, 560)  # 下半分も使う
@@ -579,19 +488,19 @@ class PageTest(unittest.TestCase):
             long = deck.build(deck.from_json([{"speech": "a", "panel": {"id": "t", "type": "text", "body": "a"}},
                                               {"speech": "b", "highlight": [30], "panel": {"id": "l", "type": "table", "title": "表", "data": {"columns": ["a", "b"], "rows": rows}}}]))
             hub.set(state="speaking", scene={"kind": "table", "data": {}, "index": 1, "total": 2}, deck={"id": 2, "scenes": long},
-                    play={"deck": 2, "status": ["done", "now"], "focus": "l", "target": "l", "ask": False})
+                    play={"deck": 2, "status": ["done", "now"], "focus": "l", "target": "l"})
             page.wait_for_selector(".txc")
             self.assertEqual(page.locator(".txc td:first-child").all_inner_texts(), ["28", "29", "30", "31", "32"])
             self.assertEqual(page.locator(".txc .more").inner_text(), "全60行のうち29〜33行")
             self.assertEqual(page.locator(".pbody.over").count(), 0)
             step = deck.build(deck.from_json([{"speech": "a", "panel": {"id": "t", "type": "text", "body": "a"}},
                                               {"speech": "b", "highlight": 1, "panel": {"id": "s", "type": "timeline", "title": "手順", "data": {"view": "steps", "steps": ["量る", "入れる", "待つ"]}}}]))
-            hub.set(deck={"id": 3, "scenes": step}, play={"deck": 3, "status": ["done", "now"], "focus": "s", "target": "s", "ask": False})
+            hub.set(deck={"id": 3, "scenes": step}, play={"deck": 3, "status": ["done", "now"], "focus": "s", "target": "s"})
             page.wait_for_selector(".bp.now .step.now")
             page.wait_for_function("document.querySelector('.bp.now').z >= 1.2")  # 短い中身は、大きい字で出る
             err = deck.build(deck.from_json([{"speech": "a", "panel": {"id": "t", "type": "text", "body": "a"}},
                                              {"speech": "b", "panel": {"id": "w", "type": "chart", "title": "天気", "data": {"view": "weather", "error": "天気は取得できませんでした", "retry": True}}}]))
-            hub.set(deck={"id": 4, "scenes": err}, play={"deck": 4, "status": ["done", "now"], "focus": "w", "target": "w", "ask": False})
+            hub.set(deck={"id": 4, "scenes": err}, play={"deck": 4, "status": ["done", "now"], "focus": "w", "target": "w"})
             page.wait_for_selector(".bp.now [data-retry]")
             box = page.locator(".bp.now").bounding_box()
             self.assertTrue(box["width"] <= 560 and box["height"] < 240, box)  # うまく出せなかったパネルは小さく
