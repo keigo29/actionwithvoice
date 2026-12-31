@@ -39,7 +39,7 @@ class ScriptTest(unittest.TestCase):
 
     def test_ways_to_ask(self):
         for q in ["cmdの画期的な仕組みついて解説して", "cmdの画期的な仕組みについて解説して", "cmdのしくみについて教えて", "CMDの仕組みを説明して",
-                  "コマンドの仕組みについて", "cmdの仕組みは？", "cmdって何？", "Cmdのしくみを詳しく教えてください", "cmdの仕組みを手短に教えて"]:
+                  "コマンドの仕組みについて", "コンプリートマークダウンの仕組みについて解説して", "cmdの仕組みは？", "cmdって何？", "Cmdのしくみを詳しく教えてください", "cmdの仕組みを手短に教えて"]:
             self.assertTrue(script.find(self.root, q), q)
         for q in ["cmdの仕組みをノートに書いて", "cmdに予定を追加して", "cmdの仕組みを変えて", "レイの仕組みを教えて", "ふつうについて教えて", "コマンドを動かして", "こんにちは", ""]:
             self.assertEqual(script.find(self.root, q), [], q)

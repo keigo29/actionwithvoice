@@ -1,21 +1,21 @@
 [
   {"id": "scene-1", "index": 1, "total": 5, "title": "結論", "speech": "まず結論です。今日はコーヒーより、水出しのお茶が向いています。", "subtitle": "まず結論です",
    "panel": {"id": "conclusion", "type": "text", "title": "結論", "body": "今日は、水出しのお茶が向いています。\n夕方からでも眠りを邪魔しにくいためです。", "image": null, "link": null, "data": null},
-   "focus": "conclusion", "highlight": null, "deepen_candidates": ["理由を詳しく", "具体例を見せる"]},
+   "focus": "conclusion", "highlight": null},
   {"id": "scene-2", "index": 2, "total": 5, "title": "カフェインの量", "speech": "1杯のカフェインを、見本の数で比べます。", "subtitle": null,
    "panel": {"id": "caffeine", "type": "chart", "title": "カフェインの量（見本の数）", "body": null, "image": null, "link": null,
              "data": {"type": "bar", "unit": "mg", "labels": ["コーヒー", "熱いお茶", "水出し"], "series": [{"name": "1杯", "values": [90, 30, 15]}]}},
-   "focus": "caffeine", "highlight": null, "deepen_candidates": ["数字の意味を詳しく"]},
+   "focus": "caffeine", "highlight": null},
   {"id": "scene-3", "index": 3, "total": 5, "title": "カフェインの量", "speech": "いちばん少ないのは、水出しです。", "subtitle": "いちばん少ないのは水出し",
    "panel": {"id": "caffeine", "type": "chart", "title": "カフェインの量（見本の数）", "body": null, "image": null, "link": null,
              "data": {"type": "bar", "unit": "mg", "labels": ["コーヒー", "熱いお茶", "水出し"], "series": [{"name": "1杯", "values": [90, 30, 15]}]}},
-   "focus": "caffeine", "highlight": ["水出し"], "deepen_candidates": ["数字の意味を詳しく"]},
+   "focus": "caffeine", "highlight": ["水出し"]},
   {"id": "scene-4", "index": 4, "total": 5, "title": "比べ", "speech": "味と手間も、並べて見てみましょう。", "subtitle": null,
    "panel": {"id": "compare", "type": "comparison", "title": "味と手間の比べ", "body": null, "image": null, "link": null,
              "data": {"items": [{"name": "コーヒー", "points": ["香りが強い", "すぐ飲める"]}, {"name": "水出しのお茶", "points": ["渋みが少ない", "3時間ほど待つ"]}]}},
-   "focus": "compare", "highlight": ["水出しのお茶"], "deepen_candidates": ["違いを詳しく", "おすすめを1つに絞る"]},
+   "focus": "compare", "highlight": ["水出しのお茶"]},
   {"id": "scene-5", "index": 5, "total": 5, "title": "今日の流れ", "speech": "昼に仕込めば、夕方には飲めます。", "subtitle": null,
    "panel": {"id": "today", "type": "timeline", "title": "今日の流れ", "body": null, "image": null, "link": null,
              "data": {"items": [{"time": "13:00", "text": "茶葉と水を入れて冷蔵庫へ"}, {"time": "16:00", "text": "茶葉を取り出す"}, {"time": "16:05", "text": "飲める"}]}},
-   "focus": "today", "highlight": [2], "deepen_candidates": ["作り方を詳しく"]}
+   "focus": "today", "highlight": [2]}
 ]

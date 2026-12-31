@@ -35,7 +35,7 @@ _PRAISE_RE = re.compile(r"(?:画期的|革新的|斬新|便利|基本的|全体�
 
 def _norm(s: str) -> str:
     s = unicodedata.normalize("NFKC", s).lower()
-    s = s.replace("しくみ", "仕組み").replace("コマンド", "cmd")
+    s = s.replace("しくみ", "仕組み").replace("コマンド", "cmd").replace("コンプリートマークダウン", "cmd")
     return re.sub(r"[\W_]|の", "", _PRAISE_RE.sub("", s))
 
 

@@ -207,11 +207,11 @@ class WhenToPlayTest(unittest.TestCase):
         a.transcribe = lambda wav, c: "今週の予定は？"
         a.interrupt()
         a.handle_audio(b"\x00\x00" * 16000)
-        # 聞き始め → 最初のパネルが開く → 同じパネルで光らせる所が変わる →（考える・次のパネルへ進むのは無音）→ 深掘りの候補
-        self.assertEqual(self.fx.played, ["listen", "open", "mark", "ask"])
+        # 聞き始め → 最初のパネルが開く → 同じパネルで光らせる所が変わる →（考える・次のパネルへ進むのは無音）
+        self.assertEqual(self.fx.played, ["listen", "open", "mark"])
         a.handle_text("閉じて")
         a.handle_text("ありがとう")  # 閉じる・画面のない返事では鳴らさない
-        self.assertEqual(self.fx.played, ["listen", "open", "mark", "ask"])
+        self.assertEqual(self.fx.played, ["listen", "open", "mark"])
 
     def test_presentation_is_mostly_silent(self):
         P = lambda pid, kind, **k: {"id": pid, "type": kind, "title": pid, **k}
@@ -223,7 +223,7 @@ class WhenToPlayTest(unittest.TestCase):
                    {"speech": "3", "panel": P("b", "table", data=table), "highlight": [1]},
                    {"speech": "4", "panel": P("b", "table", data=table), "highlight": [2]},
                    {"speech": "5", "panel": P("c", "text", body="x")}])
-        self.assertEqual(self.fx.played, ["open:left", "tick", "ask"])  # 1枚目の文章は左から
+        self.assertEqual(self.fx.played, ["open:left", "tick"])  # 1枚目の文章は左から
         self.fx.played.clear()
         self.assertTrue(a.pick_panel("b", "right"))  # 自分で選んで移る（右にある窓を押した）
         a.pick_panel("")                    # 全体に戻す

@@ -9,7 +9,7 @@ share_answers = true          # 頭（Groq・Gemini・Claude・Codex）が切り
 
 [present]
 enabled = true               # 説明のパネルを画面に残して並べ、話しているパネルに寄せる（false で1場面ずつ）
-ask = true                   # パネルが2つ以上の説明の終わりに「深掘りしますか？」と聞く
+reuse_days = 30              # 一般的な説明のプレゼンをとっておき、同じ質問には AI を呼ばずに出す日数（0 でやめる）
 
 [self_improve]
 enabled = true               # 頼まれたら Ray が自分のコード（このリポジトリ）を書きかえてよい。コミット・push は確認してから
@@ -42,6 +42,8 @@ model = "sonnet"             # 返事の速さ優先。空なら Claude Code の
 effort = "low"               # 考える量。low / medium / high。空なら既定
 mcp = false                  # true で MCP（Discord・Google Drive など）も読み込む。起動が1秒ほど遅くなる
 timeout = 180
+light = true                 # 道具の要らない質問は、道具なしの軽い Claude に先に聞く（読む量が約4分の1）。要るときだけ深いほうへ
+deep_effort = "high"         # 「じっくり考えて」と言われたとき・軽いほうが必要と見たときの、考える量
 
 [local]
 enabled = false              # ローカル LLM（Ollama）は使わない方針（2026-12-04）。true で前の動き（一次受けをローカル）に戻す
@@ -188,7 +190,7 @@ idle_minutes = 10            # 手が見えないまま、この分たつと止�
 [face]
 enabled = true               # 「顔チェック」で、カメラに顔を映して心拍数を測る（映像は残さず、外にも送らない。数字だけ Cmd の Data/face へ）
 seconds = 45                 # 長くてもここまで（30〜60秒）。顔が10秒続けて映り、脈がはっきり取れたら、そこで終わる
-auto = true                  # 言わなくても、Mac の前に顔が10秒続けて映れば測る（声は出さない。カメラは RayIsland が使う。待つ間はカメラがつく）
+auto = false                 # true なら、言わなくても、Mac の前に顔が10秒続けて映れば測る（声は出さない。カメラは RayIsland が使う。待つ間はカメラがつく）
 every_hours = 3              # 自動で測れたら、この時間は休む（カメラも切る）
 
 [weather]
