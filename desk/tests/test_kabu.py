@@ -66,6 +66,9 @@ class KabuTest(unittest.TestCase):
         every = [n for _, n in NAMES]
         for q in ["株価予測を見せて", "株の予測を教えて", "資産運用を見せて", "資産運用の画面を見せて", "明日の株価はどうなる？", "長く持つなら株の候補は？", "今日の株価の予想をプレゼンして"]:
             self.assertEqual(self.picked(q), every, q)
+        for q in ["株価の予想してみて", "CMDを元に株価を予想して", "株価を予測してみて", "株価の予想をお願いします", "株価を予想してくれない？", "株価どうなると思う？", "過去のデータを使って株価を予想して", "株価の予想できる？"]:
+            self.assertEqual(self.picked(q), every, q)
+        self.assertEqual(self.picked("トヨタの株価を予想してみて"), ["トヨタ自動車"])
         for q in ["トヨタの株価予測を教えて", "トヨタ自動車の株価について教えて", "7203の株価予測", "トヨタの株は長期で持つ候補？", "トヨタの株価を手短に教えて"]:
             self.assertEqual(self.picked(q), ["トヨタ自動車"], q)
         self.assertEqual(self.picked("S&P500の見通しは？"), ["S&P500"])
@@ -73,6 +76,7 @@ class KabuTest(unittest.TestCase):
 
     def test_leaves_other_talk_alone(self):
         for q in ["任天堂の株価予測", "トヨタと任天堂の株価予測", "株価をノートに書いて", "株って何", "株式会社とは", "資産運用の始め方を教えて", "切り株の絵を見せて",
+                  "株価を予想してCmdに保存して", "Cmdに株価の記録を書いて", "任天堂の株価を予想してみて", "株価を予測するアプリを作って", "株価のデータから記事を書いて", "株の勉強をしてみたい",
                   "トヨタの車を教えて", "資産はいくら？", "トヨタの株価予測をメールで送って", "こんにちは", ""]:
             self.assertEqual(self.picked(q), [], q)
 
@@ -94,6 +98,11 @@ class KabuTest(unittest.TestCase):
         got = kabu.scenes("株価予測を見せて")
         self.assertEqual(len(got), 4)
         self.assertEqual(got[3][1], ["1年以上持つなら、候補に入るのはソニーグループです。"])
+
+    def test_tells_where_the_prices_come_from_when_asked_for_cmd(self):
+        said = "".join(kabu.scenes("CMDを元に株価を予想して")[0][1])
+        self.assertIn("Cmd に株価の記録はない", said)
+        self.assertNotIn("Cmd", "".join(kabu.scenes("株価の予想してみて")[0][1]))
 
     def test_says_it_may_be_wrong(self):
         for q in ["株価予測を見せて", "トヨタの株価予測を教えて", "長く持つなら株の候補は？", "トヨタの株は長期でどう？"]:
