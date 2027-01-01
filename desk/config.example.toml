@@ -77,6 +77,7 @@ voice_max_tiers = 2          # 声の即答で試す段の数（Gemini を含む
 chat_timeout = 10            # チャット（RayChat）のとき、1段で返事が始まるまで待つ秒数。チャットは段をぜんぶ試す
 timeout = 4                  # 1段ごとに、返事が始まるまで待つ秒数
 first = ["groq"]             # Gemini より先に試す段（速い）。[] で Gemini が先
+cmd_first = ["cloudflare"]   # Cmd の記録を渡す質問で、先に聞く段（学習に使わない段の中で）。Groq を先にするなら ["groq"]
 facts = true                 # 「〇〇について」「〇〇とは」の前に、ウィキペディアを読む（約0.6秒）。出すのは名前だけで、ノートと同じ名前では引かない
 health_outside = false       # 体調の記録を無料枠に渡さない（2026-12-04 決定）
 # 段を変えるときは、[[free.tiers]] を全部書く（書くと既定の段の並びと置きかわる）。鍵は環境変数に入れる
@@ -88,7 +89,8 @@ health_outside = false       # 体調の記録を無料枠に渡さない（2026
 # daily_limit = 900            # 無料枠より少し手前で止める。0 は「不明」（上限のエラーで止める）
 # reset_hour = 9               # 枠が日本時間の何時に戻るか
 # body = { reasoning_effort = "low" }   # 段ごとに足して送るもの
-# no_training = false         # 送った文を学習に使わないと確かめた段だけ true。true の段には、悩み・身近な人などの話も渡す
+# tpm = 8000                   # 1分あたりのトークンの上限。Cmd の記録がこれに入りきらなければ、送らずに次の段へ
+# no_training = true          # 送った文を学習に使わないと確かめた段だけ true。true の段には、Cmd の記録や、悩み・身近な人などの話も渡す
 #                              # （書かなければ false。Mistral は管理画面で学習を切ったら、OpenRouter は「学習する会社に送らない」にしたら true）
 #
 # [[free.tiers]]

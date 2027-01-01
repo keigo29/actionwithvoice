@@ -245,6 +245,8 @@ def git_tools(dirs: list[Path]) -> list[str]:
 def extra_dirs(cfg: dict) -> list[Path]:
     """Cmd と Ray のほかに書き込んでよい PC のフォルダ。既定はデスクトップとダウンロード"""
     out: list[Path] = []
+    if not cfg.get("files", {}).get("enabled", True):
+        return out  # 書きこみの試験（writebench.py）では、写しのほかに書かせない
     defaults = ["~/Desktop", "~/Downloads"]
     for d in defaults + (cfg.get("files", {}).get("dirs", []) or []):
         p = Path(d).expanduser().resolve()

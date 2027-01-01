@@ -21,6 +21,14 @@ def cfg():
     return c
 
 
+def training(c, *names):
+    """names の段を「学習に使う段」にする。学習しうる段の代表として groq を使うテストのため（既定では groq は学習しない段）"""
+    for t in c["free"]["tiers"]:
+        if t["name"] in names:
+            t["no_training"] = False
+    return c
+
+
 def oai(*pieces):
     """OpenAI 互換の流れ（SSE）"""
     lines = [b"data: " + json.dumps({"choices": [{"delta": {"content": p}}]}).encode() for p in pieces]
@@ -177,7 +185,7 @@ class RouteTest(unittest.TestCase):
 
     def test_gemini_handoff_goes_straight_to_claude(self):
         http = FakeHttp({"groq": [["ここには来ません。"]]})
-        h, claude = hybrid(FakeGeminiHttp([["@クロード"]]), http, c=self.gemini_first())
+        h, claude = hybrid(FakeGeminiHttp([["@クロード"]]), http, c=training(self.gemini_first(), "groq"))
         res = h.ask("フランスの首都は？", lambda t: None)
         self.assertEqual(res.by, "claude")
         self.assertEqual(http.calls, [])
@@ -240,11 +248,11 @@ class RouteTest(unittest.TestCase):
         self.assertNotIn("python", headers["user-agent"].lower())
 
     # 2026-12-21 決定：線引きは「無料か」ではなく「学習に使うか」。持ち主の記録は、学習に使わない段（既定は cloudflare）には渡してよい。
-    # 学習に使う段（Gemini・Groq など）には、これまでどおり渡さない
+    # 学習に使う段（Gemini など。ここでは groq を学習に使う段の役にする）には、これまでどおり渡さない
     def test_health_never_reaches_training_tiers(self):
         gem = FakeGeminiHttp([["来ません。"]])
         http = FakeHttp({"groq": [["来ません。"]], "cloudflare": [["体重は横ばいです。"], ["体重は横ばいです。"]]})
-        h, claude = hybrid(gem, http)
+        h, claude = hybrid(gem, http, c=training(cfg(), "groq"))
         res = h.ask("最近の体重どう？", lambda t: None)
         self.assertIn(res.by, ("cloudflare", "claude"))
         self.assertEqual(gem.bodies, [])
@@ -252,7 +260,7 @@ class RouteTest(unittest.TestCase):
 
     def test_private_data_never_reaches_training_tiers(self):
         http = FakeHttp({"groq": [["来ません。"]], "cloudflare": [["記録には見当たりません。"]] * 6})
-        h, claude = hybrid(FakeGeminiHttp([["来ません。"]]), http)
+        h, claude = hybrid(FakeGeminiHttp([["来ません。"]]), http, c=training(cfg(), "groq"))
         for q in ["今日の予定は？", "口座の残高", "仕事の資料"]:
             self.assertIn(h.ask(q, lambda t: None).by, ("cloudflare", "claude"), q)
         self.assertEqual({c[0] for c in http.calls} - {"cloudflare"}, set())

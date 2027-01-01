@@ -892,6 +892,11 @@ def main(argv=None) -> int:
     p.add_argument("--save", metavar="NAME", help="--hands-look：試験の場面として ~/.ray/hands/bench/NAME.json に保存する")
     p.add_argument("--request", metavar="TEXT", help="--hands-look --save：場面の頼み（あとでファイルに書いてもよい）")
     p.add_argument("--hands-bench", action="store_true", help="Ray の手：保存した場面で AI を比べる（正解・時間・量）")
+    p.add_argument("--write-bench", nargs="*", metavar="AI",
+                   help="Cmd への書きこみの試験：写しの Cmd で、どの AI に書かせてよいかを比べる（ray・codex・claude・tier:groq など）")
+    p.add_argument("--level", choices=["add", "edit", "delete", "ask", "none"], help="--write-bench：この種類の問題だけ")
+    p.add_argument("--repeat", type=int, default=1, metavar="N", help="--write-bench：同じ問題を N 回ずつ")
+    p.add_argument("--fresh", action="store_true", help="--write-bench：続きからではなく、はじめから流す")
     p.add_argument("--sync-workstation", metavar="DIR", help="Workstation のチェックアウトから、図を描く部分を写し直す")
     p.add_argument("--server", action="store_true", help="サーバーの Ray として動く（マイク・スピーカーを使わず、iPhone の画面から使う）")
     a = p.parse_args(argv)
@@ -926,6 +931,9 @@ def main(argv=None) -> int:
     if a.hands_look or a.hands_bench:
         from . import hands
         return hands.cli(cfg, a)
+    if a.write_bench is not None:
+        from . import writebench
+        return writebench.cli(cfg, a)
     if a.kaggle:
         from . import kagglerun
         return kagglerun.main(cfg, a.kaggle)

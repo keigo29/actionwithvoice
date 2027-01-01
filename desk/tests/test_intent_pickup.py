@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from ray import intent
-from tests.test_freetier import FakeGeminiHttp, FakeHttp, cfg
+from tests.test_freetier import FakeGeminiHttp, FakeHttp, cfg, training
 from tests.test_owner_gate import hybrid
 
 MONEY_Q = "スタバ代そろそろやばい？"   # ルールでは決まらない（お金の言葉が入っていない）
@@ -25,7 +25,7 @@ class Base(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         path = Path(self.tmp.name) / "model.json"
         tiny_model().save(path)
-        self.c = cfg()
+        self.c = training(cfg(), "groq")  # groq は「学習しうる段」の役
         self.c["intent"] = {"enabled": True, "use": True, "model": str(path), "min_p": 0.85, "search": True}
 
 

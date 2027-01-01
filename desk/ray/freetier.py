@@ -68,6 +68,13 @@ def retry_after(e: urllib.error.HTTPError) -> float | None:
         return None
 
 
+def tokens(messages: list[dict]) -> int:
+    """だいたいのトークンの数（多めに見積もる）：英数字は4字で1、日本語は1字で0.8"""
+    text = "".join(m["content"] for m in messages)
+    ascii_ = sum(ch < "\x80" for ch in text)
+    return int(ascii_ / 4 + (len(text) - ascii_) * 0.8)
+
+
 class FreeTierBrain:
     """OpenAI 互換の chat/completions を、段の順に試す。答えた段の名前は last_by に残す"""
 
@@ -126,8 +133,10 @@ class FreeTierBrain:
         return not st["exhausted"] and not (limit and st["count"] >= limit)
 
     def no_training(self) -> list[str]:
-        """送った文を学習に使わないと確かめた段の名前（[free] tiers の no_training = true）"""
-        return [t["name"] for t in self.tiers() if t.get("no_training") is True]
+        """送った文を学習に使わないと確かめた段の名前（[free] tiers の no_training = true）。試す順（[free] cmd_first が先）"""
+        first = self.c.get("cmd_first", [])
+        names = [t["name"] for t in self.tiers() if t.get("no_training") is True]
+        return sorted(names, key=lambda n: first.index(n) if n in first else len(first))  # 同じ順位なら、段の並びのまま
 
     def available(self) -> list[dict]:
         self._load()  # 別に動いている Ray（iPhone 用）が使った分も数える
@@ -202,12 +211,14 @@ class FreeTierBrain:
         messages.append({"role": "user", "content": text})
         tiers = [t for t in self.available()
                  if (only is None or t["name"] in only) and (skip is None or t["name"] not in skip)]
+        if only is not None:
+            tiers.sort(key=lambda t: list(only).index(t["name"]))  # 渡された順に試す
         for tier in tiers[: max_tiers if max_tiers is not None else None]:
             if cut is not None and cut.is_set():
                 break
             progress.step(f"{tier['name'].capitalize()} に聞いています")
             sent = messages
-            if tier.get("strict", tier["name"] == "groq"):
+            if tier.get("strict", tier["name"] == "groq") and not data:  # 記録を渡したときは「記録を1つも持っていない」が逆になる
                 sent = [{"role": "system", "content": messages[0]["content"] + STRICT_RULES}] + messages[1:]
             if explain and facts != wiki.NONE:
                 sent = [{"role": "system", "content": sent[0]["content"] + for_chat(EXPLAIN_RULES)}] + sent[1:]
@@ -227,6 +238,11 @@ class FreeTierBrain:
                     # 記録が長いと、考えるだけで字数を使い切り、答えが空になった（2026-12-31：家計2か月分で15〜22秒かけて何も出なかった）
                     tier["body"] = {"reasoning_effort": "low", **tier.get("body", {})}
                     tier["max_tokens"] = max(2048, tier.get("max_tokens", 1024))
+            if data and tier.get("tpm") and tokens(sent) + tier.get("max_tokens", 1024) > tier["tpm"]:
+                # 1分あたりの上限に入りきらない：記録を切って渡すと、足りないまま答えてしまう。送らずに次へ
+                print(f"{tier['name']} には記録が長すぎるので、次に回します")
+                self.tried.append({"name": tier["name"], "result": "too_long"})
+                continue
             answer = self._run(tier, sent, on_text, timeout, title)
             rest = self.rest.get(tier["name"])
             left = (rest - self.now()).total_seconds() if self._last_result == "limit" and rest else 0
@@ -344,8 +360,8 @@ class FreeTierBrain:
 
     def plain(self, prompt: str, max_tokens: int = 700, timeout: float = 6, tiers: int = 2) -> str:
         """会話ではない短い頼み（値の読み取りなど）を、学習に使わない段だけに聞く。答えられなければ空"""
-        ok = set(self.no_training())
-        for tier in [t for t in self.available() if t["name"] in ok][:tiers]:
+        ok = self.no_training()
+        for tier in sorted((t for t in self.available() if t["name"] in ok), key=lambda t: ok.index(t["name"]))[:tiers]:
             body = {"model": tier.get("cmd_model") or tier["model"], "messages": [{"role": "user", "content": prompt}],
                     "temperature": 0, "max_tokens": max_tokens, **tier.get("body", {})}
             if "gpt-oss" in body["model"]:

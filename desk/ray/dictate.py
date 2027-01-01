@@ -472,8 +472,8 @@ class Dictator:
     def chat(self, prompt: str, max_tokens: int) -> str:
         if self.free is None:
             return ""
-        ok = set(self.free.no_training())
-        for tier in [t for t in self.free.available() if t["name"] in ok]:
+        ok = self.free.no_training()
+        for tier in sorted((t for t in self.free.available() if t["name"] in ok), key=lambda t: ok.index(t["name"])):
             body = {"model": tier["model"], "messages": [{"role": "user", "content": prompt}], "temperature": 0,
                     "max_tokens": max_tokens, **tier.get("body", {})}
             req = urllib.request.Request(self.free.url(tier), json.dumps(body).encode(), headers={
