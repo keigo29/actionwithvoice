@@ -1,4 +1,8 @@
-"""株の予測のプレゼン（「株価予測を見せて」）。invest_golden.json は、元のアプリ（keigo29/kabuka）のコードに架空の株価を入れて出した答え"""
+"""株の予測のプレゼン（「株価予測を見せて」）。
+
+invest_golden.json（DataStore の tests/unit/invest-golden.json と同じ）：架空の株価と、その答え。
+want は元のアプリ（keigo29/kabuka）の答え（合図・重み・点数は今も同じ）、now は変えたあとの式の答え
+"""
 import json
 import unittest
 from pathlib import Path
@@ -17,7 +21,7 @@ def fake_get(name):
     if name == "index.json":
         return INDEX
     i = int(name[0])
-    return {**{k: v for k, v in GOLD[i].items() if k != "want"}, "code": NAMES[i][0], "name": NAMES[i][1]}
+    return {**{k: v for k, v in GOLD[i].items() if k not in ("want", "now")}, "code": NAMES[i][0], "name": NAMES[i][1]}
 
 
 class KabuTest(unittest.TestCase):
@@ -28,17 +32,32 @@ class KabuTest(unittest.TestCase):
         self.get = p.start()
         self.addCleanup(p.stop)
 
-    def test_same_answers_as_the_original_app(self):
+    def test_same_answers_as_md_workstation(self):
         for g in GOLD:
             s = kabu.Stock(g)
             for h in (1, 5):
-                p, w = s.predict(h), g["want"][f"h{h}"]
+                p, w, now = s.predict(h), g["want"][f"h{h}"], g["now"][f"h{h}"]
                 self.assertEqual({k: p[k] for k in ("w", "score", "max", "sig")}, {k: w[k] for k in ("w", "score", "max", "sig")}, (g["name"], h))
-                self.assertEqual([p["test"][k] for k in ("w", "total", "taken")], [w["test"][k] for k in ("w", "total", "taken")])
-                self.assertAlmostEqual(p["test"]["acc"], w["test"]["acc"])
-                self.assertAlmostEqual(p["test"]["base"], w["test"]["base"])
-            lt, w = s.long_term(), g["want"]["long"]
-            self.assertEqual([lt[k] for k in ("score", "max", "judge", "sig")], [w[k] for k in ("score", "max", "judge", "sig")])
+                self.assertEqual([p["test"][k] for k in ("w", "total")], [w["test"][k] for k in ("w", "total")])
+                self.assertEqual([p["judge"], p["test"]["taken"]], [now["judge"], now["taken"]])
+                self.assertAlmostEqual(p["test"]["acc"], now["acc"])
+                self.assertAlmostEqual(p["test"]["base"], now["base"])
+            lt, now = s.long_term(), g["now"]["long"]
+            self.assertEqual(lt["sig"], g["want"]["long"]["sig"])
+            self.assertEqual([lt[k] for k in ("score", "max", "judge")], [now[k] for k in ("score", "max", "judge")])
+
+    def test_weak_score_is_not_called(self):
+        self.assertEqual([kabu._call(*x) for x in [(1, 5), (2, 5), (3, 5), (-3, 5), (2, 4), (-1, 4), (0, 3)]], [0, 0, 1, -1, 1, 0, 0])
+
+    def test_index_only_tells_the_trend(self):
+        first = kabu.scenes("S&P500の株は長期でどう？")[0]
+        self.assertIn("流れは下向き", first[0])
+        self.assertNotIn("候補", first[0])
+        every = "".join(line for line, _ in kabu.scenes("株価予測を見せて"))
+        self.assertIn("S&P500：下向き", every)
+
+    def test_few_called_days_are_not_compared(self):
+        self.assertIn("過去に予測を出せた日が少ない", "".join(kabu.scenes("トヨタの来週の株価予測")[0][1]))
 
     def picked(self, q):
         return [r["name"] for r in (kabu.wants(q) and kabu.pick(q, INDEX["stocks"])) or []]
@@ -58,8 +77,8 @@ class KabuTest(unittest.TestCase):
             self.assertEqual(self.picked(q), [], q)
 
     def test_every_scene_can_be_shown(self):
-        for q, n in [("株価予測を見せて", 3), ("トヨタの株価予測を教えて", 4), ("トヨタの株価は？", 1), ("トヨタの株価予測を手短に教えて", 1),
-                     ("トヨタの来週の株価予測", 4), ("S&P500の株は長期でどう？", 3), ("長く持つなら株の候補は？", 2)]:
+        for q, n in [("株価予測を見せて", 4), ("トヨタの株価予測を教えて", 4), ("トヨタの株価は？", 1), ("トヨタの株価予測を手短に教えて", 1),
+                     ("トヨタの来週の株価予測", 4), ("S&P500の株は長期でどう？", 2), ("長く持つなら株の候補は？", 2)]:
             got = kabu.scenes(q)
             self.assertEqual(len(got), n, q)
             deck_ = scenes.parse("\n".join(line + "\n" + "".join(said) for line, said in got))
