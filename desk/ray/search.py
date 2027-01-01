@@ -132,9 +132,25 @@ KEY_ENV = {"tavily": "TAVILY_API_KEY"}
 # 公式の確かめ（2026-12-07 決定：検索は正確さを優先し、公式のページで確かめてから答える）
 VERIFY_RULES = """- 一次情報（公式サイト・運営元・メーカー・役所・学校など、その事の持ち主のページ）に書いてあることを正とする。まとめ・口コミ・個人のページ・ニュースは、一次情報を補うときだけ使う
 - 金額・期限・日付・営業時間・条件・数量など、間違えると行動が変わることは、【公式】のページの本文に書いてあるときだけ言い切る。【公式】に無ければ「公式のページでは確かめられませんでした」と添えて、どこのページの話かを言う
-- 公式で確かめた答えには「公式サイトによると」のように、確かめたことが分かる言い方をする
+{say}
 - ページどうしで食い違うときは、【公式】と、日付の新しいほうを正とし、食い違っていることも短く言う
 - ページの日付（掲載日・更新日）が分かるときは見る。古いページ（1年より前）の情報は、そう言う"""
+
+SAY_OFFICIAL = "- 【公式】のページで確かめたことには「公式サイトによると」のように、確かめたことが分かる言い方をする。【公式ではない】ページだけに書いてあることには、この言い方をしない"
+SAY_NOT_OFFICIAL = "- 今回の検索結果に【公式】のページは無い。「公式サイトによると」「公式の発表では」とは言わない。出どころを言うときは「〇〇（サイトの名前）の記事によると」「調べたページによると」と言う"
+
+# 公式のページが無いのに、公式で確かめたと言うところ（2027-01-01：note の記事などだけで「公式サイトによると」と話した）。
+# 「公式のページでは確かめられませんでした」「詳しくは公式サイトで確認してください」は正しいので、さわらない
+_OFFICIAL_NAME = r"(?:[^\s、。，．,.はがをにで「」『』（）()\"\\{}\[\]:]{1,20}の)?公式(?:の)?(?:ウェブサイト|webサイト|ホームページ|サイト|ページ|hp|アプリ|ブログ|情報|発表|資料|案内)?(?:の(?:情報|発表|案内|ページ|記載|説明))?"
+_CLAIM_RE = re.compile(
+    _OFFICIAL_NAME + r"(?P<by>に(?:よると|よれば|よりますと)|を(?:見る|確認する|確認した|調べた)(?:と|ところ)|で(?:確認した|確かめた|調べた)ところ)"
+    r"|" + _OFFICIAL_NAME + r"(?P<at>に(?:は|も)?|で(?:は|も)?)(?=[^。\n]*(?:書いて|書かれて|載って|記載|掲載|発表|公表|案内され|紹介され|とのこと|となって|になって|とされて|です|ます))(?![^。\n]*(?:ません|ない|なかっ|ください|確認(?:し|を)|確かめ))", re.I)
+
+
+def unclaim(text: str) -> str:
+    """公式のページが無いときの答えから、「公式サイトによると」を「調べたページによると」に直す"""
+    return _CLAIM_RE.sub(lambda m: "調べたページ" + (m["by"] or m["at"]), text)
+
 
 # 公式とみなすドメイン（役所・学校など）と、公式ではないとみなすサイト（まとめ・口コミ・個人・SNS）
 OFFICIAL_TLDS = (".go.jp", ".lg.jp", ".ac.jp", ".ed.jp", ".gov", ".edu", ".mil", ".int")
@@ -273,7 +289,8 @@ class SearchBrain:
             return Found(log=log)
         self.previous = query
         from .local import for_chat
-        verify = VERIFY_RULES if self.c.get("verify", True) else ""
+        official = any(r["official"] for r in log["results"])
+        verify = VERIFY_RULES.format(say=SAY_OFFICIAL if official else SAY_NOT_OFFICIAL) if self.c.get("verify", True) else ""
         if shop_open:
             verify, body = hours.rules(view), hours.results_text(results, view, place=hours.place_of(query))
         else:
@@ -285,6 +302,8 @@ class SearchBrain:
         out, held = on_text, []
         if shop_open:
             on_text = held.append  # 「分かりませんでした」なら話さずに Claude へ回すので、答えがそろってから話す
+        if not official:  # 指示しても言うことがあるので、話す前にも直す
+            on_text = lambda piece, say=on_text: say(unclaim(piece))  # noqa: E731
         sources = [{"title": r["title"] or r["site"], "url": r["url"], "site": r["site"], "official": bool(r.get("official"))}
                    for r in results[: self.cfg["gemini"].get("max_sources", 5)]]
         # 要約：Gemini 無料枠。だめなら Claude
@@ -386,6 +405,8 @@ class SearchBrain:
             answer = hours.clean(answer)
             for piece in held:
                 on_text(hours.clean(piece))
+        if not any(s["official"] for s in log["results"]):
+            answer = unclaim(answer)
         on_text(_panel(sources))  # 調べたページの一覧を画面に出す（読み上げはしない）
         log.update(route=f"{log['provider']}+{by}", answer=answer)
         return Found(answer=answer, by=by, log=log)
