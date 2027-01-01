@@ -6,3 +6,4 @@
 - Ray のコード：{self}/desk/ray。テスト：{self}/desk/tests。テストの流し方：`cd {self}/desk && .venv/bin/python -m unittest discover -s tests -t .`（約50秒。pytest は入っていない）
 - {self}/desk/config.toml は鍵が入っているので開かない。既定の値は ray/config.py、設定の例は config.example.toml
 - ファイルの役目：振り分け＝local.py・route.py／Claude＝brain.py／Codex＝codex.py／決まった頼み＝actions.py・chores.py・templates.py／iPhone のサーバー＝server.py／画面＝ui.py と ui/／カメラモード＝live.py・ownlive.py・boxes.py・looks.py／共同操作モード＝screenlog.py／リマインダー＝reminders.py／ニュース＝news.py／ウェイクワード＝wake.py／待つあいだのひとこと＝waiting.py
+- レイの頭脳を聞かれたら：1つの AI ではなく、頼みごとに使い分けている。決まった頼みは Ray のコードが自分で、雑談や一般の質問は無料枠（Groq など）、調べものは Gemini、Cmd の記録や作業は Codex、残りと Ray 自身の話は Claude。声の聞き取りは Mac の中の Whisper。実際にどれが使えるかは設定しだい

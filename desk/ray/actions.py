@@ -303,6 +303,24 @@ class Actions:
                 left = max(1, round(store.left_sec(it, now)))
                 parts.append(f"{it['what'] + 'は、' if it.get('what') else ''}あと{reminders.say_dur(left)}{'（一時停止中）' if it.get('paused') else ''}")
             return Done("、".join(parts) + "です。", {"op": "ask", "count": len(up)})
+        if s["op"] == "alarms":  # 「21時50分にアラーム、明日のアラームはキャンセル」
+            done = [self._timer(x) for x in s["steps"]]
+            return Done("".join(d.text for d in done), {"op": "alarms", "steps": [d.log for d in done]})
+        if s["op"] == "cancel_clock":  # 時刻のアラームだけを止める（動いているタイマーには触らない）
+            hit = []
+            for it in store.upcoming(now, "timer"):
+                at = dt.datetime.fromisoformat(it["at"])
+                if (it.get("clock") and ("day" not in s or (at.date() - now.date()).days == s["day"])
+                        and ("hour" not in s or (at.minute == s["minute"] and at.hour in {s["hour"], (s["hour"] + 12) % 24}))):
+                    hit.append((it["id"], reminders.say_when(at, now)))
+            if not hit:
+                return Done("そのアラームは、かかっていません。", {"op": "cancel_clock", "count": 0})
+            names = "と、".join(n for _, n in hit)
+            if len(hit) > 1 and not s.get("all"):  # どれのことか分からないまま、まとめて消さない
+                return Done(f"アラームは、{names}があります。時刻をつけて、もう一度言ってください。", {"op": "cancel_clock", "count": 0})
+            for rid, _ in hit:
+                store.cancel_one(rid)
+            return Done(f"{names}のアラームを止めました。", {"op": "cancel_clock", "count": len(hit)})
         if s["op"] == "clock":  # 時刻のアラーム：次のその時刻に鳴らす（青い表示）
             base = now.replace(hour=int(s["hour"]), minute=int(s["minute"]), second=0, microsecond=0)
             when = base + dt.timedelta(days=s["day"]) if "day" in s else (base if base > now else base + dt.timedelta(days=1))
@@ -465,6 +483,8 @@ class Actions:
             return None  # 取れなければ AI に任せる
         hours = w["hours"]
         daytime = [h for h in hours if "06:00" <= h["time"] <= "21:00"] or hours
+        if day == now.date():  # 今日は、これからの空を言う（2026-12-31：雨の夕方に「晴れ、雨の確率97%」と答えた）
+            daytime = [h for h in hours if h["time"] >= f"{now.hour:02d}:00"] or hours[-1:]
         skies = [h["sky"] for h in daytime if h["sky"]]
         sky = max(set(skies), key=skies.count) if skies else ""
         label = say_day(day, now.date())

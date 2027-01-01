@@ -290,7 +290,7 @@ def weather(text: str, root: Path, now: datetime) -> Template | None:
     if len(t) > _DATA_MAX or not _WEATHER_W.search(t) or _HOWTO.search(t) or _SCHED.search(t) or "来週" in t:
         return None
     span = 3 if re.search(r"数日|3日|三日", t) else 7 if _WEATHER_SPAN.search(t) else 1
-    if not (_ASKING.search(t) or re.search(r"やむ|止む|降る|降り|いる\b|要る", t)):
+    if not (_ASKING.search(t) or re.search(r"やむ|止む|降る|降り|いる\b|要る|いつまで|何時まで", t)):
         return None
     days = [] if span > 1 else _dates(t, now)
     if len(days) > 1:
@@ -298,7 +298,7 @@ def weather(text: str, root: Path, now: datetime) -> Template | None:
     day = days[0] if days else now.date()
     if not 0 <= (day - now.date()).days <= 6:
         return None  # 予報が無い日は AI に任せる
-    stop = bool(re.search(r"やむ|止む|あがる|上がる", t))
+    stop = bool(re.search(r"やむ|止む|あがる|上がる|いつまで|何時まで", t)) and not re.search(r"雪|風|暑|寒", t)
     return Template("weather", "\n".join([HEADER, "作業：天気を答える（Ray が自分で取る）", f"対象の日：{_day(day)}"]),
                     {"date": day.isoformat(), "stop": stop, "days": span})
 
@@ -393,7 +393,7 @@ def timer(text: str, root: Path, now: datetime) -> Template | None:
     got = reminders.parse_timer(text)
     if not got:
         return None
-    what = {"set": f"{reminders.say_dur(got.get('seconds', 0))}のタイマーを始める", "clock": f"{got.get('hour')}時{got.get('minute')}分のアラームをかける", "cancel": "タイマーを止める", "restart": f"タイマーを止めて、{reminders.say_dur(got.get('seconds', 0))}で始め直す", "ask": "タイマーの残りを答える",
+    what = {"set": f"{reminders.say_dur(got.get('seconds', 0))}のタイマーを始める", "clock": f"{got.get('hour')}時{got.get('minute')}分のアラームをかける", "cancel": "タイマーを止める", "cancel_clock": "アラームを止める", "alarms": "アラームを止めて、かけ直す", "restart": f"タイマーを止めて、{reminders.say_dur(got.get('seconds', 0))}で始め直す", "ask": "タイマーの残りを答える",
             "pause": "タイマーを一時停止する", "resume": "タイマーを再開する"}[got["op"]]
     prompt = "\n".join([HEADER, f"作業：{what}（Ray が自分で動かす。Cmd のファイルは変えない）", "終わったら、短く言い返す。"])
     return Template("timer", prompt, got)
