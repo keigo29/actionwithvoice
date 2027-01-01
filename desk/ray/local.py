@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import facecheck, facts, hours, intent, mail, news, pcops, progress, quickweb, recall, records, replay, screenlog, script, sushida, visuals, waiting
+from . import facecheck, facts, hours, intent, kabu, mail, news, pcops, progress, quickweb, recall, records, replay, screenlog, script, sushida, visuals, waiting
 from .brain import BRIEF_RULES, LITE_MULTI, PRESENT_ASK, PRESENT_RULES, SCREEN_LITE, Result, classify_reply
 from .brain import self_dir
 from .codex import CodexBrain, is_limit
@@ -1095,7 +1095,7 @@ class HybridBrain:
     # ------------------------------------------------------------ 振り分け（段の表）
     # ask() は、下の STAGES を上から順に試すだけ。段は答え（Result）か None（次の段へ）を返す。
     # 段ごとに「受ける条件・渡してよいやり取り・だめなら次」を、その段の関数の先頭に書く（2026-12-12 に ask() を分けた）
-    STAGES = ("_stage_sushida", "_stage_mail", "_stage_screen", "_stage_browser", "_stage_photo", "_stage_pick", "_stage_money_report", "_stage_script", "_stage_replay", "_stage_explain", "_stage_code", "_stage_codex_continue", "_stage_light",
+    STAGES = ("_stage_sushida", "_stage_mail", "_stage_screen", "_stage_kabu", "_stage_browser", "_stage_photo", "_stage_pick", "_stage_money_report", "_stage_script", "_stage_replay", "_stage_explain", "_stage_code", "_stage_codex_continue", "_stage_light",
               "_stage_safe_cmd", "_stage_codex_cmd", "_stage_claude_resting")
 
     def ask(self, text: str, on_text: Callable[[str], None], session_id: str | None = None,
@@ -1303,6 +1303,22 @@ class HybridBrain:
             if res:
                 return res
         return None
+
+    def _stage_kabu(self, t: "Turn") -> Result | None:
+        """株の予測（kabu.py）：公開されている株価を読んで Ray が計算し、場面を組む。聞かれた文は外へ出さない（AI も使わない）。
+        「見せて」をウェブの頼みと取り違えないように、ブラウザの段より前に置く"""
+        if t.confirmed or t.reply or t.pick not in ("", "auto") or not kabu.wants(t.text):
+            return None
+        progress.step("株価を読んでいます")
+        try:
+            scenes = kabu.scenes(t.text)
+        except Exception as e:  # noqa: BLE001 計算できなければ、ふつうの経路で答える
+            print(f"株の予測を組めませんでした：{type(e).__name__}：{e}")
+            return None
+        if not scenes:
+            return None
+        print("（Ray が計算して答えました：株の予測）")
+        return self._play_scenes(t, scenes, "kabu")
 
     def _stage_browser(self, t: "Turn") -> Result | None:
         """ブラウザの頼み：まず Codex（Cmd）に道具を載せて試す。だめなら Claude（Claude の使用量を節約するため。2026-12-15 決定）
