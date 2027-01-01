@@ -16,7 +16,7 @@ import re
 from . import alarm as alarm_mod
 from . import actions, deck as decks, facecheck, intent, progress, cmdlog, guard, live, routine, scenes, screenlog, shots, speech, stt, visuals, waiting
 from .audio import MIN_SEC, duration, save_wav
-from . import bodylog, brain as brain_mod, route, templates
+from . import bodylog, brain as brain_mod, jot, route, templates
 from .rewrite import tidy
 from .brain import RESET_RE, Result, classify_reply, confirmed_note, describe_denied, is_confirm, needs_ok
 
@@ -213,6 +213,7 @@ class Assistant:
         self.expect: tuple[str, float] | None = None  # Ray から聞いたことへの答えを待っている（mood / sleep, 締め切り）
         self.mood_retry = False  # 気分を、もう1回聞き直したか
         self.guess: dict | None = None  # 「気分は4でよいですか？」と聞いている、体の記録の読み取り（bodylog.py）
+        self.jotting: dict | None = None  # 予定・メモの頼みで、聞き返している途中（jot.py）{"text", "asked", "items", "asks"}
         self.driver = None    # 操作モードの係（drive.Driver）。机の Ray だけ
         self.dictator = None  # 声で書く係（dictate.Dictator）。机の Ray だけ
         self.live = None  # カメラモードの係（live.LiveDesk）。画面があるときだけ
@@ -554,6 +555,46 @@ class Assistant:
         self._expect("guess")
         return ask
 
+    def _jot_turn(self, question: str, waiting: bool):
+        """予定・その日のメモを足す頼み：無料枠の AI が言葉を分け、Ray が書く（jot.py）
+        書けたら Done、聞き返したらその文、受け持ちの外なら None（ふつうの流れへ）"""
+        if not self.cfg.get("actions", {}).get("jot", True):
+            return None
+        st, self.jotting = (self.jotting if waiting else None), None
+        now = self.actions.now()
+        new = jot.wanted(question) and not templates.match(tidy(question), self.cfg["cmd_dir"], now)
+        if st and not new:
+            reply = classify_reply(question)
+            if reply == "yes" and st["items"]:
+                return self.actions.jot(st["items"])
+            if reply == "no" and len(question) <= 12:  # 「いや、16時」は言い直し
+                if not re.search(r"\d", question):
+                    return self._local(question, "やめておきますね")
+            if len(question) > jot.MAX_CHARS or not jot.may_send(question) or templates.match(tidy(question), self.cfg["cmd_dir"], now):
+                return None
+        elif not new:
+            return None
+        else:
+            st = None
+        self.hub.set(state="thinking", question=question, text="読み取っています…")
+        free = getattr(self.brain, "free", None)
+        got = jot.read(free, question, now, st["text"] if st else "", st["asked"] if st else "")
+        if not got or got["type"] == "pass":
+            return None
+        print(f"（予定・メモとして読み取りました：{json.dumps(got, ensure_ascii=False)}）")
+        if got["type"] == "write" and got["sure"]:
+            return self.actions.jot(got["items"])
+        if got["type"] == "ask" and not st and self.last_by in WORK_BY and self.clock() - self.last < self._keep_sec():
+            return None  # Codex・Claude との話の続き：足りないものは、前の話にあるかもしれない
+        if st and st["asks"] >= jot.MAX_ASKS:
+            return self._local(question, jot.SORRY)
+        ask = got["text"] if got["type"] == "ask" else f"{jot.say(got['items'], now.date())}でよいですか？"
+        self.jotting = {"text": f"{st['text']}\n{question}" if st else question, "asked": ask, "items": got.get("items"),
+                        "asks": (st["asks"] if st else 0) + 1}
+        self._local(question, ask)
+        self._expect("jot")
+        return ask
+
     def _cannot_do(self, res) -> bool:
         """答えた頭が、何も操作できない立場だったか（道具のない無料枠・Gemini・ローカル、読むだけで動かした Codex）"""
         by = getattr(res, "by", "") or ""
@@ -674,13 +715,14 @@ class Assistant:
             self.log(self.cfg, question, "（カメラモードを始めました）", extra={"brain": "gemini-live"})
             return self.live.start(question)  # 振り分けを通さず、画面が Gemini Live につなぐ
         body = None  # 体の記録を、ここで書けたとき
+        waiting_kind = ""
         if not self.awaiting_confirm and self.actions.enabled:
             waiting_kind = self.expect[0] if self.expect and self.clock() <= self.expect[1] else ""
             phrase = self._answer_expected(question) if self.expect else None
             if phrase:
                 print(f"（聞いたことへの答えとして記録します：{phrase}）")
                 question = phrase  # 下の「決まった頼みごと」で記録する（書けなければ Claude へ）
-            else:
+            elif waiting_kind != "jot":  # 予定を聞き返した答えの「3時」を、体の記録の言い直しと取り違えない
                 body = self._body_turn(question, waiting_kind)
                 if isinstance(body, str):
                     return body
@@ -716,6 +758,10 @@ class Assistant:
         from . import local
         if not self.awaiting_confirm and self.deck and self.hub.state.get("scene") and not local.chatting() and decks.BACK_RE.match(question):
             return self._to_talk(question)
+        if not body and not self.awaiting_confirm and self.actions.enabled:
+            body = self._jot_turn(question, waiting_kind == "jot")
+            if isinstance(body, str):
+                return body
         self.asking = question
         self.rest = []
 

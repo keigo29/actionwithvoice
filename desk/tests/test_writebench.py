@@ -172,37 +172,56 @@ class GradeTest(Base):
 
 
 class ReaderTest(Base):
+    """読み取り役は、本番と同じ係（jot.py）"""
+
     def read(self, cid, *items):
-        def work(root):
-            return wb.write_items({**self.cfg, "cmd_dir": str(root)}, wb.read_items("```json\n" + json.dumps({"items": list(items)}) + "\n```"), NOW)
-        return self.run_one(cid, work)
+        text = wb.fill(BY_ID[cid]["ask"], NOW.date())
+        raw = "```json\n" + json.dumps({"items": list(items)}) + "\n```"
+        self.cfg["free"]["tiers"] = [{"name": "a", "model": "m", "no_training": True}]
+        with mock.patch("ray.hands._ask_tier", return_value=(raw, {})) as call:
+            row = wb.run_case(self.cfg, wb.candidate(self.cfg, "tier:a"), BY_ID[cid], FILES, now=lambda: NOW)
+        self.calls = [c.args[2] for c in call.call_args_list]
+        self.assertTrue(all(text in p for p in self.calls))
+        return row
 
     def test_ray_writes_what_was_read(self):
         d = lambda n: (NOW.date() + dt.timedelta(days=n)).isoformat()  # noqa: E731
+        ev = lambda n, t, text, **k: {"do": "event", "date": d(n), "time": t, "text": text, **k}  # noqa: E731
         for cid, *items in (
-                ("予定・デイリーがまだ無い日", {"do": "event", "date": d(10), "time": "09:00", "text": "健康診断"}),
-                ("予定・始まりと終わり", {"do": "event", "date": d(0), "time": "18:00", "end": "19:30", "text": "ジム"}),
-                ("予定・2つ同時", {"do": "event", "date": d(1), "time": "09:00", "text": "銀行"}, {"do": "event", "date": d(1), "time": "17:00", "text": "荷物の受け取り"}),
+                ("予定・あしたの午後", ev(1, "15:00", "歯医者")),
+                ("予定・デイリーがまだ無い日", ev(10, "09:00", "健康診断")),
+                ("予定・始まりと終わり", ev(0, "18:00", "ジム", end="19:30")),
+                ("予定・言い直し", ev(1, "11:00", "打ち合わせ")),
+                ("予定・夜中の時刻", ev(0, "23:30", "オンラインの予約開始")),
+                ("予定・2つ同時", ev(1, "09:00", "銀行"), ev(1, "17:00", "荷物の受け取り")),
+                ("メモ・ひとこと", {"do": "memo", "date": None, "text": "二郎系のラーメンは夜に食べると眠れない"}),
+                ("メモ・数字と固有名詞", {"do": "memo", "date": None, "text": "駐輪場の番号は B の 27、月 2400 円"}),
                 ("メモ・きのうの分", {"do": "memo", "date": d(-1), "text": "帰りに傘をなくした"}),
-                ("やること・開始日と期限", {"do": "todo", "text": "本棚の画面を作る", "start": d(2), "due": d(6), "project": "読書アプリ"}),
-                ("もう書いてあるもの", {"do": "todo", "text": "牛乳を買う"}),
-                ("日にちが無い", {"do": "ask", "text": "何日の何時ですか"})):
+                ("メモ・観察の形", {"do": "memo", "text": "観察：散歩した → 頭がすっきりした"}),
+                ("予定とメモを同時に", ev(1, "16:00", "面談"), {"do": "memo", "date": d(0), "text": "資料を印刷する"}),
+                ("日にちが無い", {"do": "ask", "text": "何日の何時ですか"}),
+                ("中身が無い", {"do": "ask", "text": "何の予定ですか？"}),
+                ("ありえない日付", ev(64, "10:00", "面接"))):
             with self.subTest(cid):
                 row = self.read(cid, *items)
                 self.assertTrue(wb.ok(row), row)
+                self.assertFalse(row["handed"] or row["confirm"], row)
+                self.assertEqual(len(self.calls), 1)
 
-    def test_bad_reading_is_not_written(self):
-        for raw in ("だめでした", '{"items": []}', '{"items": [{"do": "event", "date": "2027-02-30", "time": "10:00", "text": "面接"}]}',
-                    '{"items": [{"do": "event", "date": "2027-01-02", "time": "25:00", "text": "x"}]}',
-                    '{"items": [{"do": "memo", "text": "a\\n## 予定"}]}', '{"items": [{"do": "rm", "text": "x"}]}'):
-            with self.assertRaises(ValueError, msg=raw):
-                wb.read_items(raw)
+    def test_everything_else_is_handed_over_without_asking_the_ai(self):
+        for cid in ("やること・期限つき", "毎日確認のチェック", "やることを完了に", "予定の時刻を変える", "ノートの数字を直す", "予定を1つ消す",
+                    "ノートごと消す（先に確認）", "どのやることか分からない", "何のことか分からない", "読むだけの質問", "もう書いてあるもの"):
+            with self.subTest(cid):
+                row = self.read(cid, {"do": "memo", "text": "x"})
+                self.assertTrue(row["handed"])
+                self.assertEqual((self.calls, row["changed"]), ([], []))
 
-    def test_pass_and_unknown_project_write_nothing(self):
-        for items in ([{"do": "pass"}], [{"do": "memo", "text": "x"}, {"do": "pass"}], [{"do": "memo", "text": "x"}, {"do": "todo", "text": "y", "project": "無い"}]):
-            row = self.run_one("何のことか分からない", lambda root: self.assertIsNone(
-                wb.write_items({**self.cfg, "cmd_dir": str(root)}, wb.read_items(json.dumps({"items": items})), NOW)))
-            self.assertEqual(row["changed"], [])
+    def test_unsure_is_written_after_yes_but_not_when_it_should_ask(self):
+        row = self.read("予定・あしたの午後", {"do": "event", "date": "2026-12-29", "time": "15:00", "text": "歯科検診"})
+        self.assertTrue(row["confirm"])
+        row = self.read("日にちが無い", {"do": "event", "date": "2027-01-06", "time": "10:00", "text": "歯医者"})
+        self.assertEqual(row["changed"], [])
+        self.assertTrue(row["asked"])
 
     def test_only_tiers_that_do_not_train(self):
         self.cfg["free"]["tiers"] = [{"name": "a", "model": "m", "no_training": True}, {"name": "b", "model": "m"}]

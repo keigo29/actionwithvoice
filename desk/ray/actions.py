@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import bodylog, cmdlog, outfit, templates, visuals
+from . import bodylog, cmdlog, jot, outfit, templates, visuals
 
 UNDO_RE = re.compile(r"^(?:今の|いまの|さっきの)?(?:取り消して|取り消し|とりけして|なしにして|無しにして|やっぱりなし|やっぱり無し)[。.!！]?$")
 UNDO_SEC = 600          # 取り消せるのは、足してからこの秒数まで
@@ -176,6 +176,7 @@ class Actions:
         self.pull, self.push = pull, push
         self.capture = None  # 画面を撮る関数（テストで差し替える。None なら outbox.capture_screen）
         self.last: tuple[Path, str, float] | None = None  # 直前に足した行（取り消し用）
+        self.more: list[tuple[Path, str]] = []  # self.last と同じ頼みで、ほかのファイルに足した行（いっしょに取り消す）
         self.body: dict | None = None  # 直前の体の記録（言い直し用。bodylog.py）{"path", "slots", "at"}
         from .kagglevoice import KaggleVoice
         self.kaggle = KaggleVoice(cfg)  # Kaggle を声で動かす（[kaggle] username があるときだけ）
@@ -439,6 +440,50 @@ class Actions:
             self.last = None  # 取り消しは1行ずつしか戻せないので、いくつも直したときは受けない
         return Done(f"{bodylog.say(slots)}に直しました。", {"file": str(path.relative_to(self.cfg["cmd_dir"])), "line": [c[0] for c in changed]})
 
+    # --- 予定・その日のメモを足す（言葉を分けるのは jot.py） ---
+    def jot(self, items: list[dict]) -> Done | None:
+        """確かめ終わった予定・メモを、その日のデイリーに足す。1つでも書けない形なら、何も書かずに None"""
+        root, today = Path(self.cfg["cmd_dir"]), self.now().date()
+        self.pull(root)
+        texts: dict[Path, str] = {}
+        lines: dict[Path, list[str]] = {}
+        new, old = [], []
+        try:
+            for i in items:
+                day = dt.date.fromisoformat(i["date"])
+                path = root / day.strftime("%Y/%m/%d") / "デイリー.md"
+                if path not in texts:
+                    self.ensure_daily(day)
+                    texts[path] = path.read_text(encoding="utf-8")
+                line = jot.line(i)
+                if line in texts[path].split("\n"):
+                    old.append(i)
+                    continue
+                text = insert_under(texts[path], "## 予定" if i["do"] == "event" else "## メモ", line)
+                if text is None:
+                    return None  # 見出しが無い：Codex に任せる
+                texts[path] = text
+                lines.setdefault(path, []).append(line)
+                new.append(i)
+        except (OSError, UnicodeError) as e:
+            print(f"（予定・メモを書けませんでした：{e}）")
+            return None
+        show = next((i for i in items if i["do"] == "event"), None)
+        screen = ""
+        for path, added in lines.items():
+            path.write_text(texts[path], encoding="utf-8")
+            self.push(self.cfg, path, f"Ray：{'予定' if show else 'メモ'}を追加 {'-'.join(path.parts[-4:-1])}")
+        if show:
+            day = dt.date.fromisoformat(show["date"])
+            screen = self._screen("day", day, [{"date": show["date"], "start": show["time"], "title": show["text"]}])
+        if not new:
+            return Done(f"{screen}{jot.say(old, today)}は、もう書いてあります。", {"name": "jot", "skipped": "already"})
+        blocks = [(p, "\n".join(a)) for p, a in lines.items()]
+        self.last, self.more = (*blocks[0], self.clock(), None), blocks[1:]
+        self.body = None  # このあとの「4ね」などを、前の体の記録の言い直しと取り違えない
+        return Done(f"{screen}{jot.say(new, today)}を足しました。",
+                    {"name": "jot", "file": "、".join(p.relative_to(root).as_posix() for p in lines), "line": [ln for a in lines.values() for ln in a]})
+
     # --- 予定の確認（読むだけ） ---
     def _schedule(self, s: dict) -> Done:
         root = Path(self.cfg["cmd_dir"])
@@ -673,7 +718,7 @@ class Actions:
     # --- 取り消し ---
     def _wrote(self, path: Path, line: str, message: str, old: str | None = None) -> None:
         """old：書き換えた行の、前の中身（取り消すと戻す）。None なら足した行（取り消すと消す）"""
-        self.last = (path, line, self.clock(), old)
+        self.last, self.more = (path, line, self.clock(), old), []
         self.push(self.cfg, path, message)
 
     def undo(self) -> Done | None:
@@ -693,12 +738,17 @@ class Actions:
             self.last = None
             self.push(self.cfg, path, f"Ray：取り消し {path.name}")
             return Done("さっき書いたところを元に戻しました。", {"name": "undo", "file": path.name, "line": block})
-        for line in reversed(block.split("\n")):
-            text = remove_last(text, line)
+        texts = {}
+        for where, lines in [(path, block), *self.more]:  # 全部見つかったときだけ消す（半分だけ消さない）
+            text = where.read_text(encoding="utf-8")
+            for line in reversed(lines.split("\n")):
+                text = remove_last(text, line) if text is not None else None
             if text is None:
                 self.last = None
                 return Done("さっき足した行が見つからなかったので、何も消していません。", {"name": "undo", "skipped": "missing"})
-        path.write_text(text, encoding="utf-8")
-        self.last = None
-        self.push(self.cfg, path, f"Ray：取り消し {path.name}")
+            texts[where] = text
+        self.last, self.more = None, []
+        for where, text in texts.items():
+            where.write_text(text, encoding="utf-8")
+            self.push(self.cfg, where, f"Ray：取り消し {where.name}")
         return Done("さっき足した行を消しました。", {"name": "undo", "file": path.name, "line": block})
