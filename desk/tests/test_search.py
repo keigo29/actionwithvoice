@@ -272,6 +272,44 @@ class VerifyTest(Base):
         panel = json.loads(said[-1].split(" ", 2)[2])
         self.assertTrue(panel["items"][0]["official"])
 
+    def test_does_not_claim_official_without_an_official_page(self):
+        net = FakeNet(tavily=[BLOG, BLOG], gemini=[["公式サイトによると、9時から開いています。", "詳しくは公式サイトで確認してください。"]])
+        h, _ = self.hybrid(net)
+        said = []
+        res = h.ask("横浜美術館の開館時間を調べて", said.append)
+        spoken = "".join(x for x in said if not x.startswith("@画面 sources"))
+        for text in (spoken, res.answer):
+            self.assertIn("調べたページによると、9時から", text)
+            self.assertNotIn("公式サイトによると", text)
+            self.assertIn("詳しくは公式サイトで確認してください。", text)
+        self.assertNotIn("公式サイトによると", h.history[-1][1])
+        system = net.urls("generativelanguage")[0][1]["systemInstruction"]["parts"][0]["text"]
+        self.assertIn("【公式】のページは無い", system)
+
+    def test_keeps_official_claim_when_there_is_an_official_page(self):
+        net = FakeNet(tavily=[OFFICIAL + BLOG], gemini=[["公式サイトによると、10時からです。"]])
+        h, _ = self.hybrid(net)
+        said = []
+        self.assertIn("公式サイトによると", h.ask("横浜美術館の開館時間を調べて", said.append).answer)
+        self.assertIn("公式サイトによると", said[0])
+        system = net.urls("generativelanguage")[0][1]["systemInstruction"]["parts"][0]["text"]
+        self.assertNotIn("【公式】のページは無い", system)
+
+    def test_unclaim(self):
+        for a, b in [
+            ("公式サイトによると、日本経済新聞がまとめた予想は", "調べたページによると、日本経済新聞がまとめた予想は"),
+            ("横浜美術館の公式サイトによると10時です。", "調べたページによると10時です。"),
+            ("料金は、市の公式ホームページによれば500円です。", "料金は、調べたページによれば500円です。"),
+            ("公式発表によると、来月です。", "調べたページによると、来月です。"),
+            ("公式サイトを確認したところ、休みです。", "調べたページを確認したところ、休みです。"),
+            ("公式サイトには、10時からと書いてあります。", "調べたページには、10時からと書いてあります。"),
+            ("公式サイトでは500円です。", "調べたページでは500円です。"),
+        ]:
+            self.assertEqual(search.unclaim(a), b)
+        for same in ["公式のページでは確かめられませんでした。", "詳しくは公式サイトで確認してください。", "公式サイトには書いてありませんでした。", "公式サイトは見つかりませんでした。",
+                     "日経新聞の記事によると、上がりました。", "公式戦は来週です。", "公式ではない記事によると、9時です。", '@画面 table {"title": "公式サイトの料金", "rows": [["a", "b"]]}']:
+            self.assertEqual(search.unclaim(same), same)
+
     def test_no_second_search_when_official_already_found(self):
         net = FakeNet(tavily=[OFFICIAL + BLOG], gemini=[["10時からです。"]])
         h, _ = self.hybrid(net)
