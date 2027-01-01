@@ -74,6 +74,13 @@ class KabuTest(unittest.TestCase):
         self.assertEqual(self.picked("S&P500の見通しは？"), ["S&P500"])
         self.assertEqual(self.picked("トヨタとソニーの株価予測"), ["トヨタ自動車", "ソニーグループ"])
 
+    def test_many_ways_to_ask(self):
+        d = json.loads((Path(__file__).parent / "kabu_phrases.json").read_text(encoding="utf-8"))
+        every = [r["name"] for r in d["stocks"]]
+        got = lambda q: [r["name"] for r in (kabu.wants(q) and kabu.pick(q, d["stocks"])) or []]
+        self.assertEqual([(x["q"], got(x["q"])) for x in d["yes"] if got(x["q"]) != x.get("names", every)], [])
+        self.assertEqual([q for q in d["no"] if got(q)], [])
+
     def test_leaves_other_talk_alone(self):
         for q in ["任天堂の株価予測", "トヨタと任天堂の株価予測", "株価をノートに書いて", "株って何", "株式会社とは", "資産運用の始め方を教えて", "切り株の絵を見せて",
                   "株価を予想してCmdに保存して", "Cmdに株価の記録を書いて", "任天堂の株価を予想してみて", "株価を予測するアプリを作って", "株価のデータから記事を書いて", "株の勉強をしてみたい",
