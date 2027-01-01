@@ -314,7 +314,8 @@ DEFAULTS: dict = {
     "weather": {"place": "横浜", "latitude": 35.44, "longitude": 139.64},
     # 会話の記録。Data/voice/ にすると Cmd の Actions がデイリーに書き足すので、別の場所に置く
     # 決まった頼みごと（やることの追加・体の記録・予定の確認）を、Claude を呼ばずに Ray が片づける（actions.py）
-    "actions": {"enabled": True, "push": True},
+    # jot：予定・その日のメモを足す頼みを、学習に使わない無料枠に読み取らせて Ray が書く（jot.py）。false なら Codex → Claude
+    "actions": {"enabled": True, "push": True, "jot": True},
     # サーバーの Ray（python -m ray --server。iPhone から使う）。listen は 127.0.0.1 のまま tailscale serve で開く
     # self_improve：iPhone のチャットからも、Ray のコード（actionwithvoice・RayChat）を直せる。false で iPhone からは書きかえさせない
     # phone_wake：iPhone の Ray の画面を開いている間も、呼び名で呼べる（[wake] が使えるとき。2026-12-21）

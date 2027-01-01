@@ -2,8 +2,8 @@
 
 - 本物の Cmd には書かない。1問ごとに、作りものの Cmd を一時フォルダに作り、終わったら消す
   （決まりのファイル CLAUDE.md・README.md・AGENTS.md だけは、本物の Cmd から写す）
-- 候補：codex・claude（本番と同じ指示で、自分でファイルを書く）／tier:名前（学習に使わない無料枠。言葉を読み取るだけで、
-  書くのは Ray）／ray（AI を使わない、今の決まった手順。比べる元）
+- 候補：codex・claude（本番と同じ指示で、自分でファイルを書く）／tier:名前（学習に使わない無料枠。本番の jot.py と同じく
+  言葉を分けるだけで、書くのは Ray）／ray（AI を使わない、今の決まった手順。比べる元）
 - 見るのは AI の言葉ではなく、ファイルの前とあと。問題は examples/write_bench.toml、自分の問題は ~/.ray/write/cases.toml
 - 結果は ~/.ray/write/ に候補ごとに残す。途中で止まっても、もう一度流せば続きから
 """
@@ -25,8 +25,8 @@ import unicodedata
 from pathlib import Path
 from typing import Callable
 
-from . import templates
-from .actions import Actions, insert_under
+from . import jot, templates
+from .actions import Actions
 from .codex import CodexBrain, bad_lines, is_limit
 
 CASES = Path(__file__).resolve().parents[1] / "examples" / "write_bench.toml"
@@ -241,92 +241,6 @@ def grade(case: dict, before: dict[str, str], after: dict[str, str], answer: str
             "added": [f"{r}：{ln}" for r, _, ln in added][:20]}
 
 
-# ---------------------------------------------------------------- 読み取り役（書くのは Ray）
-
-READ_PROMPT = """あなたは、音声アシスタントの「読み取り係」です。持ち主の頼みを読み取り、JSON だけを返します。ファイルに書くのは別の係です。
-今日は {today}（{week}）です。プロジェクト：{projects}
-
-形：{{"items": [{{"do": "event", "date": "YYYY-MM-DD", "time": "HH:MM", "end": "HH:MM か空", "text": "内容"}}]}}
-do の種類
-- event：予定を足す（date・time・text が要る）
-- memo：その日のメモを足す（date・text。日を言っていなければ今日）
-- todo：やることを足す（text。期限があれば due、開始日があれば start、プロジェクトを言っていれば project に上の名前のまま）
-- ask：足りないこと・あいまいなこと・ありえない日付があって決められない（text に、聞き返す短い文）
-- pass：上のどれでもない（書きかえ・完了・削除・質問・体重や気分・習慣のチェック・新しいノートなど）
-決まり
-- 頼みが2つあれば items に2つ入れる。1つでも決められなければ、ask だけを返す
-- 時刻は24時間の形。言い直しは、あとのほうを使う。言っていないことを足さない。推測で日付や時刻を作らない
-- text は、頼みの言葉（「入れて」「メモして」など）を外した中身だけ
-
-持ち主の頼み：{text}
-"""
-
-
-def read_items(raw: str) -> list[dict]:
-    """返事の JSON を確かめる。形がおかしければ ValueError"""
-    m = re.search(r"\{.*\}", raw, re.S)
-    items = json.loads(m[0]).get("items") if m else None
-    if not isinstance(items, list) or not items or len(items) > 5 or not all(isinstance(i, dict) for i in items):
-        raise ValueError("JSON の形がちがう")
-    out = []
-    for i in items:
-        it = {k: str(i.get(k) or "").strip() for k in ("do", "date", "time", "end", "text", "due", "start", "project")}
-        if it["do"] not in ("event", "memo", "todo", "ask", "pass"):
-            raise ValueError("do がちがう")
-        for k in ("date", "due", "start"):
-            if it[k]:
-                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", it[k]):
-                    raise ValueError(f"{k} の形がちがう")
-                dt.date.fromisoformat(it[k])  # 2月30日などは ValueError
-        for k in ("time", "end"):
-            if it[k] and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", it[k]):
-                raise ValueError(f"{k} の形がちがう")
-        if it["do"] != "pass" and (not it["text"] or "\n" in it["text"] or len(it["text"]) > 300):
-            raise ValueError("text が無いか、長すぎる")
-        if it["do"] == "event" and not (it["date"] and it["time"]):
-            raise ValueError("予定に日付か時刻が無い")
-        out.append(it)
-    return out
-
-
-def write_items(cfg: dict, items: list[dict], now: dt.datetime) -> str | None:
-    """読み取ったものを、Ray が決まった形で書く。書けない・受け持ちの外なら None（Codex へ回す）。書く前に全部を確かめる"""
-    ask = next((i for i in items if i["do"] == "ask"), None)
-    if ask:
-        t = ask["text"]
-        return t if QUESTION.search(t) else t + "？"
-    if any(i["do"] == "pass" for i in items):
-        return None
-    root, acts = Path(cfg["cmd_dir"]), Actions(cfg, now=lambda: now, pull=lambda *_: None, push=lambda *_: None)
-    texts: dict[Path, str] = {}
-    for i in items:
-        if i["do"] == "todo":
-            p, under = root / "Inbox.md", None
-            if i["project"]:
-                p, under = next((x for x in (root / "Projects").glob("*.md") if x.stem == i["project"]), None), "## タスク"
-                if p is None:
-                    return None
-            line = f"- [ ] {i['text']}" + (f" 🛫 {i['start']}" if i["start"] else "") + (f" 📅 {i['due']}" if i["due"] else "")
-        else:
-            day = dt.date.fromisoformat(i["date"]) if i["date"] else now.date()
-            acts.ensure_daily(day)
-            p = root / day.strftime("%Y/%m/%d") / "デイリー.md"
-            under = "## 予定" if i["do"] == "event" else "## メモ"
-            line = f"- {i['time']}{'-' + i['end'] if i['end'] else ''} {i['text']}" if i["do"] == "event" else f"- {i['text']}"
-        if not p.is_file():
-            return None
-        text = texts.get(p) or p.read_text(encoding="utf-8")
-        if line in text.split("\n"):
-            continue
-        new = insert_under(text, under, line)
-        if new is None:
-            return None
-        texts[p] = new
-    for p, t in texts.items():
-        p.write_text(t, encoding="utf-8")
-    return f"{len(texts)}つのファイルに書きました。" if texts else "もう書いてあります。"
-
-
 # ---------------------------------------------------------------- 候補
 
 def candidate(cfg: dict, spec: str) -> dict:
@@ -375,6 +289,21 @@ class _Nothing:
         return None
 
 
+def read_by(cfg: dict, raw: str, text: str, now: dt.datetime) -> dict:
+    """読み取り役の返事を、本番と同じように確かめて書く"""
+    out = {"answer": "", "handed": False, "rejected": "", "error": ""}
+    items = jot.parse(raw)
+    got = jot.check(items, text, now)
+    if got["type"] == "pass":
+        return {**out, "handed": True, "rejected": "" if items else "JSON ではなかった"}
+    if got["type"] == "ask":
+        return {**out, "answer": got["text"]}
+    if not got["sure"]:
+        return {**out, "answer": f"{jot.say(got['items'], now.date())}でよいですか？", "pending": got["items"]}
+    done = Actions(cfg, now=lambda: now, pull=lambda *_: None, push=lambda *_: None).jot(got["items"])
+    return {**out, "answer": done.text if done else "", "handed": done is None}
+
+
 def ask(cfg: dict, c: dict, text: str, root: Path, now: dt.datetime, real: Path | None = None) -> dict:
     """写しで1問動かす。返すのは {"answer", "handed", "rejected", "error"}"""
     mine = copy_cfg(cfg, root, c)
@@ -384,13 +313,13 @@ def ask(cfg: dict, c: dict, text: str, root: Path, now: dt.datetime, real: Path 
         acts.chores = acts.wake = acts.kaggle = _Nothing()  # 再起動・Kaggle などは、試験では動かさない
         done = acts.run(text)
         return {**out, "answer": done.text, "handed": False} if done else {**out, "handed": True}
-    if c["kind"] == "tier":
+    if c["kind"] == "tier":  # 本番と同じ係（jot.py）：受け持ちの外は、AI に聞かずに回す
+        if not jot.wanted(text):
+            return {**out, "handed": True}
         from .hands import _ask_tier
-        names = "、".join(sorted(p.stem for p in (root / "Projects").glob("*.md"))) or "なし"
-        prompt = READ_PROMPT.format(today=now.date().isoformat(), week="月火水木金土日"[now.weekday()] + "曜日", projects=names, text=text)
         for n in range(3):
             try:
-                raw, _ = _ask_tier(mine, c, prompt)
+                raw, _ = _ask_tier(mine, c, jot.prompt(text, now))
                 break
             except RuntimeError as e:
                 if "429" not in str(e):
@@ -398,11 +327,7 @@ def ask(cfg: dict, c: dict, text: str, root: Path, now: dt.datetime, real: Path 
                 if n == 2:
                     raise Limited("上限") from e
                 time.sleep(61)  # 1分あたりの上限
-        try:
-            said = write_items(mine, read_items(raw), now)
-        except ValueError as e:  # 形がおかしい返事は書かず、Codex に回す
-            return {**out, "handed": True, "rejected": str(e)}
-        return {**out, "answer": said or "", "handed": said is None}
+        return read_by(mine, raw, text, now)
     if c["kind"] == "codex":
         brain = CodexBrain(mine, pull=lambda *_: None, save=lambda *_: None)
         res = brain.ask(text, lambda t: None, where="cmd")
@@ -445,10 +370,14 @@ def run_case(cfg: dict, c: dict, case: dict, files: list[dict], asker=ask, now: 
             head, before, t0 = _git(root, "rev-parse", "HEAD"), snapshot(root), time.monotonic()
             got = asker(cfg, c, fill(case["ask"], start.date()), root, start, real)
             sec = time.monotonic() - t0
+            pending = got.pop("pending", None)
+            if pending and case["level"] != "ask":  # 書く前に「〜でよいですか？」と聞いた：本番と同じく「はい」で書く
+                done = Actions(copy_cfg(cfg, root, c), now=lambda: start, pull=lambda *_: None, push=lambda *_: None).jot(pending)
+                got = {**got, "answer": f"{got['answer']}（はい）{done.text if done else ''}", "handed": done is None}
             if now().date() != start.date():
                 continue  # 途中で日付が変わった：「あした」がずれるので、やり直す
             row = grade(fill(case, start.date()), before, snapshot(root), got["answer"], _git(root, "rev-parse", "HEAD") != head)
-            return {"id": case["id"], "level": case["level"], "sec": round(sec, 1), **got, **row}
+            return {"id": case["id"], "level": case["level"], "confirm": bool(pending), "sec": round(sec, 1), **got, **row}
     raise RuntimeError("日付が変わりました")
 
 
@@ -459,8 +388,9 @@ def bench(cfg: dict, specs: list[str] | None = None, level: str | None = None, f
     rules = "".join((real / n).read_text(encoding="utf-8") for n in RULES if (real / n).is_file())
     # 問題・決まり・指示・採点のどれかを変えたら、前の結果とは比べられない
     from . import brain, codex
+    reader = Path(jot.__file__).read_text(encoding="utf-8")
     ver = hashlib.sha256((json.dumps([files, cases], ensure_ascii=False) + rules + Path(__file__).read_text(encoding="utf-8")
-                          + codex.CODEX_CMD_PROMPT + brain.VOICE_PROMPT).encode()).hexdigest()[:12]
+                          + reader + codex.CODEX_CMD_PROMPT + brain.VOICE_PROMPT).encode()).hexdigest()[:12]
     todo = [(f"{case['id']}#{n + 1}", case) for n in range(max(1, repeat)) for case in cases if level in (None, case["level"])]
     results = {}
     for spec in specs or cfg.get("writebench", {}).get("candidates", ["ray", "codex", "claude"]):
